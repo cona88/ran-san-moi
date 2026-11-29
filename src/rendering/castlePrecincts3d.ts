@@ -13,8 +13,51 @@ import {
   RingGeometry,
   SphereGeometry,
   TorusGeometry,
+  Vector3,
+  type BufferGeometry,
 } from 'three';
 import type { ShelterHouse, ShelterKind } from '../core/types';
+import {
+  applyPbrSurface,
+  enableShadowsOnObject,
+  generateBoxUVs,
+  type PbrSurfaceKind,
+} from './pbrMaterials';
+
+const UP_AXIS = new Vector3(0, 1, 0);
+const SEG_DIR = new Vector3();
+
+function boxUv<T extends BufferGeometry>(geo: T, tileWorldSize = 4): T {
+  generateBoxUVs(geo, tileWorldSize);
+  return geo;
+}
+
+function pbrMat(
+  mat: MeshStandardMaterial,
+  kind: PbrSurfaceKind,
+  options?: {
+    readonly bumpScale?: number;
+    readonly normalScale?: number;
+    readonly envMapIntensity?: number;
+  },
+): MeshStandardMaterial {
+  return applyPbrSurface(mat, kind, options);
+}
+
+function markGroundOverlay(mesh: Mesh): Mesh {
+  mesh.userData['noShadowCast'] = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function markGlowDecor<T extends Mesh>(mesh: T): T {
+  mesh.userData['noShadowCast'] = true;
+  mesh.userData['noShadowReceive'] = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
 
 export interface CastlePrecinctHandle {
   readonly kind: ShelterKind;
@@ -74,6 +117,17 @@ export interface CastlePrecinctHandle {
     speed: number;
     phase: number;
   }[];
+  readonly sparkleOrbs: readonly {
+    mesh: Mesh;
+    centerX: number;
+    centerZ: number;
+    orbitRadius: number;
+    baseY: number;
+    bobAmp: number;
+    orbitSpeed: number;
+    bobSpeed: number;
+    phase: number;
+  }[];
 }
 
 const PRECINCT_BY_HOUSE = new WeakMap<Group, CastlePrecinctHandle>();
@@ -104,10 +158,7 @@ function isInPathway(x: number, z: number, frontHalfW = 3.0, sideHalfW = 2.4): b
   return false;
 }
 
-function createMutableHandle(
-  kind: ShelterKind,
-  group: Group,
-): {
+interface MutablePrecinctCtx {
   handle: CastlePrecinctHandle;
   shimmerRings: CastlePrecinctHandle['shimmerRings'][number][];
   waveRings: CastlePrecinctHandle['waveRings'][number][];
@@ -117,7 +168,10 @@ function createMutableHandle(
   glowOrbs: CastlePrecinctHandle['glowOrbs'][number][];
   mistRings: CastlePrecinctHandle['mistRings'][number][];
   bobItems: CastlePrecinctHandle['bobItems'][number][];
-} {
+  sparkleOrbs: CastlePrecinctHandle['sparkleOrbs'][number][];
+}
+
+function createMutableHandle(kind: ShelterKind, group: Group): MutablePrecinctCtx {
   const shimmerRings: CastlePrecinctHandle['shimmerRings'][number][] = [];
   const waveRings: CastlePrecinctHandle['waveRings'][number][] = [];
   const fountainJets: CastlePrecinctHandle['fountainJets'][number][] = [];
@@ -126,6 +180,7 @@ function createMutableHandle(
   const glowOrbs: CastlePrecinctHandle['glowOrbs'][number][] = [];
   const mistRings: CastlePrecinctHandle['mistRings'][number][] = [];
   const bobItems: CastlePrecinctHandle['bobItems'][number][] = [];
+  const sparkleOrbs: CastlePrecinctHandle['sparkleOrbs'][number][] = [];
   return {
     handle: {
       kind,
@@ -138,6 +193,7 @@ function createMutableHandle(
       glowOrbs,
       mistRings,
       bobItems,
+      sparkleOrbs,
     },
     shimmerRings,
     waveRings,
@@ -147,7 +203,311 @@ function createMutableHandle(
     glowOrbs,
     mistRings,
     bobItems,
+    sparkleOrbs,
   };
+}
+
+/** Create staggered twinkling HDR emissive bulb materials for fairytale string-light garlands. */
+function createTwinkleBulbMats(
+  colors: readonly number[],
+  ctx: MutablePrecinctCtx,
+  baseIntensity = 1.52,
+  amplitude = 0.24,
+): MeshStandardMaterial[] {
+  const mats: MeshStandardMaterial[] = [];
+  for (let i = 0; i < colors.length; i++) {
+    const hex = colors[i]!;
+    const mat = new MeshStandardMaterial({
+      color: 0xfffef5,
+      emissive: hex,
+      emissiveIntensity: baseIntensity,
+      roughness: 0.12,
+      metalness: 0.05,
+    });
+    mats.push(mat);
+    ctx.glowOrbs.push({
+      mat,
+      baseIntensity,
+      amplitude,
+      speed: 2.8 + (i % 3) * 0.9,
+      phase: i * 1.45,
+    });
+  }
+  return mats;
+}
+
+/**
+ * Drape a graceful catenary fairytale string-light garland between two 3D points with
+ * slender golden cord segments and bright HDR glowing fairy-light bulbs.
+ */
+function addPrecinctFairyGarland(
+  parent: Group,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  sag: number,
+  bulbCount: number,
+  cordMat: MeshStandardMaterial,
+  bulbMats: readonly MeshStandardMaterial[],
+  bulbGeo: BufferGeometry,
+  cordGeo: BufferGeometry,
+): void {
+  const segs = Math.max(4, bulbCount + 1);
+  let px = ax;
+  let py = ay;
+  let pz = az;
+
+  for (let i = 1; i <= segs; i++) {
+    const t = i / segs;
+    const nx = ax + (bx - ax) * t;
+    const ny = ay + (by - ay) * t - 4 * t * (1 - t) * sag;
+    const nz = az + (bz - az) * t;
+
+    const dx = nx - px;
+    const dy = ny - py;
+    const dz = nz - pz;
+    const len = Math.hypot(dx, dy, dz);
+    if (len > 1e-4) {
+      const seg = markGlowDecor(new Mesh(cordGeo, cordMat));
+      seg.position.set((px + nx) * 0.5, (py + ny) * 0.5, (pz + nz) * 0.5);
+      seg.scale.set(1, len, 1);
+      SEG_DIR.set(dx / len, dy / len, dz / len);
+      seg.quaternion.setFromUnitVectors(UP_AXIS, SEG_DIR);
+      parent.add(seg);
+    }
+
+    if (i < segs) {
+      const bulb = markGlowDecor(new Mesh(bulbGeo, bulbMats[(i - 1) % bulbMats.length]!));
+      bulb.position.set(nx, ny - 0.1, nz);
+      parent.add(bulb);
+    }
+
+    px = nx;
+    py = ny;
+    pz = nz;
+  }
+}
+
+/**
+ * Add a glowing floating lotus water lantern (đèn hoa sen) with emerald lily pad,
+ * translucent pastel petals, HDR golden candle heart, and soft water reflection ring.
+ */
+function addFloatingLotusLantern(
+  parent: Group,
+  x: number,
+  y: number,
+  z: number,
+  petalMat: MeshStandardMaterial,
+  coreMat: MeshStandardMaterial,
+  padMat: MeshStandardMaterial,
+  haloMat: MeshBasicMaterial,
+  ctx: MutablePrecinctCtx,
+  phase: number,
+  scale = 1.0,
+): void {
+  const core = markGlowDecor(new Mesh(new OctahedronGeometry(0.14 * scale, 0), coreMat));
+  core.position.set(x, y + 0.16 * scale, z);
+
+  const pad = markGroundOverlay(
+    new Mesh(new CircleGeometry(0.46 * scale, 12, 0.22, Math.PI * 1.84), padMat),
+  );
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.y = -0.13 * scale;
+  core.add(pad);
+
+  const halo = markGlowDecor(new Mesh(new RingGeometry(0.24 * scale, 0.62 * scale, 16), haloMat));
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = -0.14 * scale;
+  core.add(halo);
+
+  const petalGeo = new SphereGeometry(0.17 * scale, 7, 5);
+  petalGeo.scale(0.68, 1.32, 0.34);
+  for (let p = 0; p < 6; p++) {
+    const pa = (p / 6) * Math.PI * 2;
+    const petal = markGlowDecor(new Mesh(petalGeo, petalMat));
+    petal.position.set(Math.cos(pa) * 0.2 * scale, -0.02 * scale, Math.sin(pa) * 0.2 * scale);
+    petal.rotation.y = -pa + Math.PI / 2;
+    petal.rotation.x = 0.62;
+    core.add(petal);
+  }
+
+  parent.add(core);
+  ctx.bobItems.push({
+    mesh: core,
+    baseY: y + 0.16 * scale,
+    amplitude: 0.045,
+    speed: 2.1 + (phase % 0.8),
+    phase,
+  });
+}
+
+/**
+ * Upgrade any courtyard fountain or water basin with sparkling translucent parabolic
+ * crystal water arcs, expanding water-surface mist shimmer rings, and dancing spray pearls.
+ */
+function addSparklingFountainArcs(
+  parent: Group,
+  x: number,
+  y: number,
+  z: number,
+  arcCount: number,
+  spreadR: number,
+  arcHeight: number,
+  waterHex: number,
+  ctx: MutablePrecinctCtx,
+  phaseOffset: number,
+): void {
+  const arcMat = new MeshStandardMaterial({
+    color: 0xeaffff,
+    emissive: waterHex,
+    emissiveIntensity: 0.92,
+    transparent: true,
+    opacity: 0.78,
+    roughness: 0.06,
+    metalness: 0.12,
+  });
+  const arcGeo = new TorusGeometry(spreadR * 0.5, 0.048, 6, 14, Math.PI);
+  const sprayGeo = new OctahedronGeometry(0.095, 0);
+  const mistMat = new MeshBasicMaterial({
+    color: 0xdffeff,
+    transparent: true,
+    opacity: 0.44,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+
+  const grp = new Group();
+  grp.position.set(x, y, z);
+
+  for (let i = 0; i < arcCount; i++) {
+    const a = (i / arcCount) * Math.PI * 2 + phaseOffset * 0.35;
+    const arc = markGlowDecor(new Mesh(arcGeo, arcMat));
+    arc.position.set(Math.cos(a) * spreadR * 0.5, arcHeight * 0.36, Math.sin(a) * spreadR * 0.5);
+    arc.rotation.y = -a;
+    arc.scale.set(1, arcHeight / Math.max(0.3, spreadR * 0.5), 1);
+    grp.add(arc);
+
+    const drop = markGlowDecor(new Mesh(sprayGeo, arcMat));
+    drop.position.set(Math.cos(a) * spreadR * 0.88, 0.18, Math.sin(a) * spreadR * 0.88);
+    grp.add(drop);
+    ctx.fountainJets.push({
+      mesh: drop,
+      baseY: 0.18,
+      amplitude: 0.24,
+      speed: 5.2,
+      phase: phaseOffset + i * 0.95,
+    });
+  }
+
+  const mistRing = markGlowDecor(
+    new Mesh(new RingGeometry(spreadR * 0.45, spreadR * 0.96, 20), mistMat),
+  );
+  mistRing.rotation.x = -Math.PI / 2;
+  mistRing.position.y = 0.06;
+  grp.add(mistRing);
+  ctx.waveRings.push({
+    mesh: mistRing,
+    baseScale: 1.0,
+    baseOpacity: 0.38,
+    speed: 2.8,
+    phase: phaseOffset,
+  });
+
+  ctx.glowOrbs.push({
+    mat: arcMat,
+    baseIntensity: 0.92,
+    amplitude: 0.34,
+    speed: 3.6,
+    phase: phaseOffset,
+  });
+
+  parent.add(grp);
+}
+
+/**
+ * Add lush climbing rose & weeping wisteria blossom clusters along a railing or arch span.
+ */
+function addClimbingFloralCluster(
+  parent: Group,
+  x: number,
+  y: number,
+  z: number,
+  spanLen: number,
+  rotY: number,
+  roseMat: MeshStandardMaterial,
+  wisteriaMat: MeshStandardMaterial,
+  vineMat: MeshStandardMaterial,
+  count = 6,
+): void {
+  const grp = new Group();
+  grp.position.set(x, y, z);
+  grp.rotation.y = rotY;
+
+  const vine = new Mesh(new BoxGeometry(0.14, 0.1, spanLen), vineMat);
+  grp.add(vine);
+
+  const bloomGeo = new SphereGeometry(0.16, 7, 6);
+  const droopGeo = new ConeGeometry(0.12, 0.38, 6);
+  for (let i = 0; i < count; i++) {
+    const t = count > 1 ? i / (count - 1) - 0.5 : 0;
+    const bz = t * spanLen * 0.9;
+    const isWisteria = i % 2 === 1;
+    const bloom = new Mesh(bloomGeo, isWisteria ? wisteriaMat : roseMat);
+    bloom.position.set((i % 2 === 0 ? 1 : -1) * 0.08, 0.08 + (i % 3) * 0.05, bz);
+    grp.add(bloom);
+
+    if (isWisteria) {
+      const droop = new Mesh(droopGeo, wisteriaMat);
+      droop.rotation.x = Math.PI;
+      droop.position.set((i % 2 === 0 ? 1 : -1) * 0.11, -0.18, bz);
+      grp.add(droop);
+    }
+  }
+  parent.add(grp);
+}
+
+/**
+ * Add gently drifting warm/pastel fairytale sparkle orbs orbiting across a castle courtyard.
+ */
+function addCourtyardSparkleOrbs(
+  parent: Group,
+  minR: number,
+  maxR: number,
+  count: number,
+  paletteHexes: readonly number[],
+  minY: number,
+  maxY: number,
+  ctx: MutablePrecinctCtx,
+): void {
+  const orbMats = createTwinkleBulbMats(paletteHexes, ctx, 1.58, 0.3);
+  const orbGeo = new OctahedronGeometry(0.15, 0);
+
+  for (let i = 0; i < count; i++) {
+    const mat = orbMats[i % orbMats.length]!;
+    const orb = markGlowDecor(new Mesh(orbGeo, mat));
+    const orbitRadius = minR + hash01(i * 4.7 + minR) * (maxR - minR);
+    const baseY = minY + hash01(i * 8.3 + maxR) * (maxY - minY);
+    const phase = (i / count) * Math.PI * 2 + hash01(i * 2.1);
+    const scale = 0.72 + hash01(i * 6.9) * 0.55;
+    orb.scale.setScalar(scale);
+    orb.position.set(Math.cos(phase) * orbitRadius, baseY, Math.sin(phase) * orbitRadius);
+    parent.add(orb);
+
+    ctx.sparkleOrbs.push({
+      mesh: orb,
+      centerX: 0,
+      centerZ: 0,
+      orbitRadius,
+      baseY,
+      bobAmp: 0.34 + (i % 3) * 0.14,
+      orbitSpeed: (i % 2 === 0 ? 1 : -1) * (0.14 + (i % 4) * 0.045),
+      bobSpeed: 1.7 + (i % 3) * 0.55,
+      phase,
+    });
+  }
 }
 
 /**
@@ -163,59 +523,90 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   const ctx = createMutableHandle('castle', group);
   const R = Math.max(14, shelter.radius);
 
-  const stoneMat = new MeshStandardMaterial({
-    color: 0xf4eee6,
-    emissive: 0x3b332d,
-    emissiveIntensity: 0.12,
-    roughness: 0.45,
-    metalness: 0.08,
-  });
-  const trimGoldMat = new MeshStandardMaterial({
-    color: 0xffd57e,
-    emissive: 0xffab40,
-    emissiveIntensity: 0.35,
-    roughness: 0.25,
-    metalness: 0.7,
-  });
-  const moatWaterMat = new MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0284c7,
-    emissiveIntensity: 0.38,
-    roughness: 0.12,
-    metalness: 0.35,
-    transparent: true,
-    opacity: 0.86,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const stoneMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xf4eee6,
+      emissive: 0x3b332d,
+      emissiveIntensity: 0.03,
+      roughness: 0.78,
+      metalness: 0.05,
+    }),
+    'stoneMasonry',
+    { bumpScale: 0.18, envMapIntensity: 0.78 },
+  );
+  const marbleMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xf8f4ee,
+      emissive: 0x3b332d,
+      emissiveIntensity: 0.03,
+      roughness: 0.3,
+      metalness: 0.06,
+    }),
+    'marble',
+    { bumpScale: 0.08, envMapIntensity: 0.85 },
+  );
+  const trimGoldMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xffd57e,
+      emissive: 0xffab40,
+      emissiveIntensity: 0.12,
+      roughness: 0.2,
+      metalness: 0.84,
+    }),
+    'agedMetal',
+    { bumpScale: 0.06, envMapIntensity: 1.25 },
+  );
+  const moatWaterMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x1eb9ed,
+      emissive: 0x0a729c,
+      emissiveIntensity: 0.16,
+      roughness: 0.08,
+      metalness: 0.16,
+      transparent: true,
+      opacity: 0.9,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'waterNormal',
+    { normalScale: 0.5, envMapIntensity: 1.48 },
+  );
   const shimmerMat = new MeshBasicMaterial({
     color: 0xcffafe,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.3,
     side: DoubleSide,
     depthWrite: false,
   });
   const hedgeMat = new MeshStandardMaterial({
     color: 0x2e8b57,
     emissive: 0x14532d,
-    emissiveIntensity: 0.2,
-    roughness: 0.72,
+    emissiveIntensity: 0.05,
+    roughness: 0.8,
+    envMapIntensity: 0.65,
   });
   const cypressMat = new MeshStandardMaterial({
     color: 0x1f6b43,
     emissive: 0x0f3d25,
-    emissiveIntensity: 0.18,
-    roughness: 0.75,
+    emissiveIntensity: 0.04,
+    roughness: 0.82,
+    envMapIntensity: 0.65,
   });
-  const trunkMat = new MeshStandardMaterial({
-    color: 0x6d4c3d,
-    roughness: 0.85,
-  });
+  const trunkMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x6d4c3d,
+      roughness: 0.86,
+    }),
+    'bark',
+    { bumpScale: 0.2, envMapIntensity: 0.65 },
+  );
 
   // Circular reflecting stone moat ring (r = 12.2..14.4)
-  const moatWater = new Mesh(new RingGeometry(12.22, 14.38, 64), moatWaterMat);
+  const moatWater = markGroundOverlay(
+    new Mesh(boxUv(new RingGeometry(12.22, 14.38, 64), 4.5), moatWaterMat),
+  );
   moatWater.rotation.x = -Math.PI / 2;
   moatWater.position.y = 0.012;
   group.add(moatWater);
@@ -226,27 +617,27 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   group.add(moatShimmer);
   ctx.shimmerRings.push({
     mesh: moatShimmer,
-    baseOpacity: 0.38,
+    baseOpacity: 0.26,
     speed: 2.0,
     phase: 0,
     rotateSpeed: 0.12,
   });
 
-  const innerCurb = new Mesh(new TorusGeometry(12.2, 0.16, 8, 56), stoneMat);
+  const innerCurb = new Mesh(boxUv(new TorusGeometry(12.2, 0.16, 8, 56), 3.0), stoneMat);
   innerCurb.rotation.x = Math.PI / 2;
   innerCurb.scale.set(1, 1, 0.55);
   innerCurb.position.y = 0.06;
-  const outerCurb = new Mesh(new TorusGeometry(14.42, 0.18, 8, 56), stoneMat);
+  const outerCurb = new Mesh(boxUv(new TorusGeometry(14.42, 0.18, 8, 56), 3.0), stoneMat);
   outerCurb.rotation.x = Math.PI / 2;
   outerCurb.scale.set(1, 1, 0.55);
   outerCurb.position.y = 0.07;
   group.add(innerCurb, outerCurb);
 
   // 4 Arched Marble Bridges (front/back/left/right) spanning r = 11.7..14.9
-  const bridgeRampGeo = new BoxGeometry(2.7, 0.14, 1.05);
-  const bridgeSpanGeo = new BoxGeometry(2.7, 0.16, 1.55);
-  const railGeo = new BoxGeometry(0.16, 0.36, 3.25);
-  const postGeo = new CylinderGeometry(0.14, 0.17, 0.62, 8);
+  const bridgeRampGeo = boxUv(new BoxGeometry(2.7, 0.14, 1.05), 3.0);
+  const bridgeSpanGeo = boxUv(new BoxGeometry(2.7, 0.16, 1.55), 3.0);
+  const railGeo = boxUv(new BoxGeometry(0.16, 0.36, 3.25), 2.5);
+  const postGeo = boxUv(new CylinderGeometry(0.14, 0.17, 0.62, 8), 2.0);
   const finialGeo = new SphereGeometry(0.14, 8, 8);
 
   for (let i = 0; i < 4; i++) {
@@ -266,11 +657,11 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
     bridge.add(centerSpan, rampIn, rampOut);
 
     for (const side of [-1, 1] as const) {
-      const rail = new Mesh(railGeo, stoneMat);
+      const rail = new Mesh(railGeo, marbleMat);
       rail.position.set(side * 1.32, 0.38, 0);
       bridge.add(rail);
       for (const end of [-1.52, 1.52] as const) {
-        const post = new Mesh(postGeo, stoneMat);
+        const post = new Mesh(postGeo, marbleMat);
         post.position.set(side * 1.32, 0.34, end);
         const cap = new Mesh(finialGeo, trimGoldMat);
         cap.position.set(side * 1.32, 0.72, end);
@@ -281,15 +672,16 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   }
 
   // Stone balustrade segments + manicured emerald hedge parterres around r = 14.7..15.7
-  const balusterGeo = new CylinderGeometry(0.08, 0.1, 0.44, 8);
-  const topRailGeo = new BoxGeometry(1.15, 0.1, 0.2);
+  const balusterGeo = boxUv(new CylinderGeometry(0.08, 0.1, 0.44, 8), 2.0);
+  const topRailGeo = boxUv(new BoxGeometry(1.15, 0.1, 0.2), 2.5);
   const hedgeArcGeo = new BoxGeometry(2.2, 0.44, 0.78);
   const flowerBedGeo = new SphereGeometry(0.15, 8, 6);
   const rosePinkMat = new MeshStandardMaterial({
     color: 0xff6b9d,
     emissive: 0xd81b60,
-    emissiveIntensity: 0.35,
-    roughness: 0.35,
+    emissiveIntensity: 0.14,
+    roughness: 0.45,
+    envMapIntensity: 0.75,
   });
 
   for (let q = 0; q < 4; q++) {
@@ -369,19 +761,21 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   }
 
   // Twin tiered marble fountains with shimmering water jets (NW & NE or Front-Left & Front-Right diagonals)
-  const fountainBasinGeo = new CylinderGeometry(1.05, 1.18, 0.28, 18);
-  const fountainPoolGeo = new CircleGeometry(0.92, 18);
-  const fountainColGeo = new CylinderGeometry(0.22, 0.3, 0.85, 12);
-  const fountainUpperGeo = new CylinderGeometry(0.55, 0.35, 0.2, 16);
+  const fountainBasinGeo = boxUv(new CylinderGeometry(1.05, 1.18, 0.28, 18), 2.5);
+  const fountainPoolGeo = boxUv(new CircleGeometry(0.92, 18), 2.0);
+  const fountainColGeo = boxUv(new CylinderGeometry(0.22, 0.3, 0.85, 12), 2.0);
+  const fountainUpperGeo = boxUv(new CylinderGeometry(0.55, 0.35, 0.2, 16), 2.0);
   const fountainJetGeo = new ConeGeometry(0.18, 0.9, 10);
   const jetDropGeo = new SphereGeometry(0.1, 8, 6);
   const jetMat = new MeshStandardMaterial({
     color: 0xe0f7fa,
     emissive: 0x38bdf8,
-    emissiveIntensity: 0.65,
+    emissiveIntensity: 0.32,
     transparent: true,
-    opacity: 0.85,
-    roughness: 0.1,
+    opacity: 0.82,
+    roughness: 0.08,
+    metalness: 0.12,
+    envMapIntensity: 1.4,
   });
 
   const fountainAngles = [Math.PI * 0.31, Math.PI * 0.69];
@@ -391,14 +785,14 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
     const fGrp = new Group();
     fGrp.position.set(Math.cos(fa) * fr, 0, Math.sin(fa) * fr);
 
-    const basin = new Mesh(fountainBasinGeo, stoneMat);
+    const basin = new Mesh(fountainBasinGeo, marbleMat);
     basin.position.y = 0.14;
-    const pool = new Mesh(fountainPoolGeo, moatWaterMat);
+    const pool = markGroundOverlay(new Mesh(fountainPoolGeo, moatWaterMat));
     pool.rotation.x = -Math.PI / 2;
     pool.position.y = 0.29;
-    const col = new Mesh(fountainColGeo, stoneMat);
+    const col = new Mesh(fountainColGeo, marbleMat);
     col.position.y = 0.65;
-    const upper = new Mesh(fountainUpperGeo, stoneMat);
+    const upper = new Mesh(fountainUpperGeo, marbleMat);
     upper.position.y = 1.05;
     const jet = new Mesh(fountainJetGeo, jetMat);
     jet.position.y = 1.55;
@@ -427,38 +821,217 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
     }
 
     group.add(fGrp);
+
+    // Sparkling translucent crystal water arcs & expanding mist shimmer rings on each fountain!
+    addSparklingFountainArcs(
+      group,
+      Math.cos(fa) * fr,
+      0.34,
+      Math.sin(fa) * fr,
+      4,
+      0.86,
+      1.12,
+      0x5ce1ff,
+      ctx,
+      f * 1.7,
+    );
   }
 
-  // Warm glowing courtyard lanterns flanking the 4 bridge entrances
-  const lampPostGeo = new CylinderGeometry(0.07, 0.11, 1.5, 8);
-  const lampOrbGeo = new OctahedronGeometry(0.22, 0);
+  // Warm glowing courtyard lanterns flanking the 4 bridge entrances + fairytale string-light garlands!
+  const lampPostGeo = boxUv(new CylinderGeometry(0.07, 0.11, 1.5, 8), 2.0);
+  const lampOrbGeo = new OctahedronGeometry(0.24, 0);
+  const garlandCordGeo = new CylinderGeometry(0.022, 0.022, 1, 5);
+  const garlandBulbGeo = new OctahedronGeometry(0.14, 0);
+  const garlandBulbMats = createTwinkleBulbMats([0xffd970, 0xffeeb0, 0xff9ed6], ctx, 1.55, 0.26);
+  const bridgeVineMat = new MeshStandardMaterial({
+    color: 0x2f8f4e,
+    emissive: 0x165e2d,
+    emissiveIntensity: 0.08,
+    roughness: 0.72,
+  });
+  const bridgeRoseMat = new MeshStandardMaterial({
+    color: 0xff6da8,
+    emissive: 0xff3b8b,
+    emissiveIntensity: 0.28,
+    roughness: 0.36,
+  });
+  const bridgeWisteriaMat = new MeshStandardMaterial({
+    color: 0xc996ff,
+    emissive: 0x9b51e0,
+    emissiveIntensity: 0.28,
+    roughness: 0.36,
+  });
+
+  const bridgeLanternTips: [number, number, number][] = [];
   for (let b = 0; b < 4; b++) {
     const yaw = (b * Math.PI) / 2;
+    const bxCenter = Math.sin(yaw) * 13.3;
+    const bzCenter = Math.cos(yaw) * 13.3;
+
+    // Lush climbing rose & wisteria garlands wreathing both marble bridge rails
+    for (const side of [-1, 1] as const) {
+      addClimbingFloralCluster(
+        group,
+        bxCenter + Math.cos(yaw) * side * 1.4,
+        0.58,
+        bzCenter - Math.sin(yaw) * side * 1.4,
+        2.9,
+        yaw,
+        bridgeRoseMat,
+        bridgeWisteriaMat,
+        bridgeVineMat,
+        6,
+      );
+    }
+
     for (const side of [-1, 1] as const) {
       const lx = Math.sin(yaw) * 14.9 + Math.cos(yaw) * side * 1.95;
       const lz = Math.cos(yaw) * 14.9 - Math.sin(yaw) * side * 1.95;
 
       const orbMat = new MeshStandardMaterial({
-        color: 0xfff8dc,
-        emissive: 0xffb74d,
-        emissiveIntensity: 0.95,
-        roughness: 0.15,
+        color: 0xfffdf0,
+        emissive: 0xffc65c,
+        emissiveIntensity: 1.52,
+        roughness: 0.12,
       });
       const post = new Mesh(lampPostGeo, trimGoldMat);
       post.position.set(lx, 0.75, lz);
-      const orb = new Mesh(lampOrbGeo, orbMat);
+      const orb = markGlowDecor(new Mesh(lampOrbGeo, orbMat));
       orb.position.set(lx, 1.62, lz);
       group.add(post, orb);
 
+      bridgeLanternTips.push([lx, 1.58, lz]);
       ctx.glowOrbs.push({
         mat: orbMat,
-        baseIntensity: 0.92,
-        amplitude: 0.2,
-        speed: 3.6,
+        baseIntensity: 1.52,
+        amplitude: 0.24,
+        speed: 3.4,
         phase: b * 1.1 + side * 0.5,
       });
+
+      // Festive catenary fairy-light swag linking each outer bridge lantern to the inner bridge post
+      const innerX = Math.sin(yaw) * 11.9 + Math.cos(yaw) * side * 1.32;
+      const innerZ = Math.cos(yaw) * 11.9 - Math.sin(yaw) * side * 1.32;
+      addPrecinctFairyGarland(
+        group,
+        lx,
+        1.54,
+        lz,
+        innerX,
+        1.1,
+        innerZ,
+        0.28,
+        5,
+        trimGoldMat,
+        garlandBulbMats,
+        garlandBulbGeo,
+        garlandCordGeo,
+      );
     }
+
+    // High welcoming fairy-light arch garland spanning above each bridge entrance (y = 2.65+)
+    const leftTip = bridgeLanternTips[bridgeLanternTips.length - 2]!;
+    const rightTip = bridgeLanternTips[bridgeLanternTips.length - 1]!;
+    const midBridgeX = (leftTip[0] + rightTip[0]) * 0.5;
+    const midBridgeZ = (leftTip[2] + rightTip[2]) * 0.5;
+    addPrecinctFairyGarland(
+      group,
+      leftTip[0],
+      1.6,
+      leftTip[2],
+      midBridgeX,
+      2.55,
+      midBridgeZ,
+      -0.18,
+      4,
+      trimGoldMat,
+      garlandBulbMats,
+      garlandBulbGeo,
+      garlandCordGeo,
+    );
+    addPrecinctFairyGarland(
+      group,
+      midBridgeX,
+      2.55,
+      midBridgeZ,
+      rightTip[0],
+      1.6,
+      rightTip[2],
+      -0.18,
+      4,
+      trimGoldMat,
+      garlandBulbMats,
+      garlandBulbGeo,
+      garlandCordGeo,
+    );
   }
+
+  // Floating glowing lotus water lanterns (đèn hoa sen) drifting along the Royal reflecting moat
+  const moatPadMat = new MeshStandardMaterial({
+    color: 0x3da854,
+    emissive: 0x17592a,
+    emissiveIntensity: 0.06,
+    roughness: 0.7,
+    side: DoubleSide,
+  });
+  const moatLotusPetalMat = new MeshStandardMaterial({
+    color: 0xffb7dc,
+    emissive: 0xff69b4,
+    emissiveIntensity: 0.45,
+    roughness: 0.3,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const moatLotusCoreMat = new MeshStandardMaterial({
+    color: 0xfffef0,
+    emissive: 0xffcb52,
+    emissiveIntensity: 1.58,
+    roughness: 0.1,
+  });
+  const moatLotusHaloMat = new MeshBasicMaterial({
+    color: 0xffe48c,
+    transparent: true,
+    opacity: 0.36,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+  ctx.glowOrbs.push({
+    mat: moatLotusCoreMat,
+    baseIntensity: 1.58,
+    amplitude: 0.24,
+    speed: 2.6,
+    phase: 0.7,
+  });
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.26;
+    if (isCardinalCorridor(a, 0.26)) continue;
+    const rLotus = 12.9 + (i % 2) * 0.72;
+    addFloatingLotusLantern(
+      group,
+      Math.cos(a) * rLotus,
+      0.03,
+      Math.sin(a) * rLotus,
+      moatLotusPetalMat,
+      moatLotusCoreMat,
+      moatPadMat,
+      moatLotusHaloMat,
+      ctx,
+      i * 0.85,
+      1.05,
+    );
+  }
+
+  // Drifting warm golden & rose-quartz fairytale sparkle orbs orbiting the royal courtyard
+  addCourtyardSparkleOrbs(
+    group,
+    12.4,
+    15.8,
+    12,
+    [0xffe078, 0xffa6da, 0x9ef6ff],
+    1.1,
+    3.6,
+    ctx,
+  );
 
   return ctx.handle;
 }
@@ -475,53 +1048,67 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   const ctx = createMutableHandle('mushroom', group);
   const R = Math.max(12, shelter.radius);
 
-  const barkMat = new MeshStandardMaterial({
-    color: 0x5c3c24,
-    emissive: 0x26160b,
-    emissiveIntensity: 0.14,
-    roughness: 0.88,
-  });
+  const barkMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x6e4a2e,
+      emissive: 0x26160b,
+      emissiveIntensity: 0.03,
+      roughness: 0.86,
+    }),
+    'bark',
+    { bumpScale: 0.22, envMapIntensity: 0.65 },
+  );
   const mossMat = new MeshStandardMaterial({
     color: 0x3b8c47,
     emissive: 0x1b4d24,
-    emissiveIntensity: 0.22,
-    roughness: 0.78,
+    emissiveIntensity: 0.05,
+    roughness: 0.84,
+    envMapIntensity: 0.62,
   });
   const fernMat = new MeshStandardMaterial({
     color: 0x2e9a4f,
     emissive: 0x165b2b,
-    emissiveIntensity: 0.22,
-    roughness: 0.65,
+    emissiveIntensity: 0.05,
+    roughness: 0.76,
+    envMapIntensity: 0.65,
     side: DoubleSide,
   });
-  const boulderMat = new MeshStandardMaterial({
-    color: 0x626e65,
-    roughness: 0.88,
-  });
-  const dewPoolMat = new MeshStandardMaterial({
-    color: 0x54e1d8,
-    emissive: 0x14919b,
-    emissiveIntensity: 0.42,
-    roughness: 0.12,
-    metalness: 0.35,
-    transparent: true,
-    opacity: 0.84,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const boulderMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x768279,
+      roughness: 0.88,
+    }),
+    'rock',
+    { bumpScale: 0.26, envMapIntensity: 0.7 },
+  );
+  const dewPoolMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x38bfb8,
+      emissive: 0x0d5c63,
+      emissiveIntensity: 0.1,
+      roughness: 0.08,
+      metalness: 0.16,
+      transparent: true,
+      opacity: 0.86,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'waterNormal',
+    { normalScale: 0.48, envMapIntensity: 1.45 },
+  );
   const dewShimmerMat = new MeshBasicMaterial({
     color: 0xdffef9,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.28,
     side: DoubleSide,
     depthWrite: false,
   });
 
   // Gnarled mossy root tendrils spreading radially from r = 3.5..11.2
-  const rootSegGeo = new CylinderGeometry(0.18, 0.26, 2.5, 7);
-  const rootTipGeo = new CylinderGeometry(0.06, 0.18, 2.3, 7);
+  const rootSegGeo = boxUv(new CylinderGeometry(0.18, 0.26, 2.5, 7), 2.0);
+  const rootTipGeo = boxUv(new CylinderGeometry(0.06, 0.18, 2.3, 7), 2.0);
   const mossCapGeo = new SphereGeometry(0.28, 7, 5);
   mossCapGeo.scale(1.4, 0.38, 0.9);
 
@@ -555,7 +1142,8 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   const poolZ = R - 3.3; // e.g. ~10.7 for R=14, ~9.7 for R=13
   const dewPoolGeo = new CircleGeometry(3.8, 28);
   dewPoolGeo.scale(1.35, 0.62, 1);
-  const dewPool = new Mesh(dewPoolGeo, dewPoolMat);
+  boxUv(dewPoolGeo, 3.6);
+  const dewPool = markGroundOverlay(new Mesh(dewPoolGeo, dewPoolMat));
   dewPool.rotation.x = -Math.PI / 2;
   dewPool.position.set(0, 0.011, poolZ);
   group.add(dewPool);
@@ -568,7 +1156,7 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   group.add(dewShimmer);
   ctx.shimmerRings.push({
     mesh: dewShimmer,
-    baseOpacity: 0.4,
+    baseOpacity: 0.26,
     speed: 2.3,
     phase: 0.6,
     rotateSpeed: 0,
@@ -577,7 +1165,7 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   // Curved mossy wooden footbridge over the dew-pool along +Z
   const bridge = new Group();
   bridge.position.set(0, 0, poolZ);
-  const plankGeo = new BoxGeometry(2.7, 0.13, 0.55);
+  const plankGeo = boxUv(new BoxGeometry(2.7, 0.13, 0.55), 2.2);
   for (let p = -3; p <= 3; p++) {
     const t = p / 3;
     const py = 0.34 - t * t * 0.22;
@@ -586,8 +1174,8 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     plank.rotation.x = t * 0.14;
     bridge.add(plank);
   }
-  const railPostGeo = new CylinderGeometry(0.08, 0.1, 0.62, 7);
-  const railBeamGeo = new BoxGeometry(0.11, 0.09, 4.4);
+  const railPostGeo = boxUv(new CylinderGeometry(0.08, 0.1, 0.62, 7), 1.8);
+  const railBeamGeo = boxUv(new BoxGeometry(0.11, 0.09, 4.4), 2.2);
   for (const side of [-1, 1] as const) {
     const beam = new Mesh(railBeamGeo, mossMat);
     beam.position.set(side * 1.32, 0.64, 0);
@@ -600,10 +1188,19 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   }
   group.add(bridge);
 
-  // Rustic timber garden fence posts with glowing lantern-caps around r = R - 0.8
-  const fencePostGeo = new CylinderGeometry(0.11, 0.14, 1.15, 7);
-  const fenceRailGeo = new BoxGeometry(1.75, 0.09, 0.1);
-  const lanternCapGeo = new SphereGeometry(0.19, 8, 8);
+  // Rustic timber garden fence posts with glowing lantern-caps + twinkling fairy-light garlands!
+  const fencePostGeo = boxUv(new CylinderGeometry(0.11, 0.14, 1.15, 7), 1.8);
+  const fenceRailGeo = boxUv(new BoxGeometry(1.75, 0.09, 0.1), 1.8);
+  const lanternCapGeo = new SphereGeometry(0.2, 8, 8);
+  const cordGeo = new CylinderGeometry(0.02, 0.02, 1, 5);
+  const bulbGeo = new OctahedronGeometry(0.13, 0);
+  const bulbMats = createTwinkleBulbMats(
+    [0xffd66b, shelter.colorHex || 0xff9ec7, 0x9effc8],
+    ctx,
+    1.5,
+    0.26,
+  );
+  const fencePostPts: [number, number, number][] = [];
   const fenceCount = 14;
   for (let i = 0; i < fenceCount; i++) {
     const a = (i / fenceCount) * Math.PI * 2 + 0.14;
@@ -623,26 +1220,122 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
 
     if (i % 2 === 0) {
       const capMat = new MeshStandardMaterial({
-        color: 0xfff5cc,
+        color: 0xfffce8,
         emissive: shelter.colorHex || 0xff9eb5,
-        emissiveIntensity: 0.9,
-        roughness: 0.2,
+        emissiveIntensity: 1.48,
+        roughness: 0.14,
       });
-      const cap = new Mesh(lanternCapGeo, capMat);
+      const cap = markGlowDecor(new Mesh(lanternCapGeo, capMat));
       cap.position.set(fx, 1.24, fz);
       group.add(cap);
       ctx.glowOrbs.push({
         mat: capMat,
-        baseIntensity: 0.88,
-        amplitude: 0.25,
+        baseIntensity: 1.48,
+        amplitude: 0.26,
         speed: 3.1,
         phase: i * 0.8,
       });
     }
+    fencePostPts.push([fx, 1.12, fz]);
+  }
+  for (let i = 0; i < fencePostPts.length; i++) {
+    const pA = fencePostPts[i]!;
+    const pB = fencePostPts[(i + 1) % fencePostPts.length]!;
+    if (Math.hypot(pA[0] - pB[0], pA[2] - pB[2]) < 5.6) {
+      addPrecinctFairyGarland(
+        group,
+        pA[0],
+        pA[1],
+        pA[2],
+        pB[0],
+        pB[1],
+        pB[2],
+        0.24,
+        5,
+        barkMat,
+        bulbMats,
+        bulbGeo,
+        cordGeo,
+      );
+    }
   }
 
+  // Lush climbing rose & wisteria garlands wreathing the mossy footbridge + floating dew-pool lotus lanterns!
+  const mushRoseMat = new MeshStandardMaterial({
+    color: 0xff80b5,
+    emissive: 0xff4081,
+    emissiveIntensity: 0.26,
+    roughness: 0.38,
+  });
+  const mushWistMat = new MeshStandardMaterial({
+    color: 0xffe680,
+    emissive: 0xffc107,
+    emissiveIntensity: 0.28,
+    roughness: 0.38,
+  });
+  for (const side of [-1, 1] as const) {
+    addClimbingFloralCluster(
+      group,
+      side * 1.38,
+      0.72,
+      poolZ,
+      3.8,
+      0,
+      mushRoseMat,
+      mushWistMat,
+      mossMat,
+      7,
+    );
+  }
+  addSparklingFountainArcs(group, -2.5, 0.04, poolZ, 3, 0.72, 0.78, 0x64ffda, ctx, 0.4);
+  addSparklingFountainArcs(group, 2.5, 0.04, poolZ, 3, 0.72, 0.78, 0x64ffda, ctx, 2.2);
+
+  const dewLotusCoreMat = new MeshStandardMaterial({
+    color: 0xfffef0,
+    emissive: 0xffd54f,
+    emissiveIntensity: 1.54,
+    roughness: 0.12,
+  });
+  const dewLotusHaloMat = new MeshBasicMaterial({
+    color: 0xffe696,
+    transparent: true,
+    opacity: 0.34,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+  ctx.glowOrbs.push({
+    mat: dewLotusCoreMat,
+    baseIntensity: 1.54,
+    amplitude: 0.24,
+    speed: 2.5,
+    phase: 0.4,
+  });
+  const dewLotusCoords: readonly [number, number][] = [
+    [-3.1, poolZ - 0.85],
+    [-2.4, poolZ + 0.95],
+    [2.4, poolZ - 0.9],
+    [3.1, poolZ + 0.85],
+  ];
+  for (let i = 0; i < dewLotusCoords.length; i++) {
+    const [lx, lz] = dewLotusCoords[i]!;
+    addFloatingLotusLantern(
+      group,
+      lx,
+      0.03,
+      lz,
+      mushRoseMat,
+      dewLotusCoreMat,
+      mossMat,
+      dewLotusHaloMat,
+      ctx,
+      i * 1.1,
+      0.86,
+    );
+  }
+  addCourtyardSparkleOrbs(group, 5.8, R + 1.2, 10, [0xffe47a, 0x80ffcb, 0xffa6df], 0.9, 3.2, ctx);
+
   // Lush ring of rainforest ferns, woodland boulders, and clustered toadstools (r = R + 0.6 .. R + 2.7)
-  const boulderGeo = new DodecahedronGeometry(0.68, 0);
+  const boulderGeo = boxUv(new DodecahedronGeometry(0.68, 0), 2.4);
   const fernBladeGeo = new ConeGeometry(0.24, 1.05, 4);
   fernBladeGeo.scale(1, 1, 0.25);
   const toadStemGeo = new CylinderGeometry(0.09, 0.13, 0.42, 8);
@@ -650,12 +1343,13 @@ function buildMushroomGladePrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   const toadMat = new MeshStandardMaterial({
     color: 0xff6b8b,
     emissive: 0xd81b60,
-    emissiveIntensity: 0.35,
-    roughness: 0.35,
+    emissiveIntensity: 0.12,
+    roughness: 0.42,
+    envMapIntensity: 0.8,
   });
   const toadCreamMat = new MeshStandardMaterial({
     color: 0xfff8e7,
-    roughness: 0.6,
+    roughness: 0.65,
   });
 
   for (let i = 0; i < 12; i++) {
@@ -735,56 +1429,70 @@ function buildCrystalTundraPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   const R = Math.max(12, shelter.radius);
   const accent = shelter.colorHex || 0x00e5ff;
 
-  const iceLakeMat = new MeshStandardMaterial({
-    color: 0xcfefff,
-    emissive: accent,
-    emissiveIntensity: 0.18,
-    roughness: 0.08,
-    metalness: 0.48,
-    transparent: true,
-    opacity: 0.88,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const iceLakeMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xcbeeff,
+      emissive: accent,
+      emissiveIntensity: 0.08,
+      roughness: 0.1,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.88,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'waterNormal',
+    { normalScale: 0.16, envMapIntensity: 1.4 },
+  );
   const crackMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.55,
     side: DoubleSide,
     depthWrite: false,
   });
   const snowMat = new MeshStandardMaterial({
     color: 0xf4fbff,
     emissive: 0x90caf9,
-    emissiveIntensity: 0.14,
-    roughness: 0.72,
+    emissiveIntensity: 0.04,
+    roughness: 0.76,
+    envMapIntensity: 0.75,
   });
-  const slateMat = new MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.82,
-    metalness: 0.18,
-  });
+  const slateMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x7cb8ee,
+      emissive: 0x266ab8,
+      emissiveIntensity: 0.16,
+      roughness: 0.28,
+      metalness: 0.22,
+    }),
+    'marble',
+    { bumpScale: 0.14, envMapIntensity: 1.28 },
+  );
   const iceCrystalMat = new MeshStandardMaterial({
     color: accent,
     emissive: accent,
-    emissiveIntensity: 0.65,
-    roughness: 0.12,
-    metalness: 0.3,
+    emissiveIntensity: 0.36,
+    roughness: 0.1,
+    metalness: 0.14,
+    envMapIntensity: 1.4,
     transparent: true,
     opacity: 0.88,
   });
   const mistMat = new MeshBasicMaterial({
     color: 0xdff6ff,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.2,
     side: DoubleSide,
     depthWrite: false,
   });
 
   // Mirror-smooth frozen ice lake terrace (r = 8.6 .. R + 2.4)
-  const lakeRing = new Mesh(new RingGeometry(8.6, R + 2.4, 36), iceLakeMat);
+  const lakeRing = markGroundOverlay(
+    new Mesh(boxUv(new RingGeometry(8.6, R + 2.4, 36), 5.0), iceLakeMat),
+  );
   lakeRing.rotation.x = -Math.PI / 2;
   lakeRing.position.y = 0.011;
   group.add(lakeRing);
@@ -815,10 +1523,11 @@ function buildCrystalTundraPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   archGroup.add(archTop);
   group.add(archGroup);
 
-  // Ring of carved ice-stone obelisks & glowing blue glacial braziers around r = R - 1.2
-  const obeliskBodyGeo = new CylinderGeometry(0.24, 0.4, 1.9, 6);
+  // Ring of carved frost-sapphire glacier obelisks & glowing blue glacial braziers around r = R - 1.2
+  const obeliskBodyGeo = boxUv(new CylinderGeometry(0.24, 0.4, 1.9, 6), 2.0);
+  const obeliskCollarGeo = new TorusGeometry(0.32, 0.055, 6, 12);
   const obeliskTipGeo = new ConeGeometry(0.26, 0.65, 6);
-  const brazierBowlGeo = new CylinderGeometry(0.45, 0.25, 0.52, 8);
+  const brazierBowlGeo = boxUv(new CylinderGeometry(0.45, 0.25, 0.52, 8), 2.0);
   const flameGeo = new OctahedronGeometry(0.28, 0);
   flameGeo.scale(0.8, 1.4, 0.8);
 
@@ -832,25 +1541,28 @@ function buildCrystalTundraPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     if (i % 2 === 0) {
       const obBase = new Mesh(obeliskBodyGeo, slateMat);
       obBase.position.set(ox, 0.95, oz);
+      const obCollar = new Mesh(obeliskCollarGeo, iceCrystalMat);
+      obCollar.rotation.x = Math.PI / 2;
+      obCollar.position.set(ox, 1.88, oz);
       const obTip = new Mesh(obeliskTipGeo, iceCrystalMat);
       obTip.position.set(ox, 2.22, oz);
-      group.add(obBase, obTip);
+      group.add(obBase, obCollar, obTip);
     } else {
       const bowl = new Mesh(brazierBowlGeo, slateMat);
       bowl.position.set(ox, 0.26, oz);
       const flameMat = new MeshStandardMaterial({
-        color: 0xe0ffff,
-        emissive: 0x00e5ff,
-        emissiveIntensity: 1.0,
+        color: 0xf0ffff,
+        emissive: 0x38f6ff,
+        emissiveIntensity: 1.56,
         roughness: 0.1,
       });
-      const flame = new Mesh(flameGeo, flameMat);
+      const flame = markGlowDecor(new Mesh(flameGeo, flameMat));
       flame.position.set(ox, 0.72, oz);
       group.add(bowl, flame);
       ctx.glowOrbs.push({
         mat: flameMat,
-        baseIntensity: 0.95,
-        amplitude: 0.28,
+        baseIntensity: 1.56,
+        amplitude: 0.3,
         speed: 4.2,
         phase: i * 1.1,
       });
@@ -864,9 +1576,70 @@ function buildCrystalTundraPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     }
   }
 
+  // Sparkling crystalline ice-fountain arcs & aurora fairy-light garlands across the frozen lake!
+  const crystalCordGeo = new CylinderGeometry(0.02, 0.02, 1, 5);
+  const crystalBulbGeo = new OctahedronGeometry(0.14, 0);
+  const crystalCordMat = new MeshStandardMaterial({
+    color: 0xc2f0ff,
+    emissive: 0x56d4ff,
+    emissiveIntensity: 0.42,
+    roughness: 0.2,
+    metalness: 0.6,
+  });
+  const crystalBulbMats = createTwinkleBulbMats(
+    [0x78f8ff, 0xfff0a8, 0xd4a6ff],
+    ctx,
+    1.56,
+    0.28,
+  );
+  const crystalGarlandPts: [number, number, number][] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.26;
+    if (isCardinalCorridor(a, 0.34)) continue;
+    const rRing = R - 1.1;
+    crystalGarlandPts.push([Math.cos(a) * rRing, i % 2 === 0 ? 2.2 : 1.35, Math.sin(a) * rRing]);
+  }
+  for (let i = 0; i < crystalGarlandPts.length; i++) {
+    const pA = crystalGarlandPts[i]!;
+    const pB = crystalGarlandPts[(i + 1) % crystalGarlandPts.length]!;
+    if (Math.hypot(pA[0] - pB[0], pA[2] - pB[2]) < 11.0) {
+      addPrecinctFairyGarland(
+        group,
+        pA[0],
+        pA[1],
+        pA[2],
+        pB[0],
+        pB[1],
+        pB[2],
+        0.48,
+        7,
+        crystalCordMat,
+        crystalBulbMats,
+        crystalBulbGeo,
+        crystalCordGeo,
+      );
+    }
+  }
+  // Twin sparkling crystal ice-fountain arcs flanking the front frost arch
+  for (const side of [-1, 1] as const) {
+    addSparklingFountainArcs(
+      group,
+      side * 4.4,
+      0.1,
+      R - 2.4,
+      4,
+      0.84,
+      1.05,
+      accent,
+      ctx,
+      side > 0 ? 0.3 : 1.9,
+    );
+  }
+  addCourtyardSparkleOrbs(group, 8.8, R + 1.4, 10, [0x7ef8ff, 0xfff3b0, 0xd8b4fe], 1.1, 3.8, ctx);
+
   // Jagged snowdrifts & frost-covered dark slate boulders around r = R + 0.8 .. R + 2.8
   const snowdriftGeo = new SphereGeometry(1.15, 10, 8);
-  const rockGeo = new DodecahedronGeometry(0.74, 0);
+  const rockGeo = boxUv(new DodecahedronGeometry(0.74, 0), 2.5);
   const frostCapGeo = new ConeGeometry(0.56, 0.35, 6);
 
   for (let i = 0; i < 12; i++) {
@@ -926,80 +1699,110 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   const ctx = createMutableHandle('mermaid', group);
   const R = Math.max(13, shelter.radius);
 
-  const sandMat = new MeshStandardMaterial({
-    color: 0xf4d898,
-    emissive: 0x8a6d3b,
-    emissiveIntensity: 0.1,
-    roughness: 0.85,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const lagoonMat = new MeshStandardMaterial({
-    color: 0x16d9e8,
-    emissive: 0x0097a7,
-    emissiveIntensity: 0.32,
-    roughness: 0.14,
-    metalness: 0.28,
-    transparent: true,
-    opacity: 0.82,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const sandMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xf4d898,
+      emissive: 0x8a6d3b,
+      emissiveIntensity: 0.03,
+      roughness: 0.88,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'sandstone',
+    { bumpScale: 0.14, envMapIntensity: 0.68 },
+  );
+  const lagoonMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x10d8e8,
+      emissive: 0x067f94,
+      emissiveIntensity: 0.16,
+      roughness: 0.08,
+      metalness: 0.16,
+      transparent: true,
+      opacity: 0.88,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'waterNormal',
+    { normalScale: 0.52, envMapIntensity: 1.5 },
+  );
   const foamMat = new MeshBasicMaterial({
     color: 0xebffff,
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.44,
     side: DoubleSide,
     depthWrite: false,
   });
-  const seaRockMat = new MeshStandardMaterial({
-    color: 0x62727b,
-    roughness: 0.86,
-  });
-  const coralMat = new MeshStandardMaterial({
-    color: 0xff6b8b,
-    emissive: 0xff4081,
-    emissiveIntensity: 0.38,
-    roughness: 0.38,
-  });
-  const palmTrunkMat = new MeshStandardMaterial({
-    color: 0x8d5b3c,
-    roughness: 0.85,
-  });
+  const seaRockMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x73848e,
+      roughness: 0.88,
+    }),
+    'rock',
+    { bumpScale: 0.26, envMapIntensity: 0.72 },
+  );
+  const coralMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xff6b8b,
+      emissive: 0xff4081,
+      emissiveIntensity: 0.12,
+      roughness: 0.46,
+    }),
+    'rock',
+    { bumpScale: 0.16, envMapIntensity: 0.82 },
+  );
+  const palmTrunkMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x996543,
+      roughness: 0.86,
+    }),
+    'bark',
+    { bumpScale: 0.22, envMapIntensity: 0.66 },
+  );
   const palmLeafMat = new MeshStandardMaterial({
     color: 0x2ea043,
     emissive: 0x14532d,
-    emissiveIntensity: 0.2,
-    roughness: 0.55,
+    emissiveIntensity: 0.05,
+    roughness: 0.72,
+    envMapIntensity: 0.68,
     side: DoubleSide,
   });
   const kelpMat = new MeshStandardMaterial({
     color: 0x1abc9c,
     emissive: 0x0e7490,
-    emissiveIntensity: 0.3,
-    roughness: 0.45,
+    emissiveIntensity: 0.08,
+    roughness: 0.6,
+    envMapIntensity: 0.72,
     side: DoubleSide,
   });
-  const shellMat = new MeshStandardMaterial({
-    color: 0xfff0f5,
-    emissive: 0x00bcd4,
-    emissiveIntensity: 0.18,
-    roughness: 0.25,
-    metalness: 0.25,
-  });
+  const shellMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xfff0f5,
+      emissive: 0x00bcd4,
+      emissiveIntensity: 0.05,
+      roughness: 0.26,
+      metalness: 0.18,
+    }),
+    'marble',
+    { bumpScale: 0.07, envMapIntensity: 1.05 },
+  );
 
   // Golden sandy beach terrace (r = 10.6 .. 13.4)
-  const sandTerrace = new Mesh(new RingGeometry(10.55, 13.4, 44), sandMat);
+  const sandTerrace = markGroundOverlay(
+    new Mesh(boxUv(new RingGeometry(10.55, 13.4, 44), 4.5), sandMat),
+  );
   sandTerrace.rotation.x = -Math.PI / 2;
   sandTerrace.position.y = 0.01;
   group.add(sandTerrace);
 
   // Shallow crystal-turquoise lagoon water (r = 13.1 .. R + 3.6)
-  const lagoonRing = new Mesh(new RingGeometry(13.1, R + 3.6, 48), lagoonMat);
+  const lagoonRing = markGroundOverlay(
+    new Mesh(boxUv(new RingGeometry(13.1, R + 3.6, 48), 5.0), lagoonMat),
+  );
   lagoonRing.rotation.x = -Math.PI / 2;
   lagoonRing.position.y = 0.013;
   group.add(lagoonRing);
@@ -1012,7 +1815,7 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   ctx.waveRings.push({
     mesh: innerFoam,
     baseScale: 1.0,
-    baseOpacity: 0.58,
+    baseOpacity: 0.44,
     speed: 2.1,
     phase: 0,
   });
@@ -1024,14 +1827,14 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   ctx.waveRings.push({
     mesh: outerFoam,
     baseScale: 1.0,
-    baseOpacity: 0.45,
+    baseOpacity: 0.34,
     speed: 1.8,
     phase: Math.PI * 0.7,
   });
 
   // Coral-arch entrance pillars flanking +Z path (wide 5.4u entryway)
-  const pillarGeo = new CylinderGeometry(0.32, 0.45, 2.7, 10);
-  const coralArchGeo = new TorusGeometry(2.7, 0.17, 8, 22, Math.PI);
+  const pillarGeo = boxUv(new CylinderGeometry(0.32, 0.45, 2.7, 10), 2.2);
+  const coralArchGeo = boxUv(new TorusGeometry(2.7, 0.17, 8, 22, Math.PI), 2.5);
   const orbGeo = new SphereGeometry(0.28, 10, 8);
   const gateArch = new Group();
   gateArch.position.set(0, 0, 12.2);
@@ -1040,17 +1843,17 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     pillar.position.set(side * 2.7, 1.35, 0);
     const orbMat = new MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0x00e5ff,
-      emissiveIntensity: 0.9,
-      roughness: 0.12,
+      emissive: 0x38f8ff,
+      emissiveIntensity: 1.54,
+      roughness: 0.1,
     });
-    const orb = new Mesh(orbGeo, orbMat);
+    const orb = markGlowDecor(new Mesh(orbGeo, orbMat));
     orb.position.set(side * 2.7, 2.85, 0);
     gateArch.add(pillar, orb);
     ctx.glowOrbs.push({
       mat: orbMat,
-      baseIntensity: 0.88,
-      amplitude: 0.22,
+      baseIntensity: 1.54,
+      amplitude: 0.26,
       speed: 2.8,
       phase: side,
     });
@@ -1060,15 +1863,78 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   gateArch.add(archSpan);
   group.add(gateArch);
 
-  // Giant pearl shells nestled along the sandy beach terrace
+  // Tropical hibiscus & pearl blossom garlands + aquamarine string lights around the coral arch!
+  const merCordGeo = new CylinderGeometry(0.02, 0.02, 1, 5);
+  const merBulbGeo = new OctahedronGeometry(0.14, 0);
+  const merCordMat = new MeshStandardMaterial({
+    color: 0xfff0cc,
+    emissive: 0x7ef8ff,
+    emissiveIntensity: 0.3,
+    roughness: 0.22,
+    metalness: 0.6,
+  });
+  const merBulbMats = createTwinkleBulbMats([0x6ef8ff, 0xffe696, 0xff9ec7], ctx, 1.55, 0.28);
+  const merBloomMat = new MeshStandardMaterial({
+    color: 0xff7aa8,
+    emissive: 0xff4081,
+    emissiveIntensity: 0.32,
+    roughness: 0.34,
+  });
+  const merSeaLavenderMat = new MeshStandardMaterial({
+    color: 0x9ef8ff,
+    emissive: 0x00d4e8,
+    emissiveIntensity: 0.34,
+    roughness: 0.34,
+  });
+  addClimbingFloralCluster(
+    group,
+    0,
+    5.2,
+    12.2,
+    3.6,
+    Math.PI / 2,
+    merBloomMat,
+    merSeaLavenderMat,
+    kelpMat,
+    7,
+  );
+  // Pearl-crowned lagoon posts flanking the cove with twinkling fairy garlands
+  const seaPostGeo = boxUv(new CylinderGeometry(0.09, 0.13, 1.9, 8), 2.0);
+  for (const side of [-1, 1] as const) {
+    const px = side * 6.2;
+    const pz = 11.4;
+    const sPost = new Mesh(seaPostGeo, shellMat);
+    sPost.position.set(px, 0.95, pz);
+    group.add(sPost);
+    addPrecinctFairyGarland(
+      group,
+      side * 2.7,
+      2.75,
+      12.2,
+      px,
+      1.92,
+      pz,
+      0.42,
+      6,
+      merCordMat,
+      merBulbMats,
+      merBulbGeo,
+      merCordGeo,
+    );
+  }
+
+  // Giant pearl shells nestled along the sandy beach terrace + sparkling sea-spray water arcs
   const shellCupGeo = new SphereGeometry(0.65, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
   shellCupGeo.scale(1.2, 0.42, 1.0);
+  boxUv(shellCupGeo, 2.0);
   const pearlOrbGeo = new SphereGeometry(0.24, 10, 8);
   const pearlOrbMat = new MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0x7ef8ff,
-    emissiveIntensity: 0.85,
-    roughness: 0.1,
+    emissiveIntensity: 1.48,
+    roughness: 0.08,
+    metalness: 0.25,
+    envMapIntensity: 1.4,
   });
   const shellAngles = [Math.PI * 0.28, Math.PI * 0.72, Math.PI * 1.25, Math.PI * 1.75];
   for (let i = 0; i < shellAngles.length; i++) {
@@ -1083,14 +1949,76 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     lid.position.set(sx, 0.36, sz);
     lid.rotation.y = -a;
     lid.rotation.x = -0.55;
-    const pearl = new Mesh(pearlOrbGeo, pearlOrbMat);
+    const pearl = markGlowDecor(new Mesh(pearlOrbGeo, pearlOrbMat));
     pearl.position.set(sx, 0.32, sz);
     group.add(bottom, lid, pearl);
+    if (i < 2) {
+      addSparklingFountainArcs(
+        group,
+        Math.cos(a) * (sr + 1.9),
+        0.04,
+        Math.sin(a) * (sr + 1.9),
+        4,
+        0.82,
+        0.95,
+        0x4ef6ff,
+        ctx,
+        i * 1.8,
+      );
+    }
   }
 
+  // Floating glowing sea-lotus lanterns bobbing on the turquoise Mermaid cove
+  const covePadMat = new MeshStandardMaterial({
+    color: 0x26b89e,
+    emissive: 0x0b6b64,
+    emissiveIntensity: 0.08,
+    roughness: 0.65,
+    side: DoubleSide,
+  });
+  const coveLotusCoreMat = new MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffe48c,
+    emissiveIntensity: 1.56,
+    roughness: 0.1,
+  });
+  const coveLotusHaloMat = new MeshBasicMaterial({
+    color: 0x8efaff,
+    transparent: true,
+    opacity: 0.36,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+  ctx.glowOrbs.push({
+    mat: coveLotusCoreMat,
+    baseIntensity: 1.56,
+    amplitude: 0.26,
+    speed: 2.5,
+    phase: 0.9,
+  });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.38;
+    if (isCardinalCorridor(a, 0.28)) continue;
+    const lr = 14.3 + (i % 2) * 1.1;
+    addFloatingLotusLantern(
+      group,
+      Math.cos(a) * lr,
+      0.03,
+      Math.sin(a) * lr,
+      i % 2 === 0 ? merBloomMat : merSeaLavenderMat,
+      coveLotusCoreMat,
+      covePadMat,
+      coveLotusHaloMat,
+      ctx,
+      i * 0.95,
+      1.0,
+    );
+  }
+  addCourtyardSparkleOrbs(group, 11.4, R + 1.6, 10, [0x7ef8ff, 0xffe48e, 0xff9ec7], 1.1, 3.8, ctx);
+
   // Weathered sea-rocks, tide-pools & swaying kelp/sea-fan clusters in the lagoon
-  const rockGeo = new DodecahedronGeometry(0.75, 0);
-  const tidePoolGeo = new CircleGeometry(1.15, 16);
+  const rockGeo = boxUv(new DodecahedronGeometry(0.75, 0), 2.5);
+  const tidePoolGeo = boxUv(new CircleGeometry(1.15, 16), 2.5);
   const kelpBladeGeo = new BoxGeometry(0.18, 1.35, 0.05);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + 0.24;
@@ -1107,7 +2035,7 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     group.add(rock);
 
     if (i % 2 === 0) {
-      const tp = new Mesh(tidePoolGeo, lagoonMat);
+      const tp = markGroundOverlay(new Mesh(tidePoolGeo, lagoonMat));
       tp.rotation.x = -Math.PI / 2;
       tp.position.set(x * 0.9, 0.016, z * 0.9);
       group.add(tp);
@@ -1134,7 +2062,7 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   }
 
   // Curved coastal palm trees framing the back arc (-Z hemisphere)
-  const trunkSegGeo = new CylinderGeometry(0.16, 0.22, 1.35, 8);
+  const trunkSegGeo = boxUv(new CylinderGeometry(0.16, 0.22, 1.35, 8), 2.0);
   const frondGeo = new ConeGeometry(0.45, 2.3, 4);
   frondGeo.scale(1, 1, 0.18);
   const palmAngles = [Math.PI * 1.18, Math.PI * 1.38, Math.PI * 1.62, Math.PI * 1.82];
@@ -1194,75 +2122,95 @@ function buildCandyOrchardPrecinct(shelter: ShelterHouse): CastlePrecinctHandle 
   const ctx = createMutableHandle('candy', group);
   const R = Math.max(13, shelter.radius);
 
-  const creamStoneMat = new MeshStandardMaterial({
-    color: 0xfff1dc,
-    emissive: 0xffe0b2,
-    emissiveIntensity: 0.14,
-    roughness: 0.65,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const caramelMat = new MeshStandardMaterial({
-    color: 0xd98a4e,
-    emissive: 0x8d4e1f,
-    emissiveIntensity: 0.14,
-    roughness: 0.55,
-  });
+  const creamStoneMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xfff1dc,
+      emissive: 0xffe0b2,
+      emissiveIntensity: 0.04,
+      roughness: 0.76,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'stoneMasonry',
+    { bumpScale: 0.16, envMapIntensity: 0.78 },
+  );
+  const caramelMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xdf9559,
+      emissive: 0x8d4e1f,
+      emissiveIntensity: 0.04,
+      roughness: 0.68,
+    }),
+    'sandstone',
+    { bumpScale: 0.14, envMapIntensity: 0.78 },
+  );
   const hedgeLeafMat = new MeshStandardMaterial({
-    color: 0x66bb6a,
+    color: 0x5cad60,
     emissive: 0x2e7d32,
-    emissiveIntensity: 0.2,
-    roughness: 0.65,
+    emissiveIntensity: 0.05,
+    roughness: 0.78,
+    envMapIntensity: 0.65,
   });
-  const berryPinkMat = new MeshStandardMaterial({
-    color: 0xff6b9d,
-    emissive: 0xff4081,
-    emissiveIntensity: 0.45,
-    roughness: 0.25,
-  });
+  const berryPinkMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xff6b9d,
+      emissive: 0xff4081,
+      emissiveIntensity: 0.12,
+      roughness: 0.42,
+    }),
+    'roofSlate',
+    { bumpScale: 0.12, envMapIntensity: 0.88 },
+  );
   const peachBlossomMat = new MeshStandardMaterial({
     color: 0xffb38a,
     emissive: 0xff8a65,
-    emissiveIntensity: 0.38,
-    roughness: 0.35,
+    emissiveIntensity: 0.14,
+    roughness: 0.48,
+    envMapIntensity: 0.76,
   });
-  const mintStripeMat = new MeshStandardMaterial({
-    color: 0x80cbc4,
-    emissive: 0x26a69a,
-    emissiveIntensity: 0.22,
-    roughness: 0.38,
-  });
+  const mintStripeMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x80cbc4,
+      emissive: 0x26a69a,
+      emissiveIntensity: 0.08,
+      roughness: 0.44,
+    }),
+    'roofSlate',
+    { bumpScale: 0.12, envMapIntensity: 0.88 },
+  );
 
   // Warm cobblestone & cream-stone radial plaza (r = 10.1 .. R + 0.8)
-  const plazaRing = new Mesh(new RingGeometry(10.05, R + 0.8, 40), creamStoneMat);
+  const plazaRing = markGroundOverlay(
+    new Mesh(boxUv(new RingGeometry(10.05, R + 0.8, 40), 4.0), creamStoneMat),
+  );
   plazaRing.rotation.x = -Math.PI / 2;
   plazaRing.position.y = 0.01;
   group.add(plazaRing);
 
-  const plazaCurb = new Mesh(new TorusGeometry(R + 0.82, 0.14, 8, 44), caramelMat);
+  const plazaCurb = new Mesh(boxUv(new TorusGeometry(R + 0.82, 0.14, 8, 44), 3.0), caramelMat);
   plazaCurb.rotation.x = Math.PI / 2;
   plazaCurb.scale.set(1, 1, 0.55);
   plazaCurb.position.y = 0.05;
   group.add(plazaCurb);
 
   // Caramel-stone stepping avenue along +Z entrance and side paths
-  const stepStoneGeo = new CylinderGeometry(0.95, 1.05, 0.09, 10);
+  const stepStoneGeo = boxUv(new CylinderGeometry(0.95, 1.05, 0.09, 10), 2.5);
   for (let i = 0; i < 6; i++) {
     const sz = 10.7 + i * 1.45;
     if (sz > R + 3.6) break;
-    const st = new Mesh(stepStoneGeo, caramelMat);
+    const st = markGroundOverlay(new Mesh(stepStoneGeo, caramelMat));
     st.scale.set(1.45, 1, 0.82);
     st.position.set(Math.sin(i * 0.9) * 0.32, 0.035, sz);
     group.add(st);
   }
-  const sideStepGeo = new CylinderGeometry(0.72, 0.8, 0.08, 10);
+  const sideStepGeo = boxUv(new CylinderGeometry(0.72, 0.8, 0.08, 10), 2.5);
   for (const angle of [0, Math.PI, -Math.PI / 2] as const) {
     for (let i = 0; i < 4; i++) {
       const sr = 11.2 + i * 1.55;
       if (sr > R + 3.2) break;
-      const st = new Mesh(sideStepGeo, caramelMat);
+      const st = markGroundOverlay(new Mesh(sideStepGeo, caramelMat));
       st.position.set(Math.cos(angle) * sr, 0.032, Math.sin(angle) * sr);
       group.add(st);
     }
@@ -1295,9 +2243,9 @@ function buildCandyOrchardPrecinct(shelter: ShelterHouse): CastlePrecinctHandle 
   }
 
   // Charming striped courtyard gazebos/pergolas in back diagonal gardens
-  const gazeboColGeo = new CylinderGeometry(0.12, 0.14, 2.1, 8);
-  const gazeboRoofGeo = new ConeGeometry(1.75, 1.15, 8);
-  const gazeboRingGeo = new TorusGeometry(1.45, 0.11, 6, 16);
+  const gazeboColGeo = boxUv(new CylinderGeometry(0.12, 0.14, 2.1, 8), 2.0);
+  const gazeboRoofGeo = boxUv(new ConeGeometry(1.75, 1.15, 8), 2.2);
+  const gazeboRingGeo = boxUv(new TorusGeometry(1.45, 0.11, 6, 16), 2.2);
   const gazeboAngles = [Math.PI * 1.24, Math.PI * 1.76];
   for (let g = 0; g < gazeboAngles.length; g++) {
     const ga = gazeboAngles[g]!;
@@ -1321,7 +2269,7 @@ function buildCandyOrchardPrecinct(shelter: ShelterHouse): CastlePrecinctHandle 
   }
 
   // Glowing honey-orb lamp posts flanking +Z avenue and diagonal plaza
-  const postGeo = new CylinderGeometry(0.08, 0.12, 1.75, 8);
+  const postGeo = boxUv(new CylinderGeometry(0.08, 0.12, 1.75, 8), 2.0);
   const honeyOrbGeo = new SphereGeometry(0.26, 10, 8);
   const lampPositions: readonly [number, number][] = [
     [-2.4, 12.2],
@@ -1334,25 +2282,126 @@ function buildCandyOrchardPrecinct(shelter: ShelterHouse): CastlePrecinctHandle 
   for (let i = 0; i < lampPositions.length; i++) {
     const [lx, lz] = lampPositions[i]!;
     const orbMat = new MeshStandardMaterial({
-      color: 0xfff8e1,
-      emissive: 0xffb300,
-      emissiveIntensity: 0.92,
-      roughness: 0.15,
+      color: 0xfffdf0,
+      emissive: 0xffc648,
+      emissiveIntensity: 1.52,
+      roughness: 0.12,
     });
     const post = new Mesh(postGeo, caramelMat);
     post.position.set(lx, 0.88, lz);
-    const orb = new Mesh(honeyOrbGeo, orbMat);
+    const orb = markGlowDecor(new Mesh(honeyOrbGeo, orbMat));
     orb.position.set(lx, 1.88, lz);
     group.add(post, orb);
 
     ctx.glowOrbs.push({
       mat: orbMat,
-      baseIntensity: 0.9,
-      amplitude: 0.22,
+      baseIntensity: 1.52,
+      amplitude: 0.25,
       speed: 2.9,
       phase: i * 0.85,
     });
   }
+
+  // Festive candy fairytale string-light garlands, floral gazebo vines & twin sparkling crystal fountains!
+  const candyCordGeo = new CylinderGeometry(0.02, 0.02, 1, 5);
+  const candyBulbGeo = new OctahedronGeometry(0.14, 0);
+  const candyBulbMats = createTwinkleBulbMats([0xffe070, 0xff88c8, 0x7efce8], ctx, 1.55, 0.26);
+  const candyGarlandPairs: readonly [number, number][] = [
+    [0, 2],
+    [1, 3],
+    [0, 5],
+    [1, 4],
+  ];
+  for (const [ia, ib] of candyGarlandPairs) {
+    const a = lampPositions[ia]!;
+    const b = lampPositions[ib]!;
+    addPrecinctFairyGarland(
+      group,
+      a[0],
+      1.82,
+      a[1],
+      b[0],
+      1.82,
+      b[1],
+      0.38,
+      6,
+      caramelMat,
+      candyBulbMats,
+      candyBulbGeo,
+      candyCordGeo,
+    );
+  }
+  const candyRoseMat = new MeshStandardMaterial({
+    color: 0xff7cb8,
+    emissive: 0xff4081,
+    emissiveIntensity: 0.26,
+    roughness: 0.36,
+  });
+  const candyWistMat = new MeshStandardMaterial({
+    color: 0xffd180,
+    emissive: 0xffab40,
+    emissiveIntensity: 0.28,
+    roughness: 0.36,
+  });
+  for (let g = 0; g < gazeboAngles.length; g++) {
+    const ga = gazeboAngles[g]!;
+    const gr = R - 0.6;
+    addClimbingFloralCluster(
+      group,
+      Math.cos(ga) * gr,
+      2.18,
+      Math.sin(ga) * gr,
+      2.3,
+      -ga,
+      candyRoseMat,
+      candyWistMat,
+      hedgeLeafMat,
+      6,
+    );
+  }
+  // Twin sparkling pastel crystal courtyard fountains on the front diagonal orchard plaza
+  const candyBasinGeo = boxUv(new CylinderGeometry(0.95, 1.08, 0.26, 16), 2.2);
+  const candyWaterMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x7ef8f2,
+      emissive: 0x26c6da,
+      emissiveIntensity: 0.22,
+      roughness: 0.08,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.88,
+      side: DoubleSide,
+    }),
+    'waterNormal',
+    { normalScale: 0.45, envMapIntensity: 1.4 },
+  );
+  const candyPoolGeo = new CircleGeometry(0.84, 16);
+  const candyFountainAngles = [Math.PI * 0.34, Math.PI * 0.66];
+  for (let f = 0; f < candyFountainAngles.length; f++) {
+    const fa = candyFountainAngles[f]!;
+    const fr = R - 1.1;
+    const fx = Math.cos(fa) * fr;
+    const fz = Math.sin(fa) * fr;
+    const basin = new Mesh(candyBasinGeo, creamStoneMat);
+    basin.position.set(fx, 0.13, fz);
+    const pool = markGroundOverlay(new Mesh(candyPoolGeo, candyWaterMat));
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(fx, 0.27, fz);
+    group.add(basin, pool);
+    addSparklingFountainArcs(
+      group,
+      fx,
+      0.28,
+      fz,
+      4,
+      0.76,
+      0.98,
+      f === 0 ? 0xff85c8 : 0x70f8ff,
+      ctx,
+      f * 1.6,
+    );
+  }
+  addCourtyardSparkleOrbs(group, 10.6, R + 1.2, 10, [0xffe07a, 0xff94d2, 0x84fff0], 1.1, 3.6, ctx);
 
   // Golden-peach blossom orchard shrubs around outer perimeter (r = R + 1.2 .. R + 2.8)
   const shrubGeo = new SphereGeometry(0.85, 10, 8);
@@ -1393,84 +2442,107 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   const ctx = createMutableHandle('blossom', group);
   const R = Math.max(12, shelter.radius);
 
-  const pondMat = new MeshStandardMaterial({
-    color: 0x3ec6bd,
-    emissive: 0x0f766e,
-    emissiveIntensity: 0.34,
-    roughness: 0.12,
-    metalness: 0.35,
-    transparent: true,
-    opacity: 0.86,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const pondMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x2cb3aa,
+      emissive: 0x0a544e,
+      emissiveIntensity: 0.1,
+      roughness: 0.08,
+      metalness: 0.16,
+      transparent: true,
+      opacity: 0.88,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'waterNormal',
+    { normalScale: 0.48, envMapIntensity: 1.45 },
+  );
   const pondShimmerMat = new MeshBasicMaterial({
     color: 0xdffef9,
     transparent: true,
-    opacity: 0.38,
+    opacity: 0.26,
     side: DoubleSide,
     depthWrite: false,
   });
-  const gravelMat = new MeshStandardMaterial({
-    color: 0xe6e0d4,
-    roughness: 0.9,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const gravelMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xe6e0d4,
+      roughness: 0.9,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'sandstone',
+    { bumpScale: 0.14, envMapIntensity: 0.66 },
+  );
   const rakeLineMat = new MeshBasicMaterial({
     color: 0xcbc2b4,
     transparent: true,
-    opacity: 0.6,
+    opacity: 0.52,
     side: DoubleSide,
     depthWrite: false,
   });
-  const lacquerRedMat = new MeshStandardMaterial({
-    color: 0xc62828,
-    emissive: 0x7f1d1d,
-    emissiveIntensity: 0.22,
-    roughness: 0.35,
-  });
-  const graniteMat = new MeshStandardMaterial({
-    color: 0x8c8d8e,
-    roughness: 0.88,
-  });
+  const lacquerRedMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xc62828,
+      emissive: 0x7f1d1d,
+      emissiveIntensity: 0.06,
+      roughness: 0.36,
+    }),
+    'bark',
+    { bumpScale: 0.12, envMapIntensity: 0.88 },
+  );
+  const graniteMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x9c9e9f,
+      roughness: 0.84,
+    }),
+    'stoneMasonry',
+    { bumpScale: 0.2, envMapIntensity: 0.74 },
+  );
   const lilyMat = new MeshStandardMaterial({
-    color: 0x4caf50,
+    color: 0x459e49,
     emissive: 0x1b5e20,
-    emissiveIntensity: 0.2,
-    roughness: 0.65,
+    emissiveIntensity: 0.04,
+    roughness: 0.76,
+    envMapIntensity: 0.65,
     side: DoubleSide,
   });
   const lotusMat = new MeshStandardMaterial({
     color: 0xff85c0,
     emissive: 0xff4081,
-    emissiveIntensity: 0.45,
-    roughness: 0.3,
+    emissiveIntensity: 0.16,
+    roughness: 0.42,
+    envMapIntensity: 0.78,
   });
-  const sakuraBarkMat = new MeshStandardMaterial({
-    color: 0x4a312c,
-    roughness: 0.88,
-  });
+  const sakuraBarkMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x5c3e38,
+      roughness: 0.88,
+    }),
+    'bark',
+    { bumpScale: 0.22, envMapIntensity: 0.64 },
+  );
   const sakuraCanopyMat = new MeshStandardMaterial({
     color: 0xffa6d0,
     emissive: 0xff69b4,
-    emissiveIntensity: 0.32,
-    roughness: 0.5,
+    emissiveIntensity: 0.08,
+    roughness: 0.72,
+    envMapIntensity: 0.7,
   });
   const petalDriftMat = new MeshBasicMaterial({
     color: 0xffb7dc,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.68,
     side: DoubleSide,
     depthWrite: false,
   });
 
   // Tranquil curved lotus pond (r = 10.1 .. 13.1)
-  const pond = new Mesh(new RingGeometry(10.05, 13.1, 48), pondMat);
+  const pond = markGroundOverlay(new Mesh(boxUv(new RingGeometry(10.05, 13.1, 48), 4.5), pondMat));
   pond.rotation.x = -Math.PI / 2;
   pond.position.y = 0.011;
   group.add(pond);
@@ -1481,14 +2553,16 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   group.add(pondShimmer);
   ctx.shimmerRings.push({
     mesh: pondShimmer,
-    baseOpacity: 0.36,
+    baseOpacity: 0.26,
     speed: 1.9,
     phase: 0.3,
     rotateSpeed: 0.08,
   });
 
   // Raked gravel garden border (r = 13.1 .. R + 2.4)
-  const gravel = new Mesh(new RingGeometry(13.05, R + 2.4, 48), gravelMat);
+  const gravel = markGroundOverlay(
+    new Mesh(boxUv(new RingGeometry(13.05, R + 2.4, 48), 4.5), gravelMat),
+  );
   gravel.rotation.x = -Math.PI / 2;
   gravel.position.y = 0.009;
   group.add(gravel);
@@ -1511,7 +2585,7 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
     const lx = Math.cos(a) * lr;
     const lz = Math.sin(a) * lr;
 
-    const pad = new Mesh(lilyGeo, lilyMat);
+    const pad = markGroundOverlay(new Mesh(lilyGeo, lilyMat));
     pad.rotation.x = -Math.PI / 2;
     pad.rotation.z = i * 1.2;
     pad.position.set(lx, 0.022, lz);
@@ -1535,7 +2609,7 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   // Arching red-lacquer wooden garden bridge at the +Z entrance approach (z = 9.9 .. 13.3)
   const bridge = new Group();
   bridge.position.set(0, 0, 11.55);
-  const deckGeo = new BoxGeometry(2.8, 0.13, 0.56);
+  const deckGeo = boxUv(new BoxGeometry(2.8, 0.13, 0.56), 2.4);
   for (let p = -3; p <= 3; p++) {
     const t = p / 3;
     const plank = new Mesh(deckGeo, lacquerRedMat);
@@ -1543,8 +2617,8 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
     plank.rotation.x = t * 0.16;
     bridge.add(plank);
   }
-  const bRailGeo = new BoxGeometry(0.12, 0.1, 3.8);
-  const bPostGeo = new CylinderGeometry(0.08, 0.1, 0.65, 8);
+  const bRailGeo = boxUv(new BoxGeometry(0.12, 0.1, 3.8), 2.4);
+  const bPostGeo = boxUv(new CylinderGeometry(0.08, 0.1, 0.65, 8), 1.8);
   for (const side of [-1, 1] as const) {
     const rail = new Mesh(bRailGeo, lacquerRedMat);
     rail.position.set(side * 1.38, 0.68, 0);
@@ -1558,10 +2632,10 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   group.add(bridge);
 
   // Carved mossy stone lanterns (toro)
-  const toroBaseGeo = new CylinderGeometry(0.28, 0.36, 0.35, 6);
-  const toroShaftGeo = new CylinderGeometry(0.15, 0.18, 0.65, 6);
+  const toroBaseGeo = boxUv(new CylinderGeometry(0.28, 0.36, 0.35, 6), 1.8);
+  const toroShaftGeo = boxUv(new CylinderGeometry(0.15, 0.18, 0.65, 6), 1.8);
   const toroBoxGeo = new BoxGeometry(0.36, 0.34, 0.36);
-  const toroRoofGeo = new ConeGeometry(0.52, 0.34, 6);
+  const toroRoofGeo = boxUv(new ConeGeometry(0.52, 0.34, 6), 1.8);
   const toroAngles = [
     Math.PI * 0.38,
     Math.PI * 0.62,
@@ -1582,12 +2656,12 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
     const shaft = new Mesh(toroShaftGeo, graniteMat);
     shaft.position.set(tx, 0.68, tz);
     const lanternMat = new MeshStandardMaterial({
-      color: 0xfff8e1,
-      emissive: 0xffb74d,
-      emissiveIntensity: 0.88,
-      roughness: 0.25,
+      color: 0xfffdf0,
+      emissive: 0xffc45c,
+      emissiveIntensity: 1.54,
+      roughness: 0.14,
     });
-    const box = new Mesh(toroBoxGeo, lanternMat);
+    const box = markGlowDecor(new Mesh(toroBoxGeo, lanternMat));
     box.position.set(tx, 1.16, tz);
     const roof = new Mesh(toroRoofGeo, graniteMat);
     roof.position.set(tx, 1.48, tz);
@@ -1595,15 +2669,114 @@ function buildBlossomZenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
 
     ctx.glowOrbs.push({
       mat: lanternMat,
-      baseIntensity: 0.86,
-      amplitude: 0.2,
+      baseIntensity: 1.54,
+      amplitude: 0.24,
       speed: 3.0,
       phase: i * 1.2,
     });
   }
 
+  // Climbing sakura & wisteria blossom garlands on the arching lacquer bridge + glowing lotus pond lanterns!
+  const blosWisteriaMat = new MeshStandardMaterial({
+    color: 0xd4a6ff,
+    emissive: 0xa266ff,
+    emissiveIntensity: 0.3,
+    roughness: 0.36,
+  });
+  for (const side of [-1, 1] as const) {
+    addClimbingFloralCluster(
+      group,
+      side * 1.44,
+      0.74,
+      11.55,
+      3.5,
+      0,
+      lotusMat,
+      blosWisteriaMat,
+      lilyMat,
+      7,
+    );
+  }
+  const blosCordGeo = new CylinderGeometry(0.02, 0.02, 1, 5);
+  const blosBulbGeo = new OctahedronGeometry(0.14, 0);
+  const blosBulbMats = createTwinkleBulbMats([0xffd978, 0xff9ed6, 0xdeb8ff], ctx, 1.54, 0.26);
+  // Warm golden paper-lantern fairy garlands connecting the bridge to flanking stone toro lanterns
+  for (const side of [-1, 1] as const) {
+    const a = side < 0 ? Math.PI * 0.62 : Math.PI * 0.38;
+    addPrecinctFairyGarland(
+      group,
+      side * 1.38,
+      1.05,
+      13.1,
+      Math.cos(a) * 13.9,
+      1.35,
+      Math.sin(a) * 13.9,
+      0.34,
+      6,
+      lacquerRedMat,
+      blosBulbMats,
+      blosBulbGeo,
+      blosCordGeo,
+    );
+  }
+  // Sparkling zen water fountain arcs in the lotus pond flanking the red-lacquer bridge
+  for (const side of [-1, 1] as const) {
+    addSparklingFountainArcs(
+      group,
+      side * 3.8,
+      0.04,
+      11.2,
+      3,
+      0.72,
+      0.84,
+      0x70f8e8,
+      ctx,
+      side > 0 ? 0.5 : 2.1,
+    );
+  }
+  // Floating glowing lotus flower lanterns (đèn hoa sen) across the Blossom Sanctuary lotus pond
+  const blosLotusCoreMat = new MeshStandardMaterial({
+    color: 0xfffef2,
+    emissive: 0xffcf54,
+    emissiveIntensity: 1.58,
+    roughness: 0.1,
+  });
+  const blosLotusHaloMat = new MeshBasicMaterial({
+    color: 0xffe494,
+    transparent: true,
+    opacity: 0.36,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+  ctx.glowOrbs.push({
+    mat: blosLotusCoreMat,
+    baseIntensity: 1.58,
+    amplitude: 0.25,
+    speed: 2.4,
+    phase: 0.5,
+  });
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + 0.31;
+    if (isCardinalCorridor(a, 0.28)) continue;
+    const lr = 10.9 + (i % 2) * 1.25;
+    addFloatingLotusLantern(
+      group,
+      Math.cos(a) * lr,
+      0.03,
+      Math.sin(a) * lr,
+      lotusMat,
+      blosLotusCoreMat,
+      lilyMat,
+      blosLotusHaloMat,
+      ctx,
+      i * 0.9,
+      1.02,
+    );
+  }
+  addCourtyardSparkleOrbs(group, 10.4, R + 1.4, 10, [0xffe082, 0xff9cd8, 0xd8b4fe], 1.1, 3.8, ctx);
+
   // Weeping cherry-blossom trees framing the back & outer diagonal sanctuary
-  const sakuraTrunkGeo = new CylinderGeometry(0.18, 0.28, 2.2, 8);
+  const sakuraTrunkGeo = boxUv(new CylinderGeometry(0.18, 0.28, 2.2, 8), 2.0);
   const sakuraDomeGeo = new SphereGeometry(1.55, 12, 10);
   const sakuraWeepGeo = new ConeGeometry(0.45, 1.5, 6);
   const treeAngles = [Math.PI * 1.18, Math.PI * 1.42, Math.PI * 1.58, Math.PI * 1.82];
@@ -1675,52 +2848,78 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   const R = Math.max(12, shelter.radius);
   const cosmicViolet = shelter.colorHex || 0xb388ff;
 
-  const slateMat = new MeshStandardMaterial({
-    color: 0x252d4a,
-    emissive: 0x1a1e3a,
-    emissiveIntensity: 0.2,
-    roughness: 0.55,
-    metalness: 0.25,
-  });
-  const mirrorPoolMat = new MeshStandardMaterial({
-    color: 0x0f172a,
-    emissive: 0x312e81,
-    emissiveIntensity: 0.35,
-    roughness: 0.06,
-    metalness: 0.82,
-    side: DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const goldMat = new MeshStandardMaterial({
-    color: 0xffe082,
-    emissive: 0xffca28,
-    emissiveIntensity: 0.55,
-    metalness: 0.75,
-    roughness: 0.2,
-  });
+  const slateMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x354066,
+      emissive: 0x1a1e3a,
+      emissiveIntensity: 0.05,
+      roughness: 0.78,
+      metalness: 0.14,
+    }),
+    'stoneMasonry',
+    { bumpScale: 0.2, envMapIntensity: 0.82 },
+  );
+  const cragRockMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x3d4869,
+      emissive: 0x1a1e3a,
+      emissiveIntensity: 0.04,
+      roughness: 0.86,
+      metalness: 0.1,
+    }),
+    'rock',
+    { bumpScale: 0.26, envMapIntensity: 0.76 },
+  );
+  const mirrorPoolMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0x13203d,
+      emissive: 0x312e81,
+      emissiveIntensity: 0.14,
+      roughness: 0.08,
+      metalness: 0.42,
+      side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    'waterNormal',
+    { normalScale: 0.32, envMapIntensity: 1.45 },
+  );
+  const goldMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xffe082,
+      emissive: 0xffca28,
+      emissiveIntensity: 0.18,
+      metalness: 0.84,
+      roughness: 0.2,
+    }),
+    'agedMetal',
+    { bumpScale: 0.06, envMapIntensity: 1.25 },
+  );
   const frostMat = new MeshStandardMaterial({
     color: 0xe6f2ff,
     emissive: 0x90caf9,
-    emissiveIntensity: 0.18,
-    roughness: 0.65,
+    emissiveIntensity: 0.05,
+    roughness: 0.72,
+    envMapIntensity: 0.78,
   });
   const cloudMistMat = new MeshBasicMaterial({
     color: 0xc4b5fd,
     transparent: true,
-    opacity: 0.2,
+    opacity: 0.18,
     side: DoubleSide,
     depthWrite: false,
   });
 
   // Stepped dark-slate alpine terrace (r = 9.7 .. 13.3)
-  const terraceDisc = new Mesh(new CylinderGeometry(13.3, 13.8, 0.22, 12), slateMat);
+  const terraceDisc = new Mesh(boxUv(new CylinderGeometry(13.3, 13.8, 0.22, 12), 4.5), slateMat);
   terraceDisc.position.y = 0.11;
   group.add(terraceDisc);
 
   // Mirror starlight reflecting pool ring atop the terrace (r = 10.2 .. 12.6)
-  const mirrorPool = new Mesh(new RingGeometry(10.2, 12.6, 36), mirrorPoolMat);
+  const mirrorPool = markGroundOverlay(
+    new Mesh(boxUv(new RingGeometry(10.2, 12.6, 36), 4.2), mirrorPoolMat),
+  );
   mirrorPool.rotation.x = -Math.PI / 2;
   mirrorPool.position.y = 0.23;
   group.add(mirrorPool);
@@ -1728,7 +2927,7 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   const starTwinkleMat = new MeshBasicMaterial({
     color: 0xe0f7fa,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.55,
     side: DoubleSide,
     depthWrite: false,
   });
@@ -1738,14 +2937,14 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   group.add(starRing);
   ctx.shimmerRings.push({
     mesh: starRing,
-    baseOpacity: 0.5,
+    baseOpacity: 0.42,
     speed: 2.4,
     phase: 0.5,
     rotateSpeed: -0.1,
   });
 
   // Flat slate entrance causeways across the reflecting pool at +Z and cardinal paths
-  const causewayGeo = new BoxGeometry(3.0, 0.12, 3.8);
+  const causewayGeo = boxUv(new BoxGeometry(3.0, 0.12, 3.8), 3.0);
   for (let i = 0; i < 4; i++) {
     const yaw = (i * Math.PI) / 2;
     const causeway = new Mesh(causewayGeo, slateMat);
@@ -1755,8 +2954,8 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   }
 
   // Twin gilded astronomical armillary / sundial pedestals flanking +Z approach
-  const pedColGeo = new CylinderGeometry(0.32, 0.44, 0.95, 8);
-  const armRingGeo = new TorusGeometry(0.55, 0.045, 6, 20);
+  const pedColGeo = boxUv(new CylinderGeometry(0.32, 0.44, 0.95, 8), 2.0);
+  const armRingGeo = boxUv(new TorusGeometry(0.55, 0.045, 6, 20), 1.6);
   const armStarGeo = new OctahedronGeometry(0.16, 0);
   for (const side of [-1, 1] as const) {
     const px = side * 4.4;
@@ -1779,7 +2978,7 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   }
 
   // Outer ring of ancient standing stones carved with glowing starlight runes (r = R + 0.4)
-  const menhirGeo = new BoxGeometry(0.68, 1.85, 0.42);
+  const menhirGeo = boxUv(new BoxGeometry(0.68, 1.85, 0.42), 2.2);
   const runeBandGeo = new BoxGeometry(0.72, 0.24, 0.46);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + 0.25;
@@ -1788,18 +2987,18 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     const sx = Math.cos(a) * sr;
     const sz = Math.sin(a) * sr;
 
-    const stone = new Mesh(menhirGeo, slateMat);
+    const stone = new Mesh(menhirGeo, cragRockMat);
     stone.position.set(sx, 0.92, sz);
     stone.rotation.y = -a + Math.PI / 2;
     stone.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.06;
 
     const runeMat = new MeshStandardMaterial({
-      color: 0xe0f7fa,
-      emissive: i % 2 === 0 ? cosmicViolet : 0x00e5ff,
-      emissiveIntensity: 0.9,
-      roughness: 0.2,
+      color: 0xf0ffff,
+      emissive: i % 2 === 0 ? cosmicViolet : 0x38f6ff,
+      emissiveIntensity: 1.54,
+      roughness: 0.14,
     });
-    const rune = new Mesh(runeBandGeo, runeMat);
+    const rune = markGlowDecor(new Mesh(runeBandGeo, runeMat));
     rune.position.set(sx, 1.15, sz);
     rune.rotation.y = stone.rotation.y;
     rune.rotation.z = stone.rotation.z;
@@ -1807,15 +3006,118 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
 
     ctx.glowOrbs.push({
       mat: runeMat,
-      baseIntensity: 0.85,
-      amplitude: 0.28,
+      baseIntensity: 1.54,
+      amplitude: 0.3,
       speed: 2.7,
       phase: i * 0.9,
     });
   }
 
+  // Twinkling celestial starlight string-light garlands between standing stones + mirror pool star-lanterns!
+  const starCordGeo = new CylinderGeometry(0.02, 0.02, 1, 5);
+  const starBulbGeo = new OctahedronGeometry(0.14, 0);
+  const starBulbMats = createTwinkleBulbMats([0xffe680, 0x6ef8ff, 0xd4a6ff], ctx, 1.58, 0.3);
+  const menhirTips: [number, number, number][] = [];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + 0.25;
+    if (isCardinalCorridor(a, 0.34)) continue;
+    const sr = R + 0.4;
+    menhirTips.push([Math.cos(a) * sr, 1.78, Math.sin(a) * sr]);
+  }
+  for (let i = 0; i < menhirTips.length; i++) {
+    const pA = menhirTips[i]!;
+    const pB = menhirTips[(i + 1) % menhirTips.length]!;
+    if (Math.hypot(pA[0] - pB[0], pA[2] - pB[2]) < 10.5) {
+      addPrecinctFairyGarland(
+        group,
+        pA[0],
+        pA[1],
+        pA[2],
+        pB[0],
+        pB[1],
+        pB[2],
+        0.42,
+        6,
+        goldMat,
+        starBulbMats,
+        starBulbGeo,
+        starCordGeo,
+      );
+    }
+  }
+  // Twin sparkling stardust crystal water arcs flanking the armillary pedestals
+  for (const side of [-1, 1] as const) {
+    addSparklingFountainArcs(
+      group,
+      side * 6.0,
+      0.24,
+      10.0,
+      4,
+      0.78,
+      0.96,
+      side > 0 ? 0x5cf6ff : 0xc084fc,
+      ctx,
+      side > 0 ? 0.4 : 2.0,
+    );
+  }
+  // Floating celestial star-lotus lanterns on the Starlight mirror reflecting pool
+  const starPadMat = new MeshStandardMaterial({
+    color: 0x3949ab,
+    emissive: 0x5c6bc0,
+    emissiveIntensity: 0.22,
+    roughness: 0.35,
+    side: DoubleSide,
+  });
+  const starPetalMat = new MeshStandardMaterial({
+    color: 0xd8b4fe,
+    emissive: 0xa855f7,
+    emissiveIntensity: 0.52,
+    roughness: 0.22,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const starCoreMat = new MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffe478,
+    emissiveIntensity: 1.62,
+    roughness: 0.1,
+  });
+  const starHaloMat = new MeshBasicMaterial({
+    color: 0x8efaff,
+    transparent: true,
+    opacity: 0.36,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+  ctx.glowOrbs.push({
+    mat: starCoreMat,
+    baseIntensity: 1.62,
+    amplitude: 0.28,
+    speed: 2.8,
+    phase: 0.6,
+  });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.39;
+    if (isCardinalCorridor(a, 0.28)) continue;
+    const lr = 11.4 + (i % 2) * 0.55;
+    addFloatingLotusLantern(
+      group,
+      Math.cos(a) * lr,
+      0.24,
+      Math.sin(a) * lr,
+      starPetalMat,
+      starCoreMat,
+      starPadMat,
+      starHaloMat,
+      ctx,
+      i * 0.95,
+      0.95,
+    );
+  }
+  addCourtyardSparkleOrbs(group, 10.2, R + 1.5, 10, [0xffe880, 0x70f8ff, 0xd4a6ff], 1.2, 4.0, ctx);
+
   // Frost-rimmed mountain crags around outer alpine rim (r = R + 1.5 .. R + 2.9)
-  const cragGeo = new ConeGeometry(0.95, 1.75, 5);
+  const cragGeo = boxUv(new ConeGeometry(0.95, 1.75, 5), 2.5);
   const cragFrostGeo = new ConeGeometry(0.55, 0.7, 5);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + 0.14;
@@ -1824,7 +3126,7 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     const cz = Math.sin(a) * cr;
     if (isInPathway(cx, cz, 3.0, 2.4)) continue;
 
-    const crag = new Mesh(cragGeo, slateMat);
+    const crag = new Mesh(cragGeo, cragRockMat);
     const s = 0.72 + hash01(i * 2.9) * 0.55;
     crag.scale.set(s, s, s);
     crag.position.set(cx, 0.8 * s, cz);
@@ -1844,7 +3146,7 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   ctx.mistRings.push({
     mesh: mist,
     baseY: 0.26,
-    baseOpacity: 0.2,
+    baseOpacity: 0.18,
     rotateSpeed: -0.07,
     phase: 1.1,
   });
@@ -1882,6 +3184,13 @@ export function attachCastlePrecinct(
   const handle = createCastlePrecinct(shelter);
   houseGroup.add(handle.group);
   PRECINCT_BY_HOUSE.set(houseGroup, handle);
+  enableShadowsOnObject(houseGroup, true, true);
+  houseGroup.traverse((obj) => {
+    if (obj instanceof Mesh && obj.userData['noShadowCast'] === true) {
+      obj.castShadow = false;
+      obj.receiveShadow = obj.userData['noShadowReceive'] !== true;
+    }
+  });
   return handle;
 }
 
@@ -1951,5 +3260,17 @@ export function animateCastlePrecinct(handle: CastlePrecinctHandle, elapsed: num
     const item = handle.bobItems[i]!;
     item.mesh.position.y =
       item.baseY + Math.sin(elapsed * item.speed + item.phase) * item.amplitude;
+  }
+
+  for (let i = 0; i < handle.sparkleOrbs.length; i++) {
+    const orb = handle.sparkleOrbs[i]!;
+    const a = orb.phase + elapsed * orb.orbitSpeed;
+    orb.mesh.position.set(
+      orb.centerX + Math.cos(a) * orb.orbitRadius,
+      orb.baseY + Math.sin(elapsed * orb.bobSpeed + orb.phase) * orb.bobAmp,
+      orb.centerZ + Math.sin(a) * orb.orbitRadius,
+    );
+    orb.mesh.rotation.y = elapsed * 1.8 + orb.phase;
+    orb.mesh.rotation.x = elapsed * 1.1;
   }
 }
