@@ -1,20 +1,21 @@
 /**
- * "Vương Quốc Huyền Thoại Hoành Tráng" — Colossal 3D Open-World Scenery.
+ * "Vương Quốc Huyền Thoại Hoành Tráng" — Colossal Photorealistic 3D Open-World Scenery.
  *
  * Purely deterministic (seeded Mulberry32 PRNG + SimplexNoise),
- * GPU-batched (mergeGeometries + 20 InstancedMeshes for ~2,340 multi-layered biome flora,
- * rock outcrops, riverbank reeds & rolling hillocks + 1 InstancedMesh for 24 volumetric clouds),
+ * GPU-batched (mergeGeometries + 2-layer solid/foliage botanical InstancedMeshes with
+ * GPU vertex wind-sway & real-time shadows + Rayleigh/Mie atmospheric sky & volumetric clouds
+ * + animated Schlick-Fresnel reflective water + ridged multifractal alpine mountain ranges),
  * zero per-frame allocations inside `draw()`, and 100% leak-free in `dispose()`.
  */
 import {
-  BackSide,
+  AdditiveBlending,
   BoxGeometry,
   BufferGeometry,
+  CircleGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
-  DynamicDrawUsage,
   Euler,
   Float32BufferAttribute,
   Group,
@@ -33,6 +34,7 @@ import {
   Vector3,
   type Material,
   type Scene,
+  type ShaderMaterial,
 } from 'three';
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -46,14 +48,31 @@ import type {
   WorldLandmark,
 } from '../core/types';
 import {
-  createBiomePropArchetypes,
+  buildBiomePropArchetypes,
+  disposeBiomePropTextures,
+  getBiomePropTextures,
   type BiomePropArchetype,
   type BiomePropKind,
+  type FoliageTextureKind,
 } from './biomeProps3d';
+import { applyPbrSurface, generateBoxUVs } from './pbrMaterials';
+import {
+  createRealisticWaterMaterial,
+  ensureWaterColorAttribute,
+  getAtmosphereHorizonHex,
+  getAtmosphereMidHex,
+  setRealisticWaterTheme,
+  SkyAtmosphere3D,
+  updateRealisticWaterTime,
+} from './skyAtmosphere3d';
+import {
+  populateRealWorldWonder,
+  type WonderGlideItem,
+  type WonderSpotlightItem,
+  type WonderSwayItem,
+} from './worldWonders3d';
 
-const SKY_DOME_RADIUS = 1080;
-const CLOUD_COUNT = 24;
-const SKY_CITADEL_COUNT = 10;
+const SKY_CITADEL_COUNT = 8;
 const LANDMARK_DETAIL_CULL_DIST_SQ = 185 * 185;
 const ROAD_Y = -0.482;
 const RIVER_Y = -0.476;
@@ -203,6 +222,9 @@ const COL_SLOPE = new Color();
 const COL_ROCK = new Color();
 const COL_PEAK = new Color();
 const COL_ATMO = new Color();
+const COL_ATMO_MID = new Color();
+const COL_ALPENGLOW = new Color();
+const COL_FOOTHILL = new Color();
 
 /**
  * Convert any primitive BufferGeometry into a non-indexed geometry with `{ position, normal, color }`
@@ -266,35 +288,61 @@ function bakePart(
   return geo;
 }
 
+/**
+ * Bake a UV-preserving non-indexed soft painterly cloud/mist card with uniform vertex tint,
+ * suitable for merging into textured alpha-blended cloud wisps & waterfall mist plumes.
+ */
+function bakeCloudCard(
+  w: number,
+  h: number,
+  hex: number,
+  tx = 0,
+  ty = 0,
+  tz = 0,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): BufferGeometry {
+  const raw = new PlaneGeometry(w, h, 1, 1);
+  const geo = raw.index ? raw.toNonIndexed() : raw.clone();
+  raw.dispose();
+
+  const pos = geo.attributes['position']!;
+  COL_TMP.setHex(hex);
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    colors[i * 3] = COL_TMP.r;
+    colors[i * 3 + 1] = COL_TMP.g;
+    colors[i * 3 + 2] = COL_TMP.b;
+  }
+  geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
+
+  EULER_SCRATCH.set(rx, ry, rz, 'YXZ');
+  QUAT_SCRATCH.setFromEuler(EULER_SCRATCH);
+  POS_SCRATCH.set(tx, ty, tz);
+  SCALE_SCRATCH.set(1, 1, 1);
+  M4_SCRATCH.compose(POS_SCRATCH, QUAT_SCRATCH, SCALE_SCRATCH);
+  geo.applyMatrix4(M4_SCRATCH);
+  return geo;
+}
+
 function mergeParts(parts: BufferGeometry[]): BufferGeometry {
   const merged = mergeGeometries(parts, false);
   for (const p of parts) p.dispose();
   return merged ?? new BoxGeometry(0.1, 0.1, 0.1);
 }
 
-interface CloudSlot {
-  readonly baseAngle: number;
-  readonly radius: number;
-  readonly baseY: number;
-  readonly speed: number;
-  readonly bobPhase: number;
-  readonly scale: number;
-}
-
-interface AuroraRibbonAnim {
-  readonly mesh: Mesh;
-  readonly mat: MeshBasicMaterial;
-  readonly baseY: number;
-  readonly baseRotY: number;
-  readonly speed: number;
-  readonly phase: number;
-}
-
 interface MountainColorMeta {
   readonly geo: BufferGeometry;
   readonly heights: Float32Array;
+  readonly radialFrac: Float32Array;
+  readonly normalX: Float32Array;
+  readonly normalY: Float32Array;
+  readonly normalZ: Float32Array;
   readonly dirX: Float32Array;
   readonly dirZ: Float32Array;
+  readonly angularSegs: number;
+  readonly radialRings: number;
   readonly isOuter: boolean;
 }
 
@@ -303,7 +351,7 @@ interface SkyCitadelAnim {
   readonly coreCrystal: Mesh;
   readonly runeRingA: Mesh;
   readonly runeRingB: Mesh;
-  readonly satelliteRing: Group;
+  readonly cloudWispRing: Group;
   readonly waterfall: Mesh;
   readonly waterfallMat: MeshBasicMaterial;
   readonly mistRingOuter: Mesh;
@@ -355,6 +403,9 @@ interface LandmarkVisual {
   readonly pulseRings: readonly Mesh[];
   readonly leafItems: readonly LeafSwirlItem[];
   readonly orbitPlanets: readonly OrbitPlanetItem[];
+  readonly spotlightItems: readonly WonderSpotlightItem[];
+  readonly swayItems: readonly WonderSwayItem[];
+  readonly glideItems: readonly WonderGlideItem[];
   readonly beaconBeam: Mesh;
   readonly beaconMat: MeshBasicMaterial;
   readonly groundRing: Mesh;
@@ -403,22 +454,17 @@ export class WorldScenery3DView {
   private readonly geometries: BufferGeometry[] = [];
   private readonly materials: Material[] = [];
 
-  // Sky & atmosphere
-  private skyDomeGeo!: SphereGeometry;
-  private sunMat!: MeshBasicMaterial;
-  private sunHaloMat!: MeshBasicMaterial;
-  private twinMoonMat!: MeshBasicMaterial;
-  private twinMoonHaloMat!: MeshBasicMaterial;
-  private cloudMat!: MeshStandardMaterial;
-  private cloudInst!: InstancedMesh;
-  private readonly cloudSlots: CloudSlot[] = [];
-  private readonly auroraRibbons: AuroraRibbonAnim[] = [];
+  // Sky & atmosphere (Rayleigh+Mie dome & soft volumetric cumulus/cirrus clouds)
+  private skyAtmosphere!: SkyAtmosphere3D;
 
-  // Ocean, rivers & mountains
-  private oceanMat!: MeshStandardMaterial;
-  private foamMat!: MeshBasicMaterial;
-  private riverMat!: MeshStandardMaterial;
-  private mtnSeamMat!: MeshBasicMaterial;
+  // Ocean, rivers, roads & mountains
+  private oceanMat?: ShaderMaterial;
+  private riverMat?: ShaderMaterial;
+  private roadMat?: MeshStandardMaterial;
+  private mtnSeamMat?: MeshBasicMaterial;
+  private mtnMistMat?: MeshBasicMaterial;
+  private skyIslandCloudMat?: MeshBasicMaterial;
+  private readonly windUniform = { value: 0 };
   private readonly mountainMetas: MountainColorMeta[] = [];
   private readonly skyCitadels: SkyCitadelAnim[] = [];
   private readonly banners: BannerAnim[] = [];
@@ -468,140 +514,155 @@ export class WorldScenery3DView {
     }
   }
 
-  /** Adapt sky dome, twin moons, aurora ribbons, clouds, rivers, ocean & fog-free mountains to the theme. */
+  /** Adapt sky dome, volumetric clouds, Fresnel water, roads & aerial-perspective mountains to the theme. */
   setTheme(theme: VisualTheme): void {
     this.currentTheme = theme;
     const spec = SKY_THEMES[theme];
-    this.updateSkyDomeColors(spec);
-
-    this.sunMat.color.setHex(spec.sunHex);
-    this.sunHaloMat.color.setHex(spec.sunHex);
-    this.twinMoonMat.color.setHex(spec.twinMoonHex);
-    this.twinMoonMat.opacity = spec.twinMoonOpacity;
-    this.twinMoonHaloMat.color.setHex(spec.twinMoonHex);
-    this.twinMoonHaloMat.opacity = spec.twinMoonOpacity * 0.34;
-    this.cloudMat.color.setHex(spec.cloudHex);
-    this.cloudMat.emissive.setHex(spec.horizonHex);
-    this.cloudMat.emissiveIntensity =
-      theme === 'honeycomb_arena' ? 0.24 : theme === 'candy_island' ? 0.3 : 0.44;
-
-    for (let i = 0; i < this.auroraRibbons.length; i++) {
-      const ribbon = this.auroraRibbons[i]!;
-      ribbon.mat.color.setHex(i % 2 === 0 ? spec.auroraA : spec.auroraB);
-      ribbon.mat.opacity = spec.auroraOpacity;
-    }
+    this.skyAtmosphere.setTheme(theme);
 
     if (this.oceanMat) {
-      this.oceanMat.color.setHex(spec.oceanHex);
-      this.oceanMat.emissive.setHex(spec.oceanEmissiveHex);
-    }
-    if (this.foamMat) {
-      this.foamMat.color.setHex(spec.foamHex);
+      setRealisticWaterTheme(this.oceanMat, theme);
     }
     if (this.riverMat) {
-      this.riverMat.color.setHex(spec.riverHex);
-      this.riverMat.emissive.setHex(spec.riverEmissiveHex);
+      setRealisticWaterTheme(this.riverMat, theme);
+    }
+    if (this.roadMat) {
+      this.roadMat.emissiveIntensity =
+        theme === 'honeycomb_arena' ? 0.04 : theme === 'candy_island' ? 0.1 : 0.22;
     }
     if (this.mtnSeamMat) {
-      this.mtnSeamMat.color.setHex(spec.auroraA);
+      this.mtnSeamMat.color.setHex(
+        theme === 'honeycomb_arena'
+          ? 0xdaf8ff
+          : theme === 'candy_island'
+            ? 0xffe6f4
+            : spec.auroraA,
+      );
+      this.mtnSeamMat.opacity =
+        theme === 'honeycomb_arena' ? 0.42 : theme === 'candy_island' ? 0.46 : 0.52;
+    }
+    if (this.mtnMistMat) {
+      this.mtnMistMat.color.setHex(
+        theme === 'honeycomb_arena'
+          ? 0xd2f8ff
+          : theme === 'candy_island'
+            ? 0xffe0f2
+            : spec.auroraA,
+      );
+      this.mtnMistMat.opacity =
+        theme === 'honeycomb_arena' ? 0.32 : theme === 'candy_island' ? 0.34 : 0.4;
+    }
+    if (this.skyIslandCloudMat) {
+      this.skyIslandCloudMat.color.setHex(spec.cloudHex);
+      this.skyIslandCloudMat.opacity =
+        theme === 'honeycomb_arena' ? 0.88 : theme === 'candy_island' ? 0.84 : 0.56;
     }
     if (this.crystalPropMat) {
       this.crystalPropMat.emissive.setHex(spec.horizonHex);
       this.crystalPropMat.emissiveIntensity =
-        theme === 'honeycomb_arena' ? 0.14 : theme === 'candy_island' ? 0.18 : 0.3;
+        theme === 'honeycomb_arena' ? 0.08 : theme === 'candy_island' ? 0.14 : 0.28;
     }
 
+    const atmoHorizonHex = getAtmosphereHorizonHex(theme);
+    const atmoMidHex = getAtmosphereMidHex(theme);
     for (let i = 0; i < this.mountainMetas.length; i++) {
-      this.applyMountainThemeColors(this.mountainMetas[i]!, spec);
+      this.applyMountainThemeColors(
+        this.mountainMetas[i]!,
+        spec,
+        atmoHorizonHex,
+        atmoMidHex,
+        theme,
+      );
+    }
+
+    // Graceful sunlit Miyazaki / Disney floating sky islands are visible & luminous in ALL 4 themes!
+    for (let i = 0; i < this.skyCitadels.length; i++) {
+      this.skyCitadels[i]!.group.visible = true;
     }
   }
 
   /**
-   * Animate instanced clouds, aurora ribbons, rivers, banners, 10 floating sky citadels,
-   * and nearby landmark sub-details at 60fps with ZERO heap allocations.
+   * Animate sky dome, volumetric clouds, Fresnel water, GPU wind-swaying foliage, banners,
+   * 8 floating fairytale sky islands, and nearby landmark sub-details at 60fps with ZERO heap allocations.
    */
   draw(elapsed: number, _delta: number, _state: GameState, focusPos: Vector3): void {
-    const spec = SKY_THEMES[this.currentTheme];
+    // 1. Physically-based sky dome (stars/aurora, double rainbow) & drifting soft volumetric clouds
+    this.skyAtmosphere.update(elapsed);
 
-    // 1. Drifting low-poly volumetric cloud clusters (single InstancedMesh!)
-    for (let i = 0; i < this.cloudSlots.length; i++) {
-      const c = this.cloudSlots[i]!;
-      const a = c.baseAngle + elapsed * c.speed;
-      POS_SCRATCH.set(
-        Math.cos(a) * c.radius,
-        c.baseY + Math.sin(elapsed * 0.45 + c.bobPhase) * 1.4,
-        Math.sin(a) * c.radius,
-      );
-      EULER_SCRATCH.set(0, -a + Math.PI * 0.5, 0);
-      QUAT_SCRATCH.setFromEuler(EULER_SCRATCH);
-      SCALE_SCRATCH.set(c.scale, c.scale * 0.84, c.scale);
-      M4_SCRATCH.compose(POS_SCRATCH, QUAT_SCRATCH, SCALE_SCRATCH);
-      this.cloudInst.setMatrixAt(i, M4_SCRATCH);
-    }
-    this.cloudInst.instanceMatrix.needsUpdate = true;
-
-    // 2. Undulating Aurora Borealis ribbons
-    for (let i = 0; i < this.auroraRibbons.length; i++) {
-      const r = this.auroraRibbons[i]!;
-      r.mesh.rotation.y = r.baseRotY + Math.sin(elapsed * r.speed + r.phase) * 0.08;
-      r.mesh.position.y = r.baseY + Math.sin(elapsed * 0.35 + r.phase) * 3.8;
-      r.mat.opacity = spec.auroraOpacity * (0.78 + 0.22 * Math.sin(elapsed * 0.9 + r.phase));
-    }
-
-    // 3. Ocean foam, mountain crystal seams & Starlight River shimmer
-    if (this.foamMat) {
-      this.foamMat.opacity = 0.48 + 0.16 * Math.sin(elapsed * 1.9);
-    }
+    // 2. Animated Fresnel reflective water (Outer Ocean, 4 Rivers, Moat, Crystal Lakes) & GPU wind-sway
+    this.windUniform.value = elapsed;
     if (this.oceanMat) {
-      this.oceanMat.emissiveIntensity = 0.38 + 0.08 * Math.sin(elapsed * 1.3);
+      updateRealisticWaterTime(this.oceanMat, elapsed);
     }
     if (this.riverMat) {
-      this.riverMat.emissiveIntensity = 0.54 + 0.18 * Math.sin(elapsed * 2.8);
+      updateRealisticWaterTime(this.riverMat, elapsed);
     }
     if (this.mtnSeamMat) {
-      this.mtnSeamMat.opacity = 0.65 + 0.22 * Math.sin(elapsed * 2.1);
+      const baseSeamOp =
+        this.currentTheme === 'honeycomb_arena'
+          ? 0.42
+          : this.currentTheme === 'candy_island'
+            ? 0.46
+            : 0.52;
+      this.mtnSeamMat.opacity = baseSeamOp * (0.86 + 0.14 * Math.sin(elapsed * 3.1));
+    }
+    if (this.mtnMistMat) {
+      const baseMistOp =
+        this.currentTheme === 'honeycomb_arena'
+          ? 0.32
+          : this.currentTheme === 'candy_island'
+            ? 0.34
+            : 0.4;
+      this.mtnMistMat.opacity = baseMistOp * (0.82 + 0.18 * Math.sin(elapsed * 2.2 + 0.8));
     }
 
-    // 4. Fluttering Triumphal Avenue Banners
+    // 3. Fluttering Triumphal Avenue Banners
     for (let i = 0; i < this.banners.length; i++) {
       const b = this.banners[i]!;
       b.mesh.rotation.y = b.baseRotY + Math.sin(elapsed * 4.4 + b.phase) * 0.22;
       b.mesh.rotation.z = Math.sin(elapsed * 3.6 + b.phase * 1.3) * 0.09;
     }
 
-    // 5. 10 Colossal Floating Sky Citadels + rune rings + satellite boulders + multi-stream waterfalls
+    // 4. Graceful Floating Fairytale Sky Islands (visible & shimmering in ALL 4 themes!)
     for (let i = 0; i < this.skyCitadels.length; i++) {
       const cit = this.skyCitadels[i]!;
-      cit.group.position.y = cit.baseY + Math.sin(elapsed * cit.bobSpeed + cit.phase) * 1.85;
-      cit.coreCrystal.rotation.y = elapsed * 1.3 + cit.phase;
-      cit.runeRingA.rotation.z = elapsed * 0.85 + cit.phase;
-      cit.runeRingB.rotation.z = -elapsed * 1.15 - cit.phase;
-      cit.satelliteRing.rotation.y = elapsed * 0.28 + cit.phase;
+      cit.group.position.y = cit.baseY + Math.sin(elapsed * cit.bobSpeed + cit.phase) * 1.75;
+      cit.coreCrystal.rotation.y = elapsed * 1.15 + cit.phase;
+      cit.runeRingA.rotation.z = elapsed * 0.62 + cit.phase;
+      cit.runeRingB.rotation.z = -elapsed * 0.88 - cit.phase;
+      cit.cloudWispRing.rotation.y = elapsed * 0.09 + cit.phase;
 
-      cit.waterfallMat.opacity = 0.78 + 0.2 * Math.sin(elapsed * 5.2 + cit.phase);
-      cit.waterfall.scale.x = 0.93 + 0.11 * Math.sin(elapsed * 6.4 + cit.phase);
-      const mistWave = (elapsed * 0.6 + cit.phase * 0.3) % 1;
-      cit.mistRingOuter.scale.setScalar(0.85 + mistWave * 0.95);
-      cit.mistRingInner.scale.setScalar(0.65 + ((mistWave + 0.5) % 1) * 0.8);
+      cit.waterfallMat.opacity = 0.72 + 0.2 * Math.sin(elapsed * 4.8 + cit.phase);
+      cit.waterfall.scale.x = 0.94 + 0.09 * Math.sin(elapsed * 5.8 + cit.phase);
+      const mistWave = (elapsed * 0.52 + cit.phase * 0.3) % 1;
+      cit.mistRingOuter.scale.setScalar(0.82 + mistWave * 0.98);
+      cit.mistRingInner.scale.setScalar(0.62 + ((mistWave + 0.5) % 1) * 0.85);
     }
 
-    // 6. 6 Legendary Colossal Wonders (45–58u tall): beacons + distance-culled fine animations
+    // 5. 14 Colossal Landmarks (6 Fantasy + 8 Real-World Wonders): beacons + distance-culled fine animations
     const fx = focusPos.x;
     const fz = focusPos.z;
     for (let i = 0; i < this.landmarks.length; i++) {
       const lm = this.landmarks[i]!;
-      const pulseFreq = lm.discovered ? 4.4 : 1.9;
-      const baseBeam = lm.discovered ? 0.26 : 0.11;
-      const ampBeam = lm.discovered ? 0.1 : 0.04;
-      lm.beaconMat.opacity = baseBeam + ampBeam * Math.sin(elapsed * pulseFreq + i);
+      const dx = lm.x - fx;
+      const dz = lm.z - fz;
+      const distSq = dx * dx + dz * dz;
+      const dist = Math.sqrt(distSq);
+
+      // Smoothly fade the sky beacon beam away when up close so it never bisects the monument silhouette
+      const closeFade = smoothstep(lm.radius + 8, lm.radius + 48, dist);
+      const pulseFreq = lm.discovered ? 3.4 : 1.9;
+      const baseBeam = lm.discovered ? 0.14 : 0.11;
+      const ampBeam = lm.discovered ? 0.05 : 0.04;
+      const beamOpacity = (baseBeam + ampBeam * Math.sin(elapsed * pulseFreq + i)) * closeFade;
+      lm.beaconMat.opacity = beamOpacity;
+      lm.beaconBeam.visible = beamOpacity > 0.008;
       lm.beaconBeam.rotation.y = elapsed * (lm.discovered ? 0.65 : 0.25);
       lm.groundRingMat.opacity =
         (lm.discovered ? 0.68 : 0.4) + 0.16 * Math.sin(elapsed * (lm.discovered ? 3.8 : 2.0) + i);
       lm.groundRing.rotation.z = elapsed * 0.22;
 
-      const dx = lm.x - fx;
-      const dz = lm.z - fz;
-      const near = dx * dx + dz * dz <= LANDMARK_DETAIL_CULL_DIST_SQ;
+      const near = distSq <= LANDMARK_DETAIL_CULL_DIST_SQ;
       if (near) {
         if (!lm.detailGroup.parent) lm.root.add(lm.detailGroup);
         for (let s = 0; s < lm.spinItems.length; s++) {
@@ -640,6 +701,28 @@ export class WorldScenery3DView {
           pl.mesh.position.set(cx, pl.centerY + Math.sin(a) * pl.radius * pl.tilt, cz);
           pl.mesh.rotation.y = elapsed * 1.6 + pl.phase;
         }
+        for (let sp = 0; sp < lm.spotlightItems.length; sp++) {
+          const sl = lm.spotlightItems[sp]!;
+          sl.mesh.rotation.y = elapsed * sl.speed + sl.phase;
+        }
+        for (let sw = 0; sw < lm.swayItems.length; sw++) {
+          const fl = lm.swayItems[sw]!;
+          fl.mesh.rotation.y = fl.baseRotY + Math.sin(elapsed * fl.speed + fl.phase) * fl.swayAmp;
+          fl.mesh.rotation.z = Math.sin(elapsed * fl.speed * 0.8 + fl.phase * 1.3) * 0.08;
+        }
+        for (let g = 0; g < lm.glideItems.length; g++) {
+          const gl = lm.glideItems[g]!;
+          const t = elapsed * gl.speed + gl.phase;
+          const vx = Math.cos(t) * gl.ampX;
+          const vz = -Math.sin(t) * gl.ampZ;
+          gl.mesh.position.set(
+            gl.baseX + Math.sin(t) * gl.ampX,
+            gl.baseY + Math.sin(t * 2.2) * 0.12,
+            gl.baseZ + Math.cos(t) * gl.ampZ,
+          );
+          gl.mesh.rotation.y = Math.hypot(vx, vz) > 1e-4 ? Math.atan2(vx, vz) : gl.baseRotY;
+          gl.mesh.rotation.z = Math.sin(t * 2.5) * gl.rockAmp;
+        }
       } else if (lm.detailGroup.parent) {
         lm.root.remove(lm.detailGroup);
       }
@@ -649,205 +732,21 @@ export class WorldScenery3DView {
   dispose(): void {
     this.disposeWorldLayout();
     this.scene.remove(this.root);
-    this.cloudInst.dispose();
+    this.skyAtmosphere.dispose();
+    disposeBiomePropTextures();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
     this.geometries.length = 0;
     this.materials.length = 0;
-    this.cloudSlots.length = 0;
-    this.auroraRibbons.length = 0;
   }
 
   // ---------------------------------------------------------------------------
-  // Sky Dome (r = 1080), Celestial Moons, Aurora Ribbons & 24 Instanced Clouds
+  // Physically-Based Atmospheric Sky Dome & Soft Volumetric Cumulus/Cirrus Clouds
   // ---------------------------------------------------------------------------
 
   private buildSkyAndClouds(): void {
-    this.skyDomeGeo = new SphereGeometry(SKY_DOME_RADIUS, 40, 24);
-    const pos = this.skyDomeGeo.attributes['position']!;
-    this.skyDomeGeo.setAttribute(
-      'color',
-      new Float32BufferAttribute(new Float32Array(pos.count * 3), 3),
-    );
-    this.geometries.push(this.skyDomeGeo);
-
-    const skyMat = new MeshBasicMaterial({
-      vertexColors: true,
-      side: BackSide,
-      depthWrite: false,
-      fog: false,
-    });
-    this.materials.push(skyMat);
-    const skyDome = new Mesh(this.skyDomeGeo, skyMat);
-    skyDome.frustumCulled = false;
-    skyDome.renderOrder = -20;
-    this.root.add(skyDome);
-
-    // Primary Sun / Celestial Moon + Halo
-    const sunGeo = new SphereGeometry(34, 20, 16);
-    const sunHaloGeo = new RingGeometry(36, 68, 32);
-    this.geometries.push(sunGeo, sunHaloGeo);
-    this.sunMat = new MeshBasicMaterial({ color: 0xfff5bd, fog: false, depthWrite: false });
-    this.sunHaloMat = new MeshBasicMaterial({
-      color: 0xfff5bd,
-      transparent: true,
-      opacity: 0.28,
-      side: DoubleSide,
-      fog: false,
-      depthWrite: false,
-    });
-    this.materials.push(this.sunMat, this.sunHaloMat);
-
-    const sunMesh = new Mesh(sunGeo, this.sunMat);
-    sunMesh.position.set(-230, 265, -660);
-    const sunHalo = new Mesh(sunHaloGeo, this.sunHaloMat);
-    sunHalo.position.copy(sunMesh.position);
-    sunHalo.lookAt(0, 0, 0);
-    this.root.add(sunMesh, sunHalo);
-
-    // Glowing Twin Moon
-    const twinGeo = new SphereGeometry(22, 18, 14);
-    const twinHaloGeo = new RingGeometry(24, 44, 28);
-    this.geometries.push(twinGeo, twinHaloGeo);
-    this.twinMoonMat = new MeshBasicMaterial({
-      color: 0xffe28a,
-      transparent: true,
-      opacity: 0.85,
-      fog: false,
-      depthWrite: false,
-    });
-    this.twinMoonHaloMat = new MeshBasicMaterial({
-      color: 0xffe28a,
-      transparent: true,
-      opacity: 0.3,
-      side: DoubleSide,
-      fog: false,
-      depthWrite: false,
-    });
-    this.materials.push(this.twinMoonMat, this.twinMoonHaloMat);
-
-    const twinMoon = new Mesh(twinGeo, this.twinMoonMat);
-    twinMoon.position.set(260, 215, -620);
-    const twinHalo = new Mesh(twinHaloGeo, this.twinMoonHaloMat);
-    twinHalo.position.copy(twinMoon.position);
-    twinHalo.lookAt(0, 0, 0);
-    this.root.add(twinMoon, twinHalo);
-
-    // 3 Sweeping Aurora Borealis Ribbons
-    for (let i = 0; i < 3; i++) {
-      const arcRadius = 640 + i * 44;
-      const ribbonGeo = new CylinderGeometry(
-        arcRadius,
-        arcRadius + 22,
-        64 + i * 10,
-        48,
-        1,
-        true,
-        -Math.PI * 0.45,
-        Math.PI * 0.9,
-      );
-      this.geometries.push(ribbonGeo);
-      const ribbonMat = new MeshBasicMaterial({
-        color: 0x38f6ff,
-        transparent: true,
-        opacity: 0.38,
-        side: DoubleSide,
-        depthWrite: false,
-        fog: false,
-      });
-      this.materials.push(ribbonMat);
-      const mesh = new Mesh(ribbonGeo, ribbonMat);
-      const baseY = 148 + i * 28;
-      const baseRotY = Math.PI + (i - 1) * 0.65;
-      mesh.position.y = baseY;
-      mesh.rotation.y = baseRotY;
-      mesh.frustumCulled = false;
-      this.root.add(mesh);
-      this.auroraRibbons.push({
-        mesh,
-        mat: ribbonMat,
-        baseY,
-        baseRotY,
-        speed: 0.16 + i * 0.05,
-        phase: i * 2.1,
-      });
-    }
-
-    // 24 Low-Poly Volumetric Cloud Clusters batched into ONE InstancedMesh!
-    const cloudRng = createSeededRng(0x7c10d24);
-    const puffs: BufferGeometry[] = [];
-    for (let k = 0; k < 7; k++) {
-      const lx = (k - 3) * 4.5 + (cloudRng.next() - 0.5) * 1.6;
-      const ly = (k >= 2 && k <= 4 ? 2.4 : 0.4) + cloudRng.next() * 1.2;
-      const lz = (cloudRng.next() - 0.5) * 3.8;
-      const r = (k >= 2 && k <= 4 ? 6.2 : 4.4) + cloudRng.next() * 1.2;
-      puffs.push(
-        bakePart(
-          new IcosahedronGeometry(r, 1),
-          0xdbe6f8,
-          0xffffff,
-          lx,
-          ly,
-          lz,
-          0,
-          0,
-          0,
-          1.3,
-          0.7,
-          1.0,
-        ),
-      );
-    }
-    const cloudGeo = mergeParts(puffs);
-    this.geometries.push(cloudGeo);
-
-    this.cloudMat = new MeshStandardMaterial({
-      color: 0xfff9ee,
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.02,
-      fog: false,
-    });
-    this.materials.push(this.cloudMat);
-
-    this.cloudInst = new InstancedMesh(cloudGeo, this.cloudMat, CLOUD_COUNT);
-    this.cloudInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.cloudInst.frustumCulled = false;
-    this.root.add(this.cloudInst);
-
-    for (let i = 0; i < CLOUD_COUNT; i++) {
-      const baseAngle = (i / CLOUD_COUNT) * Math.PI * 2 + cloudRng.next() * 0.22;
-      const radius = 215 + (i % 4) * 110 + cloudRng.next() * 38;
-      const baseY = 66 + (i % 5) * 14 + cloudRng.next() * 8;
-      const scale = 1.2 + (i % 3) * 0.42;
-      this.cloudSlots.push({
-        baseAngle,
-        radius,
-        baseY,
-        speed: 0.0042 + (i % 4) * 0.0014,
-        bobPhase: i * 0.9,
-        scale,
-      });
-    }
-  }
-
-  private updateSkyDomeColors(spec: SkyThemeSpec): void {
-    const pos = this.skyDomeGeo.attributes['position']!;
-    const colAttr = this.skyDomeGeo.attributes['color'] as Float32BufferAttribute;
-    const zenith = COL_TOP.setHex(spec.zenithHex);
-    const horizon = COL_BOTTOM.setHex(spec.horizonHex);
-    const mid = COL_MID.setHex(spec.midHex);
-
-    for (let i = 0; i < pos.count; i++) {
-      const ny = Math.max(0, pos.getY(i) / SKY_DOME_RADIUS);
-      if (ny < 0.3) {
-        COL_TMP.copy(horizon).lerp(mid, smoothstep(0, 0.3, ny));
-      } else {
-        COL_TMP.copy(mid).lerp(zenith, smoothstep(0.3, 0.9, ny));
-      }
-      colAttr.setXYZ(i, COL_TMP.r, COL_TMP.g, COL_TMP.b);
-    }
-    colAttr.needsUpdate = true;
+    this.skyAtmosphere = new SkyAtmosphere3D(this.currentTheme);
+    this.root.add(this.skyAtmosphere.group);
   }
 
   // ---------------------------------------------------------------------------
@@ -865,6 +764,12 @@ export class WorldScenery3DView {
     this.worldInstancedMeshes.length = 0;
     this.worldGeos.length = 0;
     this.worldMats.length = 0;
+    this.oceanMat = undefined;
+    this.riverMat = undefined;
+    this.roadMat = undefined;
+    this.mtnSeamMat = undefined;
+    this.mtnMistMat = undefined;
+    this.skyIslandCloudMat = undefined;
     this.crystalPropMat = undefined;
     this.mountainMetas.length = 0;
     this.landmarks.length = 0;
@@ -890,62 +795,64 @@ export class WorldScenery3DView {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. Shimmering Outer Ocean + Double-Layered Fog-Free Mega-Mountain Ranges
+  // 1. Fresnel Reflective Outer Ocean + Ridged Multifractal Alpine Mega-Mountains
   // ---------------------------------------------------------------------------
 
   private buildOceanAndMegaMountains(worldRadius: number): void {
     const scale = worldRadius / 280;
     const outerLimit = Math.max(780 * scale, worldRadius + 500);
+    const propTex = getBiomePropTextures();
 
-    // Shimmering Outer Ocean (y = -1.8)
-    const oceanGeo = new RingGeometry(worldRadius * 0.96, outerLimit * 1.15, 64, 2);
+    // Photorealistic Animated Fresnel Reflective Outer Ocean (y = -1.8)
+    const oceanGeo = new RingGeometry(worldRadius * 0.96, outerLimit * 1.18, 96, 10);
     oceanGeo.rotateX(-Math.PI / 2);
+    ensureWaterColorAttribute(oceanGeo, 1.0);
     this.worldGeos.push(oceanGeo);
 
-    this.oceanMat = new MeshStandardMaterial({
-      color: SKY_THEMES[this.currentTheme].oceanHex,
-      emissive: SKY_THEMES[this.currentTheme].oceanEmissiveHex,
-      emissiveIntensity: 0.38,
-      roughness: 0.2,
-      metalness: 0.36,
-      fog: false,
+    this.oceanMat = createRealisticWaterMaterial({
+      isOcean: true,
+      worldRadius,
+      theme: this.currentTheme,
+      waveScale: 0.068,
+      flowSpeed: 0.82,
+      normalStrength: 1.75,
     });
     this.worldMats.push(this.oceanMat);
     const oceanMesh = new Mesh(oceanGeo, this.oceanMat);
     oceanMesh.position.y = OCEAN_Y;
     this.worldGroup.add(oceanMesh);
 
-    // Shoreline cliff wall & glowing seafoam rim
+    // Shoreline weathered coastal granite cliff wall
     const span = worldRadius * 2 + 2.4;
     const cliffParts: BufferGeometry[] = [
       bakePart(
         new BoxGeometry(span + 2.4, 1.35, 2.2),
-        0x6c7a89,
-        0xd8c3a5,
+        0x5a646e,
+        0xc4b49a,
         0,
         -1.15,
         -worldRadius - 1.1,
       ),
       bakePart(
         new BoxGeometry(span + 2.4, 1.35, 2.2),
-        0x6c7a89,
-        0xd8c3a5,
+        0x5a646e,
+        0xc4b49a,
         0,
         -1.15,
         worldRadius + 1.1,
       ),
       bakePart(
         new BoxGeometry(2.2, 1.35, span + 2.4),
-        0x6c7a89,
-        0xd8c3a5,
+        0x5a646e,
+        0xc4b49a,
         -worldRadius - 1.1,
         -1.15,
         0,
       ),
       bakePart(
         new BoxGeometry(2.2, 1.35, span + 2.4),
-        0x6c7a89,
-        0xd8c3a5,
+        0x5a646e,
+        0xc4b49a,
         worldRadius + 1.1,
         -1.15,
         0,
@@ -955,140 +862,200 @@ export class WorldScenery3DView {
     this.worldGeos.push(cliffGeo);
     const cliffMat = new MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.85,
-      metalness: 0.05,
+      roughness: 0.88,
+      metalness: 0.04,
     });
     this.worldMats.push(cliffMat);
-    this.worldGroup.add(new Mesh(cliffGeo, cliffMat));
+    const cliffMesh = new Mesh(cliffGeo, cliffMat);
+    cliffMesh.receiveShadow = true;
+    this.worldGroup.add(cliffMesh);
 
-    const foamParts: BufferGeometry[] = [
-      bakePart(
-        new PlaneGeometry(span + 7, 3.6),
-        0xffffff,
-        0xffffff,
-        0,
-        OCEAN_Y + 0.06,
-        -worldRadius - 3.4,
-        -Math.PI / 2,
-      ),
-      bakePart(
-        new PlaneGeometry(span + 7, 3.6),
-        0xffffff,
-        0xffffff,
-        0,
-        OCEAN_Y + 0.06,
-        worldRadius + 3.4,
-        -Math.PI / 2,
-      ),
-      bakePart(
-        new PlaneGeometry(3.6, span + 7),
-        0xffffff,
-        0xffffff,
-        -worldRadius - 3.4,
-        OCEAN_Y + 0.06,
-        0,
-        -Math.PI / 2,
-      ),
-      bakePart(
-        new PlaneGeometry(3.6, span + 7),
-        0xffffff,
-        0xffffff,
-        worldRadius + 3.4,
-        OCEAN_Y + 0.06,
-        0,
-        -Math.PI / 2,
-      ),
-    ];
-    const foamGeo = mergeParts(foamParts);
-    this.worldGeos.push(foamGeo);
-    this.foamMat = new MeshBasicMaterial({
-      color: SKY_THEMES[this.currentTheme].foamHex,
-      transparent: true,
-      opacity: 0.54,
-      depthWrite: false,
-    });
-    this.worldMats.push(this.foamMat);
-    this.worldGroup.add(new Mesh(foamGeo, this.foamMat));
-
-    // Fog-FREE faceted alpine mountain material (dramatic & crisp across all 4 themes!)
+    // Textured Ridged Multifractal Jewel-Toned Fairytale Alpine Mountain Material
+    // Low envMapIntensity preserves crisp jewel-toned cliffs in daylight and deep dark silhouettes at night!
     const mtnMat = new MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.72,
-      metalness: 0.14,
-      flatShading: true,
+      map: propTex.rockMap,
+      bumpMap: propTex.rockBumpMap,
+      bumpScale: 0.09,
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.28,
       fog: false,
     });
     this.worldMats.push(mtnMat);
 
-    // Layer 1: Inner Foothill Range (r = 286..430, height 65..125u)
+    // Layer 1: Scenic Inner Foothill Range (r = 286..430, height ~24..54u with valley passes so 45-55% sky shines!)
     const innerSimplex = new SimplexNoise(createSeededRng(0x51a7e3d));
     const innerMeta = this.buildMountainRingGeometry(
       innerSimplex,
       worldRadius + 6,
       144 * scale,
-      144,
-      16,
-      54,
-      78,
+      192,
+      20,
+      20,
+      34,
       false,
     );
     this.mountainMetas.push(innerMeta);
     this.worldGeos.push(innerMeta.geo);
     this.worldGroup.add(new Mesh(innerMeta.geo, mtnMat));
 
-    // Layer 2: Outer Titan Mega-Peak Ring (r = 420..760, soaring 160–260u tall!)
+    // Layer 2: Scenic Outer Alpine Peak Ring (r = 420..760, ~56..114u flanking peaks with deep N/NW/NE sky passes!)
     const outerSimplex = new SimplexNoise(createSeededRng(0x717a49b));
     const outerMeta = this.buildMountainRingGeometry(
       outerSimplex,
       worldRadius + 138 * scale,
       340 * scale,
-      160,
-      16,
-      132,
-      142,
+      208,
+      20,
+      46,
+      66,
       true,
     );
     this.mountainMetas.push(outerMeta);
     this.worldGeos.push(outerMeta.geo);
     this.worldGroup.add(new Mesh(outerMeta.geo, mtnMat));
 
-    // Glowing Mountain Waterfall & Crystal Seams along dramatic inner slopes (fog: false!)
-    const seamParts: BufferGeometry[] = [];
-    const seamCount = 24;
-    for (let i = 0; i < seamCount; i++) {
-      const a = (i / seamCount) * Math.PI * 2 + 0.14;
-      const dx = Math.cos(a);
-      const dz = Math.sin(a);
-      const maxAxis = Math.max(Math.abs(dx), Math.abs(dz), 1e-4);
-      const sx = (dx / maxAxis) * (worldRadius + 6) + dx * (58 * scale);
-      const sz = (dz / maxAxis) * (worldRadius + 6) + dz * (58 * scale);
-      const h = 44 + (i % 4) * 14;
-      seamParts.push(
-        bakePart(
-          new CylinderGeometry(0.9, 3.2, h, 5, 1, true),
-          0x64f8ff,
-          0xffffff,
-          sx,
-          h * 0.45,
-          sz,
+    // 12 Silky Tapered Silver-Aqua Mountain Waterfall Ribbons cascading down scenic cliffs into soft mist plumes
+    const waterfallParts: BufferGeometry[] = [];
+    const mistPlumeParts: BufferGeometry[] = [];
+    const waterfallCount = 12;
+    const innerPos = innerMeta.geo.attributes['position']!;
+    const stride = innerMeta.angularSegs + 1;
+
+    for (let i = 0; i < waterfallCount; i++) {
+      // Pick the highest scenic ridge crest in each of the 12 sectors around the kingdom
+      const sectorCenter = Math.round(((i + 0.35) / waterfallCount) * innerMeta.angularSegs);
+      let bestIa = sectorCenter % innerMeta.angularSegs;
+      let bestH = -Infinity;
+      const irCrest = 7;
+      for (let off = -5; off <= 5; off++) {
+        const candIa = (sectorCenter + off + innerMeta.angularSegs) % innerMeta.angularSegs;
+        const h = innerMeta.heights[irCrest * stride + candIa]!;
+        if (h > bestH) {
+          bestH = h;
+          bestIa = candIa;
+        }
+      }
+
+      const topIdx = irCrest * stride + bestIa;
+      const midIdx = 4 * stride + bestIa;
+      const botIdx = 1 * stride + bestIa;
+
+      const dx = innerMeta.dirX[topIdx]!;
+      const dz = innerMeta.dirZ[topIdx]!;
+      // Tangent vector perpendicular to radial cliff face for slender silky ribbons
+      const tx = -dz;
+      const tz = dx;
+
+      const topX = innerPos.getX(topIdx) - dx * 2.8;
+      const topY = Math.max(18, innerPos.getY(topIdx) - 1.2);
+      const topZ = innerPos.getZ(topIdx) - dz * 2.8;
+
+      const midX = innerPos.getX(midIdx) - dx * 3.4;
+      const midY = Math.max(8, Math.min(topY * 0.56, innerPos.getY(midIdx) + 1.8));
+      const midZ = innerPos.getZ(midIdx) - dz * 3.4;
+
+      const botX = innerPos.getX(botIdx) - dx * 2.4;
+      const botY = OCEAN_Y + 0.5;
+      const botZ = innerPos.getZ(botIdx) - dz * 2.4;
+
+      // Delicate tapered silky mist-water ribbons (graceful central veil + slender side gossamer)
+      const ribbonSpecs: readonly { latOff: number; wTop: number; wBot: number; topDrop: number }[] =
+        [
+          { latOff: 0, wTop: 0.9, wBot: 2.35, topDrop: 0 },
+          { latOff: -1.7, wTop: 0.42, wBot: 1.05, topDrop: 2.2 },
+          { latOff: 1.7, wTop: 0.42, wBot: 1.05, topDrop: 2.6 },
+        ];
+
+      for (let r = 0; r < ribbonSpecs.length; r++) {
+        const rs = ribbonSpecs[r]!;
+        const wVerts: number[] = [];
+        const wCols: number[] = [];
+        const steps = 6;
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          const omt = 1 - t;
+          const cx = omt * omt * topX + 2 * omt * t * midX + t * t * botX + tx * rs.latOff;
+          const cy =
+            omt * omt * (topY - rs.topDrop) + 2 * omt * t * midY + t * t * botY;
+          const cz = omt * omt * topZ + 2 * omt * t * midZ + t * t * botZ + tz * rs.latOff;
+          const halfW = rs.wTop + (rs.wBot - rs.wTop) * t;
+          // Soft silky mist-water gradient: gentle top feather -> luminous silver-aqua mid -> misty dissolve at base
+          const hex =
+            s === 0 ? 0x98d8ec : s === steps ? 0x76b8d2 : s === 2 || s === 3 ? 0xe0fbff : 0xb4eeff;
+          COL_TMP.setHex(hex);
+          wVerts.push(cx - tx * halfW, cy, cz - tz * halfW);
+          wCols.push(COL_TMP.r, COL_TMP.g, COL_TMP.b);
+          wVerts.push(cx + tx * halfW, cy, cz + tz * halfW);
+          wCols.push(COL_TMP.r, COL_TMP.g, COL_TMP.b);
+        }
+        waterfallParts.push(this.buildStripGeometry(wVerts, wCols, steps + 1, 2));
+      }
+
+      // Soft airy mist plumes blossoming at the splash base of each mountain waterfall
+      const faceYaw = Math.atan2(-dx, -dz);
+      mistPlumeParts.push(
+        bakeCloudCard(
+          18 + (i % 3) * 3,
+          14 + (i % 2) * 3,
+          0xb4f2ff,
+          botX - dx * 1.6,
+          OCEAN_Y + 1.1,
+          botZ - dz * 1.6,
+          -Math.PI * 0.5,
+          faceYaw,
           0,
-          -a,
+        ),
+        bakeCloudCard(
+          16 + (i % 3) * 3,
+          10 + (i % 2) * 2,
+          0xd8faff,
+          botX - dx * 2.4,
+          OCEAN_Y + 4.4,
+          botZ - dz * 2.4,
+          -0.08,
+          faceYaw,
           0,
         ),
       );
     }
-    const seamGeo = mergeParts(seamParts);
+
+    const seamGeo = mergeParts(waterfallParts);
     this.worldGeos.push(seamGeo);
     this.mtnSeamMat = new MeshBasicMaterial({
-      color: SKY_THEMES[this.currentTheme].auroraA,
+      color: 0xdaf8ff,
+      vertexColors: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.42,
+      blending: AdditiveBlending,
       side: DoubleSide,
       depthWrite: false,
       fog: false,
     });
     this.worldMats.push(this.mtnSeamMat);
-    this.worldGroup.add(new Mesh(seamGeo, this.mtnSeamMat));
+    const waterfallMesh = new Mesh(seamGeo, this.mtnSeamMat);
+    waterfallMesh.renderOrder = 3;
+    this.worldGroup.add(waterfallMesh);
+
+    const mistGeo = mergeParts(mistPlumeParts);
+    this.worldGeos.push(mistGeo);
+    const cloudMistTex = this.skyAtmosphere.getCumulusTexture();
+    this.mtnMistMat = new MeshBasicMaterial({
+      color: 0xd2f8ff,
+      map: cloudMistTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.32,
+      blending: AdditiveBlending,
+      side: DoubleSide,
+      depthWrite: false,
+      fog: false,
+    });
+    this.worldMats.push(this.mtnMistMat);
+    const mistMesh = new Mesh(mistGeo, this.mtnMistMat);
+    mistMesh.renderOrder = 4;
+    this.worldGroup.add(mistMesh);
   }
 
   private buildMountainRingGeometry(
@@ -1103,20 +1070,22 @@ export class WorldScenery3DView {
   ): MountainColorMeta {
     const vertCount = (angularSegs + 1) * (radialRings + 1);
     const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
     const colors = new Float32Array(vertCount * 3);
     const heights = new Float32Array(vertCount);
+    const radialFrac = new Float32Array(vertCount);
     const dirXs = new Float32Array(vertCount);
     const dirZs = new Float32Array(vertCount);
     const indices: number[] = [];
 
-    const freq = isOuter ? 0.0038 : 0.0058;
+    const baseFreq = isOuter ? 0.0038 : 0.0058;
 
     for (let ir = 0; ir <= radialRings; ir++) {
       const v = ir / radialRings;
       const outDist = v * radialSpan;
 
-      const riseMask = smoothstep(0.02, 0.36, v);
-      const outerFade = 1 - 0.62 * smoothstep(0.74, 1.0, v);
+      const riseMask = smoothstep(0.02, 0.34, v);
+      const outerFade = 1 - 0.64 * smoothstep(0.74, 1.0, v);
       const envelope = riseMask * outerFade;
 
       for (let ia = 0; ia <= angularSegs; ia++) {
@@ -1130,27 +1099,48 @@ export class WorldScenery3DView {
         const wx = rimX + dirX * outDist;
         const wz = rimZ + dirZ * outDist;
 
-        // 4-octave sharp ridged alpine fBm
-        const nx = wx * freq;
-        const nz = wz * freq;
-        const n1 = 1 - Math.abs(simplex.noise(nx, nz));
-        const n2 = 1 - Math.abs(simplex.noise(nx * 2.15 + 11.3, nz * 2.15 - 7.9));
-        const n3 = 0.5 + 0.5 * simplex.noise(nx * 4.4 - 5.1, nz * 4.4 + 13.7);
-        const n4 = 0.5 + 0.5 * simplex.noise(nx * 8.8 + 19.2, nz * 8.8 + 3.4);
-        const fbm = n1 * 0.54 + n2 * 0.27 + n3 * 0.13 + n4 * 0.06;
+        // 5-octave Musgrave ridged multifractal alpine FBM (sharp arêtes, glacial cirques & peaks!)
+        let freq = baseFreq;
+        let amp = 0.56;
+        let weight = 1.0;
+        let sum = 0.0;
+        let norm = 0.0;
+        for (let oct = 0; oct < 5; oct++) {
+          const rawN = simplex.noise(wx * freq + oct * 13.7, wz * freq - oct * 9.3);
+          let signal = 1.0 - Math.abs(rawN);
+          signal *= signal * weight;
+          weight = Math.max(0.22, Math.min(1.0, signal * 1.85));
+          sum += signal * amp;
+          norm += amp;
+          freq *= 2.12;
+          amp *= 0.48;
+        }
+        const ridged = norm > 0 ? sum / norm : 0.5;
 
-        // Sharp spire modulation on outer titans so iconic cathedral peaks punctuate the skyline
+        // Scenic alpine valley passes along N (-Z), NW, and NE vistas so 45-55% of the upper frame showcases sky, clouds, double rainbow & aurora!
+        const northPass = Math.pow(Math.max(0, -dirZ), 4.0) * smoothstep(0.55, 0.0, Math.abs(dirX));
+        const nwPass = Math.pow(Math.max(0, (-dirX - dirZ) * Math.SQRT1_2), 6.0);
+        const nePass = Math.pow(Math.max(0, (dirX - dirZ) * Math.SQRT1_2), 6.0);
+        const valleyDip = 1.0 - Math.min(0.62, northPass * 0.58 + nwPass * 0.42 + nePass * 0.42);
+
+        // Cathedral spire modulation on flanking outer alpine summits
         const spireBoost = isOuter ? Math.pow(Math.max(0, Math.sin(theta * 9 + 0.7)), 4) * 0.34 : 0;
         const height =
           ir === 0 || ir === radialRings
-            ? OCEAN_Y - 0.6
-            : OCEAN_Y + envelope * (basePeakHeight + (fbm * fbm + spireBoost) * ridgeAmp);
+            ? OCEAN_Y - 0.8
+            : OCEAN_Y +
+              envelope *
+                valleyDip *
+                (basePeakHeight * 0.7 + (ridged * 1.18 + spireBoost) * ridgeAmp);
 
         const idx = ir * (angularSegs + 1) + ia;
         positions[idx * 3] = wx;
         positions[idx * 3 + 1] = height;
         positions[idx * 3 + 2] = wz;
+        uvs[idx * 2] = (ia / angularSegs) * (isOuter ? 54 : 38);
+        uvs[idx * 2 + 1] = v * (isOuter ? 18 : 12);
         heights[idx] = height;
+        radialFrac[idx] = v;
         dirXs[idx] = dirX;
         dirZs[idx] = dirZ;
       }
@@ -1162,52 +1152,177 @@ export class WorldScenery3DView {
         const b = a + 1;
         const c = a + (angularSegs + 1);
         const d = c + 1;
-        indices.push(a, c, b, b, c, d);
+        // Outward-skyward CCW winding so inner sunlit slopes face the kingdom with +Y upward normals!
+        indices.push(a, b, c, b, d, c);
       }
     }
 
     const geo = new BufferGeometry();
     geo.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
     geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
     geo.setIndex(indices);
     geo.computeVertexNormals();
-    return { geo, heights, dirX: dirXs, dirZ: dirZs, isOuter };
+
+    const normAttr = geo.attributes['normal']!;
+    const normalX = new Float32Array(vertCount);
+    const normalY = new Float32Array(vertCount);
+    const normalZ = new Float32Array(vertCount);
+    for (let i = 0; i < vertCount; i++) {
+      normalX[i] = normAttr.getX(i);
+      normalY[i] = Math.max(0, Math.min(1, normAttr.getY(i)));
+      normalZ[i] = normAttr.getZ(i);
+    }
+    return {
+      geo,
+      heights,
+      radialFrac,
+      normalX,
+      normalY,
+      normalZ,
+      dirX: dirXs,
+      dirZ: dirZs,
+      angularSegs,
+      radialRings,
+      isOuter,
+    };
   }
 
-  private applyMountainThemeColors(meta: MountainColorMeta, spec: SkyThemeSpec): void {
+  private applyMountainThemeColors(
+    meta: MountainColorMeta,
+    _spec: SkyThemeSpec,
+    atmoHorizonHex: number,
+    atmoMidHex: number,
+    theme: VisualTheme,
+  ): void {
     const colAttr = meta.geo.attributes['color'] as Float32BufferAttribute;
     const count = meta.heights.length;
+    const isDaylight = theme === 'honeycomb_arena';
+    const isSunset = theme === 'candy_island';
+    const isDarkNight = !isDaylight && !isSunset;
+    const isCrystalNight = theme === 'crystal_garden';
 
-    COL_ROCK.setHex(meta.isOuter ? spec.mtnTitanBaseHex : spec.mtnRockHex);
-    COL_ATMO.setHex(spec.mtnAtmosphereHex);
-    COL_TOP.setHex(spec.mtnTitanPeakHex);
+    // Deep saturated jewel-toned alpine cliffs in daylight/sunset; deep midnight sapphire/amethyst silhouettes at night!
+    COL_ROCK.setHex(
+      isDaylight
+        ? meta.isOuter
+          ? 0x3b3e88
+          : 0x2c3c7a
+        : isSunset
+          ? meta.isOuter
+            ? 0x643c8c
+            : 0x54327e
+          : isCrystalNight
+            ? meta.isOuter
+              ? 0x1a0e46
+              : 0x24145c
+            : meta.isOuter
+              ? 0x0c1944
+              : 0x0f2052,
+    );
+    // Crisp golden-rose alpenglow snow caps ONLY on true high peaks in daylight/sunset; subtle moonlit rim at night!
+    COL_TOP.setHex(
+      isDaylight
+        ? 0xfff0df
+        : isSunset
+          ? 0xffe0d4
+          : isCrystalNight
+            ? 0x5c4294
+            : 0x34548e,
+    );
+    COL_ALPENGLOW.setHex(
+      isDaylight
+        ? 0xffd4b8
+        : isSunset
+          ? 0xffb8ae
+          : isCrystalNight
+            ? 0x48327c
+            : 0x264478,
+    );
+    // Deep velvety pine-emerald foothills in daylight; midnight indigo/plum foothills at night
+    COL_FOOTHILL.setHex(
+      isDaylight
+        ? 0x0e5e40
+        : isSunset
+          ? 0x226258
+          : isCrystalNight
+            ? 0x140b36
+            : 0x081533,
+    );
+
+    // Rich azure/midnight atmospheric veil (zero milky grey wash!)
+    COL_ATMO.setHex(
+      isDaylight ? atmoHorizonHex : isSunset ? atmoHorizonHex : isCrystalNight ? 0x1c0f48 : 0x0b183c,
+    );
+    COL_ATMO_MID.setHex(
+      isDaylight ? 0x4698e6 : isSunset ? atmoMidHex : isCrystalNight ? 0x140a36 : 0x07122e,
+    );
 
     for (let i = 0; i < count; i++) {
       const h = meta.heights[i]!;
+      const rf = meta.radialFrac[i]!;
+      const nx = meta.normalX[i]!;
+      const ny = meta.normalY[i]!;
+      const nz = meta.normalZ[i]!;
       const dx = meta.dirX[i]!;
       const dz = meta.dirZ[i]!;
 
       this.sampleMountainBiomeColors(dx, dz, COL_SLOPE, COL_PEAK);
 
-      if (meta.isOuter) {
-        // Outer Titan Mega-Peaks: climate-matched foothills rising to gleaming biome peaks
-        COL_SLOPE.lerp(COL_ATMO, 0.36);
-        COL_PEAK.lerp(COL_TOP, 0.34);
-        if (h < 78) {
-          COL_TMP.copy(COL_SLOPE).lerp(COL_ROCK, smoothstep(0, 78, h));
-        } else {
-          COL_TMP.copy(COL_ROCK).lerp(COL_PEAK, smoothstep(78, 178, h));
-        }
+      const sunDot = Math.max(0, Math.min(1, nx * -0.52 + ny * 0.56 + nz * 0.42));
+      const steepCliff = smoothstep(0.32, 0.78, 1.0 - ny);
+
+      if (isDarkNight) {
+        // Deep midnight sapphire/amethyst silhouettes (NEVER pale grey-white!)
+        COL_SLOPE.multiplyScalar(0.24).lerp(COL_FOOTHILL, 0.76);
+        COL_PEAK.copy(COL_TOP);
       } else {
-        // Inner Foothills: vivid climate slopes -> alpine rock -> sunlit/snowy biome ridges
-        COL_SLOPE.lerp(COL_ATMO, 0.16);
-        COL_PEAK.lerp(COL_TOP, 0.24);
-        if (h < 34) {
-          COL_TMP.copy(COL_SLOPE).lerp(COL_ROCK, smoothstep(2, 34, h));
-        } else {
-          COL_TMP.copy(COL_ROCK).lerp(COL_PEAK, smoothstep(34, 86, h));
-        }
+        // Deep velvety emerald-teal pine foothills grounding the mountain base
+        const pineSkirt = 1.0 - smoothstep(0, meta.isOuter ? 28 : 16, h);
+        COL_SLOPE.multiplyScalar(isDaylight ? 0.76 : 0.78).lerp(
+          COL_FOOTHILL,
+          pineSkirt * (isDaylight ? 0.55 : 0.42),
+        );
+        COL_PEAK.lerp(COL_TOP, isDaylight ? 0.78 : 0.6);
+        COL_PEAK.lerp(COL_ALPENGLOW, (0.24 + 0.52 * sunDot) * 0.62);
       }
+
+      if (meta.isOuter) {
+        const rockMix = smoothstep(14, 52, h);
+        COL_TMP.copy(COL_SLOPE).lerp(COL_ROCK, Math.max(rockMix * 0.9, steepCliff * 0.78));
+        if (!isDarkNight) {
+          COL_TMP.lerp(COL_ALPENGLOW, sunDot * smoothstep(32, 82, h) * 0.16);
+        }
+        // Snow caps strictly on true high summits (72..104u), preserving dark dramatic rock cliffs!
+        const snowMask =
+          smoothstep(70, 102, h) * (1.0 - steepCliff * 0.72) * (isDarkNight ? 0.42 : 0.92);
+        COL_TMP.lerp(COL_PEAK, snowMask);
+      } else {
+        const rockMix = smoothstep(9, 28, h);
+        COL_TMP.copy(COL_SLOPE).lerp(COL_ROCK, Math.max(rockMix * 0.85, steepCliff * 0.74));
+        if (!isDarkNight) {
+          COL_TMP.lerp(COL_ALPENGLOW, sunDot * smoothstep(18, 42, h) * 0.14);
+        }
+        // Snow caps strictly on true high inner summits (36..52u)
+        const snowMask =
+          smoothstep(36, 51, h) * (1.0 - steepCliff * 0.72) * (isDarkNight ? 0.36 : 0.88);
+        COL_TMP.lerp(COL_PEAK, snowMask);
+      }
+
+      // Crisp subtle aerial perspective (never washes out jewel mountain contrast!)
+      const sunAzBias = Math.max(0, Math.min(1, (-dx * 0.46 - dz * 0.81) * 0.5 + 0.5));
+      const goldenHorizonShare =
+        (1.0 - smoothstep(6, meta.isOuter ? 64 : 32, h)) * 0.45 + sunAzBias * 0.22;
+      COL_BOTTOM.copy(COL_ATMO_MID).lerp(
+        COL_ATMO,
+        isDarkNight ? 0.35 : Math.max(0, Math.min(0.68, goldenHorizonShare)),
+      );
+
+      const baseHaze = meta.isOuter ? 0.1 + rf * 0.16 : 0.04 + rf * 0.08;
+      const altitudeClear = 1.0 - smoothstep(26, meta.isOuter ? 98 : 48, h) * 0.45;
+      const hazeAmt = Math.max(0, Math.min(meta.isOuter ? 0.28 : 0.14, baseHaze * altitudeClear));
+      COL_TMP.lerp(COL_BOTTOM, hazeAmt);
+
       colAttr.setXYZ(i, COL_TMP.r, COL_TMP.g, COL_TMP.b);
     }
     colAttr.needsUpdate = true;
@@ -1215,6 +1330,8 @@ export class WorldScenery3DView {
 
   /**
    * Smoothly blend the 7 kingdom climates around the 360° mountain horizon with zero hard seams.
+   * Jewel-toned fairytale alpine palette: velvety emerald-teal pine foothills, rose-blossom slopes,
+   * sapphire glaciers, turquoise coastal ridges & golden-apricot highlands.
    * Zero allocations: writes directly into `outSlope` and `outPeak`.
    */
   private sampleMountainBiomeColors(
@@ -1229,22 +1346,22 @@ export class WorldScenery3DView {
       slopeHex: number;
       peakHex: number;
     }[] = [
-      // North: Mushroom Woods (misty emerald rainforest ridges)
-      { ax: 0, az: -1, slopeHex: 0x1c6945, peakHex: 0x8be0ac },
-      // NW: Blossom Valley (sakura rose-plum & spring clover ridges)
-      { ax: -Math.SQRT1_2, az: -Math.SQRT1_2, slopeHex: 0x9c5586, peakHex: 0xffd9f0 },
-      // West: Crystal Sanctum (crisp frost & snowy glaciers)
-      { ax: -1, az: 0, slopeHex: 0x4b77a8, peakHex: 0xf2fbff },
-      // SW: Mermaid Lagoon (warm coastal cliffs & tropical turquoise cove ridges)
-      { ax: -Math.SQRT1_2, az: Math.SQRT1_2, slopeHex: 0x35877e, peakHex: 0xe6f6cf },
-      // South: Crystal Sanctum (glacial snow & frosted granite)
-      { ax: 0, az: 1, slopeHex: 0x4b77a8, peakHex: 0xf2fbff },
-      // SE: Starlight Peaks (twilight alpine indigo-slate & aurora peaks)
-      { ax: Math.SQRT1_2, az: Math.SQRT1_2, slopeHex: 0x3b417a, peakHex: 0xd9d2ff },
-      // East: Crystal Sanctum (snowy glaciers)
-      { ax: 1, az: 0, slopeHex: 0x4b77a8, peakHex: 0xf2fbff },
-      // NE: Candy Highlands (sun-drenched golden-apricot & warm sandstone highlands)
-      { ax: Math.SQRT1_2, az: -Math.SQRT1_2, slopeHex: 0xc9823c, peakHex: 0xfff0be },
+      // North: Mushroom Woods (velvety emerald-teal pine rainforest foothills)
+      { ax: 0, az: -1, slopeHex: 0x169464, peakHex: 0xfff0dc },
+      // NW: Blossom Valley (lush spring emerald & sakura-rose mountain foothills)
+      { ax: -Math.SQRT1_2, az: -Math.SQRT1_2, slopeHex: 0x9c5ca6, peakHex: 0xffe4f0 },
+      // West: Crystal Sanctum (velvety alpine teal-cobalt & glistening snow peaks)
+      { ax: -1, az: 0, slopeHex: 0x2682a8, peakHex: 0xf6fcff },
+      // SW: Mermaid Lagoon (lush tropical emerald-turquoise coastal ridges)
+      { ax: -Math.SQRT1_2, az: Math.SQRT1_2, slopeHex: 0x1ca898, peakHex: 0xfff5e0 },
+      // South: Crystal Sanctum (cobalt-sapphire foothills & alpenglow snow peaks)
+      { ax: 0, az: 1, slopeHex: 0x2c7ea8, peakHex: 0xf6fcff },
+      // SE: Starlight Peaks (rich twilight indigo-amethyst alpine peaks)
+      { ax: Math.SQRT1_2, az: Math.SQRT1_2, slopeHex: 0x454da6, peakHex: 0xeee0ff },
+      // East: Crystal Sanctum (alpine pine-teal & snowy glacier ridges)
+      { ax: 1, az: 0, slopeHex: 0x2686a6, peakHex: 0xf6fcff },
+      // NE: Candy Highlands (sun-drenched golden-apricot & warm honey ridges)
+      { ax: Math.SQRT1_2, az: -Math.SQRT1_2, slopeHex: 0xd68846, peakHex: 0xfff2cc },
     ];
 
     let totalW = 0;
@@ -1282,99 +1399,113 @@ export class WorldScenery3DView {
   }
 
   private biomeSlopeColor(dirX: number, dirZ: number): number {
-    if (dirZ < -0.55 && Math.abs(dirX) < 0.48) return 0x1c6945; // Mushroom Woods
-    if (dirX < -0.35 && dirZ < -0.25) return 0x9c5586; // Blossom Valley
-    if (dirX > 0.35 && dirZ < -0.25) return 0xc9823c; // Candy Highlands
-    if (dirX < -0.35 && dirZ >= 0.25) return 0x35877e; // Mermaid Lagoon
-    if (dirX > 0.35 && dirZ >= 0.25) return 0x3b417a; // Starlight Peaks
-    return 0x4b77a8; // Crystal Sanctum glaciers
+    if (dirZ < -0.55 && Math.abs(dirX) < 0.48) return 0x169464; // Mushroom Woods
+    if (dirX < -0.35 && dirZ < -0.25) return 0x9c5ca6; // Blossom Valley
+    if (dirX > 0.35 && dirZ < -0.25) return 0xd68846; // Candy Highlands
+    if (dirX < -0.35 && dirZ >= 0.25) return 0x1ca898; // Mermaid Lagoon
+    if (dirX > 0.35 && dirZ >= 0.25) return 0x454da6; // Starlight Peaks
+    return 0x2682a8; // Crystal Sanctum glaciers
   }
 
   private biomePeakColor(dirX: number, dirZ: number): number {
-    if (dirZ < -0.55 && Math.abs(dirX) < 0.48) return 0x8be0ac; // Mushroom Woods
-    if (dirX < -0.35 && dirZ < -0.25) return 0xffd9f0; // Blossom Valley
-    if (dirX > 0.35 && dirZ < -0.25) return 0xfff0be; // Candy Highlands
-    if (dirX < -0.35 && dirZ >= 0.25) return 0xe6f6cf; // Mermaid Lagoon
-    if (dirX > 0.35 && dirZ >= 0.25) return 0xd9d2ff; // Starlight Peaks
-    return 0xf2fbff; // Crystal Sanctum snow peaks
+    if (dirZ < -0.55 && Math.abs(dirX) < 0.48) return 0xfff0dc; // Mushroom Woods
+    if (dirX < -0.35 && dirZ < -0.25) return 0xffe4f0; // Blossom Valley
+    if (dirX > 0.35 && dirZ < -0.25) return 0xfff2cc; // Candy Highlands
+    if (dirX < -0.35 && dirZ >= 0.25) return 0xfff5e0; // Mermaid Lagoon
+    if (dirX > 0.35 && dirZ >= 0.25) return 0xeee0ff; // Starlight Peaks
+    return 0xf6fcff; // Crystal Sanctum snow peaks
   }
 
   // ---------------------------------------------------------------------------
-  // 2. 10 Colossal Floating Sky Citadels (1.8× Laputa / TotK Grandeur!)
+  // 2. 8 Graceful Sunlit Floating Fairytale Sky Islands (Miyazaki Laputa / Disney!)
   // ---------------------------------------------------------------------------
 
   private buildFloatingSkyCitadels(worldRadius: number): void {
     const scale = worldRadius / 280;
     const citadelMat = new MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.48,
-      metalness: 0.2,
-      fog: false,
+      roughness: 0.54,
+      metalness: 0.14,
+      fog: true,
     });
-    const coreMat = new MeshBasicMaterial({ color: 0x7ef8ff, fog: false });
-    const runeMat = new MeshBasicMaterial({ color: 0xffdf70, fog: false });
-    const mistMat = new MeshBasicMaterial({
-      color: 0xdffcff,
+    const coreMat = new MeshBasicMaterial({ color: 0x9efaff, fog: true });
+    const runeMat = new MeshBasicMaterial({ color: 0xffe494, fog: true });
+    // Sunlit rainbow mist halos blossoming beneath each gossamer waterfall
+    const mistOuterMat = new MeshBasicMaterial({
+      color: 0xffdaf0,
       transparent: true,
-      opacity: 0.54,
+      opacity: 0.42,
+      blending: AdditiveBlending,
       side: DoubleSide,
       depthWrite: false,
-      fog: false,
+      fog: true,
+    });
+    const mistInnerMat = new MeshBasicMaterial({
+      color: 0xb8f8ff,
+      transparent: true,
+      opacity: 0.48,
+      blending: AdditiveBlending,
+      side: DoubleSide,
+      depthWrite: false,
+      fog: true,
     });
 
-    const coreGeo = new OctahedronGeometry(3.6, 0);
-    const runeGeoA = new TorusGeometry(8.2, 0.28, 6, 36);
-    const runeGeoB = new TorusGeometry(5.6, 0.22, 6, 32);
+    // Soft flat painterly cloud wisps underneath each island (NO blocky icosahedron collars!)
+    const cloudTex = this.skyAtmosphere.getCumulusTexture();
+    const cloudWispMat = new MeshBasicMaterial({
+      color: SKY_THEMES[this.currentTheme].cloudHex,
+      map: cloudTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.86,
+      side: DoubleSide,
+      depthWrite: false,
+      fog: true,
+    });
+    this.skyIslandCloudMat = cloudWispMat;
+
+    const coreGeo = new OctahedronGeometry(2.6, 0);
+    const runeGeoA = new TorusGeometry(6.8, 0.18, 6, 36);
+    const runeGeoB = new TorusGeometry(4.6, 0.15, 6, 32);
     runeGeoA.rotateX(Math.PI / 2);
     runeGeoB.rotateX(Math.PI / 2);
 
-    // Multi-stream waterfall geometry (3 parallel luminous streams merged into 1 mesh!)
+    // Shimmering gossamer multi-stream waterfall tapering & dissolving softly into sunlit rainbow mist
     const wfParts: BufferGeometry[] = [
-      bakePart(new CylinderGeometry(1.45, 2.7, 34, 10, 1, true), 0xffffff, 0xffffff, 0, 0, 0),
+      bakePart(new CylinderGeometry(1.15, 0.16, 32, 10, 1, true), 0xffdff2, 0xffffff, 0, 0, 0),
       bakePart(
-        new CylinderGeometry(0.85, 1.6, 31, 8, 1, true),
-        0xe6ffff,
+        new CylinderGeometry(0.65, 0.1, 28, 8, 1, true),
+        0xc8fbff,
         0xffffff,
-        -2.8,
-        1.2,
-        -0.5,
+        -2.2,
+        1.6,
+        -0.4,
       ),
-      bakePart(new CylinderGeometry(0.85, 1.6, 31, 8, 1, true), 0xe6ffff, 0xffffff, 2.8, 1.2, -0.5),
+      bakePart(
+        new CylinderGeometry(0.65, 0.1, 28, 8, 1, true),
+        0xfff2c2,
+        0xffffff,
+        2.2,
+        1.6,
+        -0.4,
+      ),
     ];
     const waterfallGeo = mergeParts(wfParts);
 
-    const mistOuterGeo = new RingGeometry(4.2, 8.8, 28);
-    const mistInnerGeo = new RingGeometry(2.2, 4.5, 24);
+    const mistOuterGeo = new RingGeometry(3.2, 8.6, 28);
+    const mistInnerGeo = new RingGeometry(1.4, 4.4, 24);
     mistOuterGeo.rotateX(-Math.PI / 2);
     mistInnerGeo.rotateX(-Math.PI / 2);
 
-    // Shared orbiting satellite boulders geometry (4 crystal-tipped boulders)
-    const satParts: BufferGeometry[] = [];
-    for (let k = 0; k < 4; k++) {
-      const a = (k / 4) * Math.PI * 2 + 0.4;
-      const sr = 23 + (k % 2) * 3.5;
-      const sy = -4 + (k % 2) * 6;
-      const sx = Math.cos(a) * sr;
-      const sz = Math.sin(a) * sr;
-      satParts.push(
-        bakePart(
-          new IcosahedronGeometry(2.8, 0),
-          0x4b5578,
-          0x9aa6c4,
-          sx,
-          sy,
-          sz,
-          0,
-          a,
-          0,
-          1.1,
-          1.35,
-          1.0,
-        ),
-        bakePart(new ConeGeometry(1.1, 3.2, 5), 0x38f6ff, 0xffffff, sx, sy + 2.6, sz),
-      );
-    }
-    const satGeo = mergeParts(satParts);
+    // Delicate layered painterly cloud wisps floating gracefully underneath the floating island hull
+    const wispParts: BufferGeometry[] = [
+      bakeCloudCard(46, 22, 0xfffaf2, 0, -14.5, 6, 0.14, 0, 0),
+      bakeCloudCard(42, 20, 0xffece6, -12, -16.8, -5, 0.18, 0.72, 0),
+      bakeCloudCard(40, 19, 0xebf2ff, 13, -16.2, -4, 0.16, -0.68, 0),
+      bakeCloudCard(36, 24, 0xfff8ec, 0, -18.5, 0, -Math.PI * 0.5, 0.35, 0),
+      bakeCloudCard(28, 16, 0xffeef8, 2, -23.5, 3, 0.12, 0.3, 0),
+    ];
+    const cloudWispGeo = mergeParts(wispParts);
 
     this.worldGeos.push(
       coreGeo,
@@ -1383,111 +1514,92 @@ export class WorldScenery3DView {
       waterfallGeo,
       mistOuterGeo,
       mistInnerGeo,
-      satGeo,
+      cloudWispGeo,
     );
-    this.worldMats.push(citadelMat, coreMat, runeMat, mistMat);
+    this.worldMats.push(citadelMat, coreMat, runeMat, mistOuterMat, mistInnerMat, cloudWispMat);
 
+    // Placed high (y = 66..92) at scenic horizon azimuths so they float in the open sky WITHOUT photobombing foreground monuments!
     const specs: readonly {
       angle: number;
       r: number;
       y: number;
+      scale: number;
       goldFall: boolean;
-      accent: number;
+      roofHex: number;
+      blossomHex: number;
     }[] = [
-      { angle: -Math.PI * 0.5, r: 195, y: 44, goldFall: false, accent: 0x6ef29a },
-      { angle: -Math.PI * 0.72, r: 215, y: 52, goldFall: false, accent: 0xff8ed8 },
-      { angle: -Math.PI * 0.28, r: 215, y: 48, goldFall: true, accent: 0xffb3de },
-      { angle: -Math.PI * 0.9, r: 245, y: 56, goldFall: false, accent: 0x7ef8ff },
-      { angle: -Math.PI * 0.1, r: 245, y: 54, goldFall: true, accent: 0xffd700 },
-      { angle: Math.PI * 0.9, r: 255, y: 46, goldFall: false, accent: 0x38f6ff },
-      { angle: Math.PI * 0.1, r: 255, y: 60, goldFall: true, accent: 0xc792ff },
-      { angle: Math.PI * 0.72, r: 210, y: 42, goldFall: false, accent: 0x00e5ff },
-      { angle: Math.PI * 0.28, r: 225, y: 58, goldFall: true, accent: 0xb388ff },
-      { angle: Math.PI * 0.5, r: 265, y: 62, goldFall: true, accent: 0xff9e66 },
+      { angle: -Math.PI * 0.62, r: 295, y: 70, scale: 1.04, goldFall: false, roofHex: 0xff8ec4, blossomHex: 0xffa8d8 },
+      { angle: -Math.PI * 0.36, r: 305, y: 78, scale: 1.08, goldFall: true, roofHex: 0x62cbff, blossomHex: 0xffd970 },
+      { angle: -Math.PI * 0.84, r: 325, y: 86, scale: 0.98, goldFall: false, roofHex: 0xc296ff, blossomHex: 0xffb6e2 },
+      { angle: -Math.PI * 0.14, r: 320, y: 74, scale: 0.94, goldFall: true, roofHex: 0xffb370, blossomHex: 0xffe07d },
+      { angle: Math.PI * 0.16, r: 335, y: 90, scale: 1.02, goldFall: false, roofHex: 0x72e2ff, blossomHex: 0xffa2d4 },
+      { angle: Math.PI * 0.38, r: 290, y: 68, scale: 0.9, goldFall: true, roofHex: 0xff8ec8, blossomHex: 0xffd46e },
+      { angle: Math.PI * 0.66, r: 330, y: 88, scale: 1.0, goldFall: false, roofHex: 0xa69cff, blossomHex: 0xffbae4 },
+      { angle: Math.PI * 0.88, r: 300, y: 76, scale: 0.92, goldFall: true, roofHex: 0x5ee0d4, blossomHex: 0xffe488 },
     ];
 
     for (let i = 0; i < SKY_CITADEL_COUNT; i++) {
       const s = specs[i]!;
       const parts: BufferGeometry[] = [
-        // 1.8× Massive multi-tiered inverted crystal-and-alabaster hull
-        bakePart(new ConeGeometry(18.5, 27, 10), 0x3c4566, 0x8c97b8, 0, -13.5, 0, Math.PI),
-        bakePart(new ConeGeometry(11.5, 19, 8), 0x2c3554, 0x7380a3, 9.2, -9.5, 4.2, Math.PI),
-        bakePart(new ConeGeometry(10.5, 17, 8), 0x2c3554, 0x7380a3, -8.8, -8.8, -4.6, Math.PI),
-        bakePart(new ConeGeometry(8.2, 14, 7), 0x344063, 0x8694ba, 0, -9.8, -9.5, Math.PI),
-        // Upper emerald/golden plateau + gilded terrace rim
-        bakePart(new CylinderGeometry(19.8, 17.8, 3.2, 12), 0x4bb574, s.accent, 0, 1.4, 0),
-        bakePart(new TorusGeometry(19.2, 0.72, 6, 28), 0xffd700, 0xfff5c0, 0, 2.7, 0, Math.PI / 2),
-        // Cradling low-poly cloud collar hugging the cliff waist
-        bakePart(
-          new IcosahedronGeometry(6.8, 1),
-          0xe6eefc,
-          0xffffff,
-          -14,
-          -4.5,
-          6,
-          0,
-          0,
-          0,
-          1.35,
-          0.65,
-          1.1,
-        ),
-        bakePart(
-          new IcosahedronGeometry(6.4, 1),
-          0xe6eefc,
-          0xffffff,
-          14,
-          -5.2,
-          5,
-          0,
-          0,
-          0,
-          1.35,
-          0.65,
-          1.1,
-        ),
-        bakePart(
-          new IcosahedronGeometry(7.2, 1),
-          0xe6eefc,
-          0xffffff,
-          0,
-          -6.5,
-          -13,
-          0,
-          0,
-          0,
-          1.45,
-          0.68,
-          1.1,
-        ),
-        // Multi-spired white-and-gold Sky Temple / Pagoda crowning the citadel
-        bakePart(new CylinderGeometry(8.5, 9.8, 2.2, 8), 0xf4efe8, 0xffffff, 0, 4.0, 0),
-        bakePart(new CylinderGeometry(5.2, 5.8, 7.6, 8), 0xfaf7f2, 0xffffff, 0, 8.8, 0),
-        bakePart(new ConeGeometry(7.4, 8.2, 8), s.accent, 0xfff5bd, 0, 16.5, 0),
-        bakePart(new OctahedronGeometry(2.1, 0), 0xffd700, 0xffffff, 0, 21.8, 0),
-        // 4 corner gilded temple spires + lush sky-trees
-        bakePart(new CylinderGeometry(1.6, 2.0, 7.5, 7), 0xf8f4ee, 0xffffff, -8.5, 6.8, 5.2),
-        bakePart(new ConeGeometry(2.8, 5.2, 7), s.accent, 0xfff3b0, -8.5, 13.0, 5.2),
-        bakePart(new CylinderGeometry(1.6, 2.0, 7.5, 7), 0xf8f4ee, 0xffffff, 8.5, 6.8, 5.2),
-        bakePart(new ConeGeometry(2.8, 5.2, 7), s.accent, 0xfff3b0, 8.5, 13.0, 5.2),
-        bakePart(new CylinderGeometry(1.6, 2.0, 7.5, 7), 0xf8f4ee, 0xffffff, -7.8, 6.8, -6.2),
-        bakePart(new ConeGeometry(2.8, 5.2, 7), s.accent, 0xfff3b0, -7.8, 13.0, -6.2),
-        bakePart(new CylinderGeometry(1.6, 2.0, 7.5, 7), 0xf8f4ee, 0xffffff, 7.8, 6.8, -6.2),
-        bakePart(new ConeGeometry(2.8, 5.2, 7), s.accent, 0xfff3b0, 7.8, 13.0, -6.2),
-        bakePart(new ConeGeometry(3.8, 7.6, 7), 0x269c62, s.accent, -12.5, 6.5, -1.5),
-        bakePart(new ConeGeometry(3.5, 6.8, 7), 0x269c62, s.accent, 12.2, 6.2, -1.5),
+        // Sculpted sunlit alabaster-limestone & amethyst-rose floating cliff hull tapering delicately downward
+        bakePart(new ConeGeometry(15.2, 23, 10), 0x766c9e, 0xd8c8e2, 0, -11.5, 0, Math.PI),
+        bakePart(new ConeGeometry(9.4, 15.5, 8), 0x665e92, 0xcab8d8, 7.2, -7.8, 3.6, Math.PI),
+        bakePart(new ConeGeometry(8.6, 14.5, 8), 0x665e92, 0xcab8d8, -6.9, -7.2, -3.8, Math.PI),
+        bakePart(new ConeGeometry(6.8, 12.2, 7), 0x6f669a, 0xd4c4e0, 0, -8.2, -7.6, Math.PI),
+
+        // Terraced sunlit emerald grassy plateau (2 lush cascading steps + rose-gold & marble terrace rims!)
+        bakePart(new CylinderGeometry(16.4, 14.8, 2.4, 14), 0x26b864, 0x7ef296, 0, 1.1, 0),
+        bakePart(new CylinderGeometry(12.2, 13.4, 1.8, 12), 0x36cc74, 0x9effa8, 0, 2.9, 0),
+        bakePart(new TorusGeometry(16.0, 0.44, 6, 32), 0xf6b698, 0xfff0c8, 0, 2.2, 0, Math.PI / 2),
+        bakePart(new TorusGeometry(12.2, 0.34, 6, 28), 0xfff4e6, 0xffffff, 0, 3.8, 0, Math.PI / 2),
+
+        // Dainty white-marble & rose-gold fairytale central keep & slender spire
+        bakePart(new CylinderGeometry(5.6, 6.4, 1.8, 10), 0xfaf5f0, 0xffffff, 0, 4.4, 0),
+        bakePart(new CylinderGeometry(3.4, 4.0, 8.2, 10), 0xfffaf6, 0xffffff, 0, 9.2, 0),
+        bakePart(new TorusGeometry(3.7, 0.28, 6, 24), 0xf4ae92, 0xffe8b2, 0, 13.2, 0, Math.PI / 2),
+        bakePart(new ConeGeometry(4.8, 9.6, 10), s.roofHex, 0xfff4d0, 0, 18.0, 0),
+        bakePart(new CylinderGeometry(0.16, 0.26, 3.2, 6), 0xffcf6e, 0xfff7c8, 0, 23.6, 0),
+        bakePart(new OctahedronGeometry(1.15, 0), 0xffe070, 0xffffff, 0, 25.4, 0),
+
+        // 4 Dainty white-marble & rose-gold flanking fairytale turrets
+        bakePart(new CylinderGeometry(1.1, 1.38, 6.8, 8), 0xfffaf6, 0xffffff, -6.2, 6.8, 4.2),
+        bakePart(new ConeGeometry(1.95, 5.4, 8), s.roofHex, 0xfff2c6, -6.2, 12.8, 4.2),
+        bakePart(new CylinderGeometry(1.1, 1.38, 6.8, 8), 0xfffaf6, 0xffffff, 6.2, 6.8, 4.2),
+        bakePart(new ConeGeometry(1.95, 5.4, 8), s.roofHex, 0xfff2c6, 6.2, 12.8, 4.2),
+        bakePart(new CylinderGeometry(1.05, 1.3, 6.2, 8), 0xfffaf6, 0xffffff, -5.8, 6.4, -4.8),
+        bakePart(new ConeGeometry(1.85, 5.0, 8), 0xf6b29a, 0xfff5d4, -5.8, 11.9, -4.8),
+        bakePart(new CylinderGeometry(1.05, 1.3, 6.2, 8), 0xfffaf6, 0xffffff, 5.8, 6.4, -4.8),
+        bakePart(new ConeGeometry(1.85, 5.0, 8), 0xf6b29a, 0xfff5d4, 5.8, 11.9, -4.8),
       ];
-      // Hanging glowing vines draping off the cliff rim
-      for (let v = 0; v < 6; v++) {
-        const va = (v / 6) * Math.PI * 2 + 0.5;
-        const vr = 15.8;
+
+      // Blooming pink & golden fairytale trees crowning the emerald terraces
+      const treeSpecs: readonly { x: number; z: number; h: number; crown: number; hex: number }[] = [
+        { x: -10.2, z: 1.4, h: 4.0, crown: 3.1, hex: s.blossomHex },
+        { x: 10.4, z: 0.8, h: 3.8, crown: 2.9, hex: 0xffd46e },
+        { x: -8.6, z: -6.4, h: 3.4, crown: 2.6, hex: 0xffa4d4 },
+        { x: 8.8, z: -6.2, h: 3.5, crown: 2.7, hex: s.blossomHex },
+        { x: 0.5, z: -9.8, h: 4.2, crown: 3.2, hex: 0xffda78 },
+      ];
+      for (let t = 0; t < treeSpecs.length; t++) {
+        const tr = treeSpecs[t]!;
+        parts.push(
+          bakePart(new CylinderGeometry(0.28, 0.48, tr.h, 6), 0x8a6458, 0xb88c78, tr.x, 3.2 + tr.h * 0.5, tr.z),
+          bakePart(new SphereGeometry(tr.crown, 8, 6), tr.hex, 0xfff6fa, tr.x, 3.4 + tr.h + tr.crown * 0.55, tr.z, 0, 0, 0, 1.15, 0.82, 1.1),
+          bakePart(new SphereGeometry(tr.crown * 0.68, 7, 5), tr.hex, 0xfff9e2, tr.x + tr.crown * 0.52, 3.2 + tr.h + tr.crown * 0.25, tr.z + 0.4, 0, 0, 0, 1.1, 0.78, 1.0),
+        );
+      }
+
+      // Delicate emerald & golden blossom vines draping softly off the grassy cliff rim
+      for (let v = 0; v < 8; v++) {
+        const va = (v / 8) * Math.PI * 2 + 0.35;
+        const vr = 14.2;
         parts.push(
           bakePart(
-            new CylinderGeometry(0.28, 0.08, 10 + (v % 3) * 3.5, 5),
-            0x4cf2a1,
-            0xffe066,
+            new CylinderGeometry(0.2, 0.05, 8.5 + (v % 3) * 3.2, 5),
+            0x3ee888,
+            v % 2 === 0 ? 0xffb8e0 : 0xffe47a,
             Math.cos(va) * vr,
-            -5.2,
+            -3.8,
             Math.sin(va) * vr,
           ),
         );
@@ -1499,53 +1611,62 @@ export class WorldScenery3DView {
       const group = new Group();
       const dist = s.r * scale;
       group.position.set(Math.cos(s.angle) * dist, s.y, Math.sin(s.angle) * dist);
+      // Face the gossamer waterfall gently inward toward the kingdom center
+      group.rotation.y = Math.atan2(-Math.cos(s.angle), -Math.sin(s.angle));
+      group.scale.setScalar(s.scale);
       group.add(new Mesh(bodyGeo, citadelMat));
 
       const coreCrystal = new Mesh(coreGeo, coreMat);
-      coreCrystal.position.y = -29.2;
+      coreCrystal.position.y = -24.5;
       const runeRingA = new Mesh(runeGeoA, runeMat);
-      runeRingA.position.y = -27.2;
+      runeRingA.position.y = -22.8;
       const runeRingB = new Mesh(runeGeoB, coreMat);
-      runeRingB.position.y = -30.5;
+      runeRingB.position.y = -25.8;
       group.add(coreCrystal, runeRingA, runeRingB);
 
-      const satelliteRing = new Group();
-      satelliteRing.add(new Mesh(satGeo, citadelMat));
-      group.add(satelliteRing);
+      // Soft flat painterly cloud wisps floating gracefully beneath the island
+      const cloudWispRing = new Group();
+      const cloudMesh = new Mesh(cloudWispGeo, cloudWispMat);
+      cloudMesh.renderOrder = 2;
+      cloudWispRing.add(cloudMesh);
+      group.add(cloudWispRing);
 
       const waterfallMat = new MeshBasicMaterial({
-        color: s.goldFall ? 0xffe482 : 0x56f6ff,
+        color: s.goldFall ? 0xfff0be : 0xbefaff,
+        vertexColors: true,
         transparent: true,
-        opacity: 0.84,
+        opacity: 0.74,
+        blending: AdditiveBlending,
         side: DoubleSide,
         depthWrite: false,
-        fog: false,
+        fog: true,
       });
       this.worldMats.push(waterfallMat);
       const waterfall = new Mesh(waterfallGeo, waterfallMat);
-      waterfall.position.set(0, -15.5, 16.5);
+      waterfall.position.set(0, -14.8, 13.8);
       group.add(waterfall);
 
-      const mistRingOuter = new Mesh(mistOuterGeo, mistMat);
-      mistRingOuter.position.set(0, -32.2, 16.5);
-      const mistRingInner = new Mesh(mistInnerGeo, mistMat);
-      mistRingInner.position.set(0, -32.5, 16.5);
+      const mistRingOuter = new Mesh(mistOuterGeo, mistOuterMat);
+      mistRingOuter.position.set(0, -30.5, 13.8);
+      const mistRingInner = new Mesh(mistInnerGeo, mistInnerMat);
+      mistRingInner.position.set(0, -30.8, 13.8);
       group.add(mistRingOuter, mistRingInner);
 
+      group.visible = true;
       this.worldGroup.add(group);
       this.skyCitadels.push({
         group,
         coreCrystal,
         runeRingA,
         runeRingB,
-        satelliteRing,
+        cloudWispRing,
         waterfall,
         waterfallMat,
         mistRingOuter,
         mistRingInner,
         baseY: s.y,
-        bobSpeed: 0.65 + (i % 3) * 0.16,
-        phase: i * 1.05,
+        bobSpeed: 0.52 + (i % 3) * 0.14,
+        phase: i * 1.15,
       });
     }
   }
@@ -1564,15 +1685,36 @@ export class WorldScenery3DView {
     const bankParts: BufferGeometry[] = [];
     const lotusParts: BufferGeometry[] = [];
 
-    // Shimmering Central Castle Moat Ring around (0, 0) (r = 16.4..19.8)
-    waterParts.push(
-      bakePart(new RingGeometry(16.6, 19.6, 56), 0x3ef2ff, 0x9cfaff, 0, RIVER_Y, 0, -Math.PI / 2),
-    );
+    // Shimmering Central Castle Moat Ring around (0, 0) (r = 16.6..19.6) with bank-to-center depth
+    {
+      const moatRaw = new RingGeometry(16.6, 19.6, 64, 3);
+      moatRaw.rotateX(-Math.PI / 2);
+      const moatGeo = moatRaw.toNonIndexed();
+      moatRaw.dispose();
+      for (const name of Object.keys(moatGeo.attributes)) {
+        if (name !== 'position' && name !== 'normal') moatGeo.deleteAttribute(name);
+      }
+      const mPos = moatGeo.attributes['position']!;
+      const mCols = new Float32Array(mPos.count * 3);
+      for (let i = 0; i < mPos.count; i++) {
+        const px = mPos.getX(i);
+        const pz = mPos.getZ(i);
+        mPos.setY(i, RIVER_Y);
+        const r = Math.hypot(px, pz);
+        const depth = Math.sin(Math.max(0, Math.min(1, (r - 16.6) / 3.0)) * Math.PI);
+        mCols[i * 3] = depth;
+        mCols[i * 3 + 1] = depth;
+        mCols[i * 3 + 2] = depth;
+      }
+      mPos.needsUpdate = true;
+      moatGeo.setAttribute('color', new Float32BufferAttribute(mCols, 3));
+      waterParts.push(moatGeo);
+    }
     bankParts.push(
       bakePart(
         new RingGeometry(16.0, 16.7, 56),
-        0xe6eef8,
-        0xffffff,
+        0xdbe2ea,
+        0xf5f7fa,
         0,
         RIVER_Y - 0.002,
         0,
@@ -1580,8 +1722,8 @@ export class WorldScenery3DView {
       ),
       bakePart(
         new RingGeometry(19.5, 20.3, 56),
-        0xe6eef8,
-        0xffffff,
+        0xdbe2ea,
+        0xf5f7fa,
         0,
         RIVER_Y - 0.002,
         0,
@@ -1684,14 +1826,13 @@ export class WorldScenery3DView {
         const nx = -tz / len;
         const nz = tx / len;
 
-        // Water strip (3 bands: bright turquoise core + pale aqua edges)
+        // Water strip: encode shallow bank (0.0) -> deep river channel (1.0) in vertex color.r for Fresnel shader
         const wOffs = [-waterHalf, 0, waterHalf] as const;
-        const wHex = i % 2 === 0 ? 0x38f2ff : 0x62f8ff;
         for (let k = 0; k < 3; k++) {
           const off = wOffs[k]!;
+          const depth = k === 1 ? 1.0 : 0.0;
           wVerts.push(curr.x + nx * off, RIVER_Y, curr.z + nz * off);
-          COL_TMP.setHex(k === 1 ? 0x9cfcff : wHex);
-          wCols.push(COL_TMP.r, COL_TMP.g, COL_TMP.b);
+          wCols.push(depth, depth, depth);
         }
 
         // White marble stone riverbanks flanking both sides
@@ -1773,27 +1914,39 @@ export class WorldScenery3DView {
 
     for (const path of riverPaths) addRiverRibbon(path);
 
-    // 2 Scenic Crystal Lakes along SW & NW rivers (well clear of shelters & landmarks)
+    // 2 Scenic Crystal Lakes along SW & NW rivers (radial shoreline depth 0 -> 1 for Fresnel shader)
     const lakes: readonly { x: number; z: number; r: number }[] = [
       { x: -134 * scale, z: 96 * scale, r: 10.5 },
       { x: -106 * scale, z: -104 * scale, r: 9.2 },
     ];
     for (const lk of lakes) {
-      waterParts.push(
-        bakePart(
-          new CylinderGeometry(lk.r, lk.r, 0.04, 24),
-          0x38f2ff,
-          0x9cfcff,
-          lk.x,
-          RIVER_Y,
-          lk.z,
-        ),
-      );
+      const lakeRaw = new CircleGeometry(lk.r, 32);
+      lakeRaw.rotateX(-Math.PI / 2);
+      const lakeGeo = lakeRaw.toNonIndexed();
+      lakeRaw.dispose();
+      for (const name of Object.keys(lakeGeo.attributes)) {
+        if (name !== 'position' && name !== 'normal') lakeGeo.deleteAttribute(name);
+      }
+      const lPos = lakeGeo.attributes['position']!;
+      const lCols = new Float32Array(lPos.count * 3);
+      for (let i = 0; i < lPos.count; i++) {
+        const lx = lPos.getX(i);
+        const lz = lPos.getZ(i);
+        const depth = Math.max(0, Math.min(1, 1 - Math.hypot(lx, lz) / lk.r));
+        lPos.setXYZ(i, lx + lk.x, RIVER_Y, lz + lk.z);
+        lCols[i * 3] = depth;
+        lCols[i * 3 + 1] = depth;
+        lCols[i * 3 + 2] = depth;
+      }
+      lPos.needsUpdate = true;
+      lakeGeo.setAttribute('color', new Float32BufferAttribute(lCols, 3));
+      waterParts.push(lakeGeo);
+
       bankParts.push(
         bakePart(
-          new RingGeometry(lk.r - 0.2, lk.r + 1.1, 28),
-          0xd9e4f2,
-          0xffffff,
+          new RingGeometry(lk.r - 0.2, lk.r + 1.15, 28),
+          0xd5dce6,
+          0xf2f4f7,
           lk.x,
           RIVER_Y - 0.002,
           lk.z,
@@ -1806,31 +1959,35 @@ export class WorldScenery3DView {
     const bankGeo = mergeParts(bankParts);
     this.worldGeos.push(waterGeo, bankGeo);
 
-    this.riverMat = new MeshStandardMaterial({
-      color: SKY_THEMES[this.currentTheme].riverHex,
-      emissive: SKY_THEMES[this.currentTheme].riverEmissiveHex,
-      emissiveIntensity: 0.56,
-      vertexColors: true,
-      roughness: 0.16,
-      metalness: 0.25,
+    this.riverMat = createRealisticWaterMaterial({
+      isOcean: false,
+      worldRadius,
+      theme: this.currentTheme,
+      waveScale: 0.28,
+      flowSpeed: 1.12,
+      normalStrength: 1.35,
     });
     const bankMat = new MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.62,
-      metalness: 0.08,
+      roughness: 0.72,
+      metalness: 0.05,
     });
     this.worldMats.push(this.riverMat, bankMat);
 
+    const bankMesh = new Mesh(bankGeo, bankMat);
+    bankMesh.receiveShadow = true;
     const waterMesh = new Mesh(waterGeo, this.riverMat);
     waterMesh.renderOrder = 2;
-    this.worldGroup.add(new Mesh(bankGeo, bankMat), waterMesh);
+    this.worldGroup.add(bankMesh, waterMesh);
 
     if (lotusParts.length > 0) {
       const lotusGeo = mergeParts(lotusParts);
       this.worldGeos.push(lotusGeo);
-      const lotusMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.4 });
+      const lotusMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
       this.worldMats.push(lotusMat);
-      this.worldGroup.add(new Mesh(lotusGeo, lotusMat));
+      const lotusMesh = new Mesh(lotusGeo, lotusMat);
+      lotusMesh.receiveShadow = true;
+      this.worldGroup.add(lotusMesh);
     }
 
     return { riverSegments, lakes };
@@ -1894,6 +2051,7 @@ export class WorldScenery3DView {
     const cobbleParts: BufferGeometry[] = [];
     const archStoneParts: BufferGeometry[] = [];
     const lanternGemParts: BufferGeometry[] = [];
+    const flowerParts: BufferGeometry[] = [];
     const bridgeParts: BufferGeometry[] = [];
 
     // Shared fluttering banner geometry & material
@@ -1980,7 +2138,7 @@ export class WorldScenery3DView {
             roadSegments.push({ ax: prevX, az: prevZ, bx: cx, bz: cz });
           }
 
-          // Grand Triumphal Archway & fluttering kingdom banners at midpoint of main avenues
+          // Grand Triumphal Archway draped with climbing rose blossoms, golden fairy lanterns & banners
           if (placeArches && i === Math.floor(steps * 0.52) && steps >= 10) {
             const yaw = Math.atan2(tx, tz);
             const span = 3.6;
@@ -1989,12 +2147,12 @@ export class WorldScenery3DView {
             const rx = cx - nx * span;
             const rz = cz - nz * span;
             archStoneParts.push(
-              bakePart(new CylinderGeometry(0.52, 0.68, 7.6, 8), 0xeae4f2, 0xffffff, lx, 3.3, lz),
-              bakePart(new CylinderGeometry(0.52, 0.68, 7.6, 8), 0xeae4f2, 0xffffff, rx, 3.3, rz),
+              bakePart(new CylinderGeometry(0.52, 0.68, 7.6, 8), 0xf0eaf8, 0xffffff, lx, 3.3, lz),
+              bakePart(new CylinderGeometry(0.52, 0.68, 7.6, 8), 0xf0eaf8, 0xffffff, rx, 3.3, rz),
               bakePart(
                 new TorusGeometry(span, 0.42, 7, 20, Math.PI),
-                0xdba02c,
-                0xfff3b0,
+                0xe6ac36,
+                0xfff5be,
                 cx,
                 7.1,
                 cz,
@@ -2002,11 +2160,45 @@ export class WorldScenery3DView {
                 yaw + Math.PI * 0.5,
                 0,
               ),
+              // Gilded fairy lantern caps crowning both pillars & central arch keystone
+              bakePart(new ConeGeometry(0.52, 0.44, 6), 0xebb038, 0xfff5bc, lx, 8.2, lz),
+              bakePart(new ConeGeometry(0.52, 0.44, 6), 0xebb038, 0xfff5bc, rx, 8.2, rz),
+              bakePart(new ConeGeometry(0.46, 0.4, 6), 0xebb038, 0xfff5bc, cx, 11.45, cz),
             );
             lanternGemParts.push(
-              bakePart(new OctahedronGeometry(0.52, 0), 0xffd700, 0xffffff, lx, 7.6, lz),
-              bakePart(new OctahedronGeometry(0.52, 0), 0xffd700, 0xffffff, rx, 7.6, rz),
+              bakePart(new OctahedronGeometry(0.56, 0), 0xffe484, 0xfff8d0, lx, 7.72, lz),
+              bakePart(new OctahedronGeometry(0.56, 0), 0xffe484, 0xfff8d0, rx, 7.72, rz),
+              bakePart(new OctahedronGeometry(0.48, 0), 0xffe68a, 0xffffff, cx, 10.95, cz),
             );
+            // Delicate climbing rose & deep-emerald vine clusters (0.20..0.28u) twining up archway pillars & arch curve!
+            for (let k = 0; k < 6; k++) {
+              const fy = 1.5 + k * 1.05;
+              const ang = k * 1.35;
+              const ox = Math.cos(ang) * 0.6;
+              const oz = Math.sin(ang) * 0.6;
+              const bloomHex = k % 2 === 0 ? 0xe03a78 : 0xeb9c24;
+              const tipHex = k % 2 === 0 ? 0xffa8ce : 0xffe67a;
+              flowerParts.push(
+                bakePart(new SphereGeometry(0.26, 6, 5), 0x167840, 0x2fb562, lx + ox, fy, lz + oz),
+                bakePart(new SphereGeometry(0.21, 6, 5), bloomHex, tipHex, lx + ox * 1.18, fy + 0.16, lz + oz * 1.18),
+                bakePart(new SphereGeometry(0.26, 6, 5), 0x167840, 0x2fb562, rx - ox, fy, rz - oz),
+                bakePart(new SphereGeometry(0.21, 6, 5), bloomHex, tipHex, rx - ox * 1.18, fy + 0.16, rz - oz * 1.18),
+              );
+            }
+            for (let k = 0; k < 9; k++) {
+              const a = ((k + 0.5) / 9) * Math.PI;
+              const arcOff = Math.cos(a) * span;
+              const arcY = 7.1 + Math.sin(a) * span;
+              const axPos = cx + nx * arcOff;
+              const azPos = cz + nz * arcOff;
+              const bloomHex = k % 2 === 0 ? 0xe64684 : 0xf0a62e;
+              const tipHex = k % 2 === 0 ? 0xffb2d4 : 0xffe882;
+              flowerParts.push(
+                bakePart(new SphereGeometry(0.28, 6, 5), 0x187d44, 0x32bd66, axPos, arcY + 0.08, azPos),
+                bakePart(new SphereGeometry(0.22, 6, 5), bloomHex, tipHex, axPos + nx * 0.16, arcY + 0.24, azPos + nz * 0.16),
+                bakePart(new SphereGeometry(0.18, 5, 4), k % 2 === 0 ? 0xf0a62e : 0xe64684, 0xfff0f6, axPos - nx * 0.14, arcY + 0.2, azPos - nz * 0.14),
+              );
+            }
             // Twin fluttering kingdom banners hanging from archway pillars
             for (const [bxPos, bzPos, sign] of [
               [lx - nx * 0.6, lz - nz * 0.6, 1],
@@ -2019,15 +2211,27 @@ export class WorldScenery3DView {
               this.banners.push({ mesh: bMesh, baseRotY: yaw, phase: (cx + cz) * 0.08 + sign });
             }
           } else if (i % 5 === 2 && i < steps - 1) {
-            // Runestone lantern markers flanking the 5.2u Royal Avenue
+            // Enchanted golden fairy-lantern avenue lampposts with delicate rose-vine collars
             const side = (i % 10 === 2 ? 1 : -1) * 3.35;
             const lx = cx + nx * side;
             const lz = cz + nz * side;
             archStoneParts.push(
-              bakePart(new CylinderGeometry(0.26, 0.38, 1.45, 6), 0x8f859e, 0xf2ecfa, lx, 0.2, lz),
+              bakePart(new CylinderGeometry(0.18, 0.34, 2.35, 6), 0xd8d0e4, 0xfffaf6, lx, 0.68, lz),
+              bakePart(new ConeGeometry(0.42, 0.32, 6), 0xe8ae38, 0xfff4bc, lx, 2.32, lz),
             );
             lanternGemParts.push(
-              bakePart(new OctahedronGeometry(0.32, 0), 0xffe066, 0x7ef8ff, lx, 1.15, lz),
+              bakePart(new OctahedronGeometry(0.38, 0), 0xffe484, 0xfff9d6, lx, 1.96, lz),
+            );
+            flowerParts.push(
+              bakePart(new SphereGeometry(0.24, 5, 4), 0x167a42, 0x30b864, lx, 1.15, lz),
+              bakePart(
+                new SphereGeometry(0.18, 5, 4),
+                i % 10 === 2 ? 0xe44482 : 0xefa22a,
+                0xffd6e8,
+                lx + nx * (side > 0 ? -0.18 : 0.18),
+                1.28,
+                lz + nz * (side > 0 ? -0.18 : 0.18),
+              ),
             );
           }
         }
@@ -2038,14 +2242,22 @@ export class WorldScenery3DView {
       cobbleParts.push(this.buildStripGeometry(rVerts, rCols, steps + 1, 4));
     };
 
-    // Connect Central Plaza to all 6 Colossal Landmarks
+    // Connect Central Plaza to inner landmarks (dist <= 140 * scale)
+    const innerLimit = 140 * scale;
+    const innerLandmarks: WorldLandmark[] = [];
+    const outerLandmarks: WorldLandmark[] = [];
     for (let i = 0; i < landmarks.length; i++) {
       const lm = landmarks[i]!;
-      const bow = (i % 2 === 0 ? 1 : -1) * 6.0;
-      addGrandAvenue(0, 0, lm.x, lm.z, plazaOuter - 0.5, lm.radius + 1.2, bow, true);
+      if (Math.hypot(lm.x, lm.z) <= innerLimit) {
+        innerLandmarks.push(lm);
+        const bow = (i % 2 === 0 ? 1 : -1) * 6.0;
+        addGrandAvenue(0, 0, lm.x, lm.z, plazaOuter - 0.5, lm.radius + 1.2, bow, true);
+      } else {
+        outerLandmarks.push(lm);
+      }
     }
 
-    // Connect all 10 Regional Castles
+    // Connect all 10 Regional Castles to their closest closer inner landmark (or plaza)
     for (let i = 0; i < shelters.length; i++) {
       const sh = shelters[i]!;
       if (Math.hypot(sh.x, sh.z) < 5) continue;
@@ -2053,8 +2265,8 @@ export class WorldScenery3DView {
       let hubZ = 0;
       let hubR = plazaOuter - 0.5;
       let bestDist = Math.hypot(sh.x, sh.z) * 0.78;
-      for (let j = 0; j < landmarks.length; j++) {
-        const lm = landmarks[j]!;
+      for (let j = 0; j < innerLandmarks.length; j++) {
+        const lm = innerLandmarks[j]!;
         const d = Math.hypot(sh.x - lm.x, sh.z - lm.z);
         if (d < bestDist && Math.hypot(lm.x, lm.z) < Math.hypot(sh.x, sh.z)) {
           bestDist = d;
@@ -2075,6 +2287,48 @@ export class WorldScenery3DView {
           false,
         );
       }
+    }
+
+    // Connect outer Real-World Wonders to their closest closer shelter or inner landmark
+    for (let i = 0; i < outerLandmarks.length; i++) {
+      const lm = outerLandmarks[i]!;
+      const lmDist = Math.hypot(lm.x, lm.z);
+      if (lmDist > worldRadius + 2) continue;
+      let hubX = 0;
+      let hubZ = 0;
+      let hubR = plazaOuter - 0.5;
+      let bestDist = lmDist;
+      for (let j = 0; j < shelters.length; j++) {
+        const sh = shelters[j]!;
+        if (Math.hypot(sh.x, sh.z) < 5 || Math.hypot(sh.x, sh.z) >= lmDist) continue;
+        const d = Math.hypot(lm.x - sh.x, lm.z - sh.z);
+        if (d < bestDist) {
+          bestDist = d;
+          hubX = sh.x;
+          hubZ = sh.z;
+          hubR = sh.radius + 1.2;
+        }
+      }
+      for (let j = 0; j < innerLandmarks.length; j++) {
+        const inner = innerLandmarks[j]!;
+        const d = Math.hypot(lm.x - inner.x, lm.z - inner.z);
+        if (d < bestDist) {
+          bestDist = d;
+          hubX = inner.x;
+          hubZ = inner.z;
+          hubR = inner.radius + 1.2;
+        }
+      }
+      addGrandAvenue(
+        hubX,
+        hubZ,
+        lm.x,
+        lm.z,
+        hubR,
+        lm.radius + 1.2,
+        (i % 2 === 0 ? 1 : -1) * 4.5,
+        true,
+      );
     }
 
     // 6 Grand Arched Golden-Marble Bridges spanning the Central Moat & 4 Starlight Rivers!
@@ -2117,15 +2371,15 @@ export class WorldScenery3DView {
           0,
         ),
       );
-      // Arched golden-marble side balustrades & 4 corner lantern posts
+      // Arched golden-marble side balustrades draped with lush climbing pink/gold rose-blossom clusters & HDR fairy lanterns
       for (const side of [-2.85, 2.85]) {
         const bx = br.x + c * side;
         const bz = br.z - s * side;
         bridgeParts.push(
           bakePart(
             new TorusGeometry(3.5, 0.24, 6, 16, Math.PI),
-            0xdba02c,
-            0xfff4c2,
+            0xe4ac36,
+            0xfff5c6,
             bx,
             -0.35,
             bz,
@@ -2137,63 +2391,143 @@ export class WorldScenery3DView {
             1,
           ),
         );
+        // Delicate climbing emerald vines & rose-blossom clusters (0.20..0.28u) draping gracefully along the arched balustrade!
+        for (let k = 0; k < 9; k++) {
+          const a = ((k + 0.5) / 9) * Math.PI;
+          const along = Math.cos(a) * 3.2;
+          const archY = -0.35 + Math.sin(a) * 3.5 * 0.46;
+          const fx = bx + s * along;
+          const fz = bz + c * along;
+          const bloomHex = k % 2 === 0 ? 0xe03a78 : 0xeb9c24;
+          const tipHex = k % 2 === 0 ? 0xffa8ce : 0xffe67a;
+          flowerParts.push(
+            bakePart(new SphereGeometry(0.26, 6, 5), 0x167840, 0x2fb562, fx, archY + 0.06, fz),
+            bakePart(new SphereGeometry(0.21, 6, 5), bloomHex, tipHex, fx, archY + 0.22, fz),
+            bakePart(
+              new SphereGeometry(0.18, 5, 4),
+              k % 2 === 0 ? 0xf0a62e : 0xe44482,
+              0xffd8ea,
+              fx + c * (side > 0 ? 0.18 : -0.18),
+              archY + 0.1,
+              fz - s * (side > 0 ? 0.18 : -0.18),
+            ),
+          );
+        }
         for (const end of [-3.4, 3.4]) {
           const px = bx + s * end;
           const pz = bz + c * end;
           bridgeParts.push(
-            bakePart(new CylinderGeometry(0.28, 0.36, 2.2, 6), 0xf5f1fa, 0xffffff, px, 0.6, pz),
+            bakePart(new CylinderGeometry(0.28, 0.38, 2.35, 6), 0xf8f4fc, 0xffffff, px, 0.68, pz),
+            bakePart(new ConeGeometry(0.46, 0.34, 6), 0xeba834, 0xfff4bc, px, 2.52, pz),
           );
           lanternGemParts.push(
-            bakePart(new OctahedronGeometry(0.42, 0), 0xffd700, 0x7ef8ff, px, 1.95, pz),
+            bakePart(new OctahedronGeometry(0.48, 0), 0xffe484, 0xfffbe0, px, 2.12, pz),
+          );
+          // Delicate rose-blossom collar twining around each bridge corner lantern post
+          flowerParts.push(
+            bakePart(new SphereGeometry(0.26, 6, 5), 0x167a42, 0x30b864, px, 1.38, pz),
+            bakePart(
+              new SphereGeometry(0.2, 6, 5),
+              end > 0 ? 0xe44482 : 0xefa22a,
+              0xffd6ea,
+              px + c * (side > 0 ? 0.18 : -0.18),
+              1.5,
+              pz - s * (side > 0 ? 0.18 : -0.18),
+            ),
           );
         }
       }
     }
 
     if (cobbleParts.length > 0) {
-      const roadGeo = mergeParts(cobbleParts);
+      const roadGeo = generateBoxUVs(mergeParts(cobbleParts), 3.6);
       this.worldGeos.push(roadGeo);
-      const roadMat = new MeshStandardMaterial({
-        vertexColors: true,
-        emissive: 0xffc857,
-        emissiveIntensity: 0.26,
-        roughness: 0.58,
-        metalness: 0.18,
-      });
+      const roadMat = applyPbrSurface(
+        new MeshStandardMaterial({
+          vertexColors: true,
+          emissive: 0xffc857,
+          emissiveIntensity: 0.04,
+          roughness: 0.78,
+          metalness: 0.06,
+        }),
+        'stoneMasonry',
+        { bumpScale: 0.14, envMapIntensity: 0.62 },
+      );
+      this.roadMat = roadMat;
       this.worldMats.push(roadMat);
       const roadMesh = new Mesh(roadGeo, roadMat);
       roadMesh.renderOrder = 1;
+      roadMesh.receiveShadow = true;
       this.worldGroup.add(roadMesh);
     }
 
     if (bridgeParts.length > 0) {
-      const bGeo = mergeParts(bridgeParts);
+      const bGeo = generateBoxUVs(mergeParts(bridgeParts), 3.0);
       this.worldGeos.push(bGeo);
-      const bMat = new MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.42,
-        metalness: 0.26,
-      });
+      const bMat = applyPbrSurface(
+        new MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.36,
+          metalness: 0.12,
+        }),
+        'marble',
+        { bumpScale: 0.14, envMapIntensity: 0.88 },
+      );
       this.worldMats.push(bMat);
-      this.worldGroup.add(new Mesh(bGeo, bMat));
+      const bridgeMesh = new Mesh(bGeo, bMat);
+      bridgeMesh.castShadow = true;
+      bridgeMesh.receiveShadow = true;
+      this.worldGroup.add(bridgeMesh);
     }
 
     if (archStoneParts.length > 0) {
-      const stoneGeo = mergeParts(archStoneParts);
+      const stoneGeo = generateBoxUVs(mergeParts(archStoneParts), 2.8);
       this.worldGeos.push(stoneGeo);
-      const stoneMat = new MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.55,
-        metalness: 0.2,
-      });
+      const stoneMat = applyPbrSurface(
+        new MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.8,
+          metalness: 0.08,
+        }),
+        'stoneMasonry',
+        { bumpScale: 0.24, envMapIntensity: 0.78 },
+      );
       this.worldMats.push(stoneMat);
-      this.worldGroup.add(new Mesh(stoneGeo, stoneMat));
+      const archMesh = new Mesh(stoneGeo, stoneMat);
+      archMesh.castShadow = true;
+      archMesh.receiveShadow = true;
+      this.worldGroup.add(archMesh);
+    }
+
+    if (flowerParts.length > 0) {
+      const flowerGeo = mergeParts(flowerParts);
+      this.worldGeos.push(flowerGeo);
+      const flowerMat = new MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.52,
+        metalness: 0.02,
+        emissive: 0x3a1828,
+        emissiveIntensity: 0.14,
+      });
+      this.worldMats.push(flowerMat);
+      const flowerMesh = new Mesh(flowerGeo, flowerMat);
+      flowerMesh.castShadow = true;
+      flowerMesh.receiveShadow = true;
+      this.worldGroup.add(flowerMesh);
     }
 
     if (lanternGemParts.length > 0) {
       const gemGeo = mergeParts(lanternGemParts);
       this.worldGeos.push(gemGeo);
-      const gemMat = new MeshBasicMaterial({ vertexColors: true });
+      // Warm HDR-glowing golden fairy lanterns (0xfff2b0) catching dreamy UnrealBloomPass!
+      const gemMat = new MeshStandardMaterial({
+        color: 0xfff2b0,
+        vertexColors: true,
+        emissive: 0xffe27c,
+        emissiveIntensity: 2.35,
+        roughness: 0.14,
+        metalness: 0.05,
+      });
       this.worldMats.push(gemMat);
       this.worldGroup.add(new Mesh(gemGeo, gemMat));
     }
@@ -2202,7 +2536,7 @@ export class WorldScenery3DView {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Legendary 6 Colossal Wonders (45–58u tall!)
+  // 5. 14 Colossal Landmarks (6 Fantasy Wonders + 8 Iconic Real-World Wonders!)
   // ---------------------------------------------------------------------------
 
   private buildColossalLandmarks(landmarks: readonly WorldLandmark[]): void {
@@ -2228,11 +2562,15 @@ export class WorldScenery3DView {
       const pulseRings: Mesh[] = [];
       const leafItems: LeafSwirlItem[] = [];
       const orbitPlanets: OrbitPlanetItem[] = [];
+      const spotlightItems: WonderSpotlightItem[] = [];
+      const swayItems: WonderSwayItem[] = [];
+      const glideItems: WonderGlideItem[] = [];
       const staticParts: BufferGeometry[] = [];
 
       switch (lm.kind) {
         case 'world_tree':
           this.populateWorldTree(
+            root,
             staticParts,
             detailGroup,
             spinItems,
@@ -2258,7 +2596,14 @@ export class WorldScenery3DView {
           );
           break;
         case 'moon_shrine':
-          this.populateMoonShrine(staticParts, detailGroup, spinItems, bobItems, glowDetailMat);
+          this.populateMoonShrine(
+            root,
+            staticParts,
+            detailGroup,
+            spinItems,
+            bobItems,
+            glowDetailMat,
+          );
           break;
         case 'dragon_colosseum':
           this.populateDragonColosseum(
@@ -2269,11 +2614,40 @@ export class WorldScenery3DView {
             glowDetailMat,
           );
           break;
+        case 'eiffel_tower':
+        case 'great_pyramid':
+        case 'great_wall':
+        case 'taj_mahal':
+        case 'roman_colosseum':
+        case 'statue_of_liberty':
+        case 'sydney_opera':
+        case 'ha_long_bay':
+          populateRealWorldWonder(lm.kind, {
+            root,
+            staticParts,
+            detailGroup,
+            spinItems,
+            bobItems,
+            pulseRings,
+            spotlightItems,
+            swayItems,
+            glideItems,
+            worldGeos: this.worldGeos,
+            worldMats: this.worldMats,
+            monumentMat,
+            glowMat: glowDetailMat,
+          });
+          break;
       }
 
-      const monumentGeo = mergeParts(staticParts);
-      this.worldGeos.push(monumentGeo);
-      root.add(new Mesh(monumentGeo, monumentMat));
+      if (staticParts.length > 0) {
+        const monumentGeo = mergeParts(staticParts);
+        this.worldGeos.push(monumentGeo);
+        const monumentMesh = new Mesh(monumentGeo, monumentMat);
+        monumentMesh.castShadow = true;
+        monumentMesh.receiveShadow = true;
+        root.add(monumentMesh);
+      }
       root.add(detailGroup);
 
       // Ground sanctuary discovery rune ring
@@ -2319,6 +2693,9 @@ export class WorldScenery3DView {
         pulseRings,
         leafItems,
         orbitPlanets,
+        spotlightItems,
+        swayItems,
+        glideItems,
         beaconBeam,
         beaconMat,
         groundRing,
@@ -2328,8 +2705,136 @@ export class WorldScenery3DView {
     }
   }
 
-  /** 1. Đại Thụ Thế Giới Ngàn Năm (58u): fluted trunk with golden sap veins, terraced roots, multi-cluster emerald-gold + blossom canopy clouds & falling leaf-sparkles. */
+  /**
+   * Build a gently cupped curved alpha-tested botanical foliage card for colossal landmark trees
+   * with spherical outward+upward canopy normals & interior AO (eliminating smooth ball canopies!).
+   */
+  private buildMonumentLeafCard(
+    w: number,
+    h: number,
+    cupDepth: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    botHex: number,
+    topHex: number,
+    aoCenterX: number,
+    aoCenterY: number,
+    aoCenterZ: number,
+    aoRadius: number,
+  ): BufferGeometry {
+    const raw = new PlaneGeometry(w, h, 2, 2);
+    const pos = raw.attributes['position']!;
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const ly = pos.getY(i);
+      const nx = lx / Math.max(1e-4, w * 0.5);
+      const ny = ly / Math.max(1e-4, h * 0.5);
+      pos.setZ(i, (1 - 0.55 * nx * nx - 0.45 * ny * ny) * cupDepth);
+    }
+    const geo = raw.index ? raw.toNonIndexed() : raw.clone();
+    raw.dispose();
+
+    EULER_SCRATCH.set(rx, ry, rz, 'YXZ');
+    QUAT_SCRATCH.setFromEuler(EULER_SCRATCH);
+    POS_SCRATCH.set(tx, ty, tz);
+    SCALE_SCRATCH.set(1, 1, 1);
+    M4_SCRATCH.compose(POS_SCRATCH, QUAT_SCRATCH, SCALE_SCRATCH);
+    geo.applyMatrix4(M4_SCRATCH);
+
+    const gPos = geo.attributes['position']!;
+    const normals = new Float32Array(gPos.count * 3);
+    const colors = new Float32Array(gPos.count * 3);
+    COL_BOTTOM.setHex(botHex);
+    COL_TOP.setHex(topHex);
+    const invAoR = 1 / Math.max(1, aoRadius);
+
+    for (let i = 0; i < gPos.count; i++) {
+      const px = gPos.getX(i);
+      const py = gPos.getY(i);
+      const pz = gPos.getZ(i);
+      const dx = px - aoCenterX;
+      const dy = py - aoCenterY;
+      const dz = pz - aoCenterZ;
+      POS_SCRATCH.set(dx, dy * 1.1 + aoRadius * 0.48, dz);
+      if (POS_SCRATCH.lengthSq() < 1e-5) POS_SCRATCH.set(0, 1, 0);
+      else POS_SCRATCH.normalize();
+      normals[i * 3] = POS_SCRATCH.x;
+      normals[i * 3 + 1] = POS_SCRATCH.y;
+      normals[i * 3 + 2] = POS_SCRATCH.z;
+
+      const dist = Math.hypot(dx, dy, dz) * invAoR;
+      const hT = Math.max(0, Math.min(1, 0.5 + dy * invAoR * 0.55));
+      const ao = 0.62 + 0.38 * Math.max(0, Math.min(1, dist * 0.85 + 0.14));
+      COL_TMP.copy(COL_BOTTOM).lerp(COL_TOP, hT);
+      colors[i * 3] = COL_TMP.r * ao;
+      colors[i * 3 + 1] = COL_TMP.g * ao;
+      colors[i * 3 + 2] = COL_TMP.b * ao;
+    }
+    geo.setAttribute('normal', new Float32BufferAttribute(normals, 3));
+    geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
+    return geo;
+  }
+
+  private pushMonumentCanopyCluster(
+    out: BufferGeometry[],
+    cx: number,
+    cy: number,
+    cz: number,
+    radiusXZ: number,
+    radiusY: number,
+    cardCount: number,
+    cardW: number,
+    cardH: number,
+    botHex: number,
+    topHex: number,
+    aoCenterX: number,
+    aoCenterY: number,
+    aoCenterZ: number,
+    aoRadius: number,
+    phase: number,
+  ): void {
+    const goldenAngle = 2.3999632;
+    for (let i = 0; i < cardCount; i++) {
+      const frac = (i + 0.5) / cardCount;
+      const a = i * goldenAngle + phase;
+      const ringR = Math.sqrt(frac) * radiusXZ;
+      const elev = (1 - frac) * 0.82 - 0.18 + Math.sin(i * 1.9 + phase) * 0.18;
+      const px = cx + Math.cos(a) * ringR;
+      const py = cy + elev * radiusY;
+      const pz = cz + Math.sin(a) * ringR;
+      const pitch = i % 3 === 0 ? -Math.PI * 0.42 + frac * 0.22 : -0.46 - frac * 0.52;
+      const yaw = -a + Math.PI * 0.5 + Math.sin(i * 2.5) * 0.32;
+      const roll = Math.cos(i * 1.7 + phase) * 0.28;
+      const sc = 0.86 + (1 - frac) * 0.28;
+      out.push(
+        this.buildMonumentLeafCard(
+          cardW * sc,
+          cardH * sc,
+          cardW * 0.15,
+          px,
+          py,
+          pz,
+          pitch,
+          yaw,
+          roll,
+          botHex,
+          topHex,
+          aoCenterX,
+          aoCenterY,
+          aoCenterZ,
+          aoRadius,
+        ),
+      );
+    }
+  }
+
+  /** 1. Đại Thụ Thế Giới Ngàn Năm (58u): textured bark trunk with golden sap veins, terraced roots, botanical leaf-card emerald & sakura blossom canopy & falling leaf-sparkles. */
   private populateWorldTree(
+    root: Group,
     parts: BufferGeometry[],
     detailGroup: Group,
     spinItems: Mesh[],
@@ -2337,18 +2842,25 @@ export class WorldScenery3DView {
     leafItems: LeafSwirlItem[],
     glowMat: Material,
   ): void {
-    // 2-tier mossy rune sanctuary + 8 walk-through buttress root arches
+    const barkParts: BufferGeometry[] = [];
+    const leafCards: BufferGeometry[] = [];
+    const blossomCards: BufferGeometry[] = [];
+
+    // 2-tier mossy stone rune sanctuary plinth + golden sap veins stay on monumentMat
     parts.push(
-      bakePart(new CylinderGeometry(12.2, 13.5, 0.55, 16), 0x2f6845, 0x6ef29a, 0, -0.22, 0),
-      bakePart(new CylinderGeometry(8.8, 9.6, 0.55, 14), 0x3b7a52, 0x9ef7b0, 0, 0.3, 0),
+      bakePart(new CylinderGeometry(12.2, 13.5, 0.55, 16), 0x2f6845, 0x5ea868, 0, -0.22, 0),
+      bakePart(new CylinderGeometry(8.8, 9.6, 0.55, 14), 0x3b7a52, 0x76bf78, 0, 0.3, 0),
+      bakePart(new OctahedronGeometry(2.6, 0), 0xffd700, 0xffffff, 0, 57.5, 0),
     );
+
+    // 8 walk-through gnarled bark buttress root arches
     for (let r = 0; r < 8; r++) {
       const a = (r / 8) * Math.PI * 2;
-      parts.push(
+      barkParts.push(
         bakePart(
           new TorusGeometry(5.6, 0.85, 7, 16, Math.PI),
-          0x523420,
-          0x8c5e38,
+          0x4a2f1d,
+          0x825735,
           Math.cos(a) * 5.6,
           0.1,
           Math.sin(a) * 5.6,
@@ -2359,13 +2871,13 @@ export class WorldScenery3DView {
       );
     }
 
-    // Fluted colossal trunk (y = 0..38) + spiraling glowing golden sap veins!
-    parts.push(
-      bakePart(new CylinderGeometry(3.4, 5.4, 18, 12), 0x523420, 0x784e30, 0, 9, 0),
+    // Fluted colossal bark trunk (y = 0..38) + spiraling golden sap veins
+    barkParts.push(
+      bakePart(new CylinderGeometry(3.4, 5.4, 18, 12), 0x4b2f1d, 0x734a2d, 0, 9, 0),
       bakePart(
         new CylinderGeometry(2.5, 3.6, 20, 12),
-        0x633f26,
-        0x91633d,
+        0x5c3a23,
+        0x8a5e39,
         0.3,
         27,
         -0.2,
@@ -2374,18 +2886,19 @@ export class WorldScenery3DView {
         -0.03,
       ),
     );
-    // Fluted bark ridges & golden sap veins spiraling up the trunk
     for (let v = 0; v < 6; v++) {
       const a = (v / 6) * Math.PI * 2;
-      parts.push(
+      barkParts.push(
         bakePart(
           new CylinderGeometry(0.45, 0.95, 22, 6),
-          0x4a2f1c,
-          0x784e30,
+          0x452b1a,
+          0x734a2d,
           Math.cos(a) * 3.8,
           11,
           Math.sin(a) * 3.8,
         ),
+      );
+      parts.push(
         bakePart(
           new CylinderGeometry(0.18, 0.22, 24, 5),
           0xffc83d,
@@ -2397,17 +2910,17 @@ export class WorldScenery3DView {
       );
     }
 
-    // 7 Sweeping upper boughs + 22 multi-cluster golden-emerald & pink-blossom canopy clouds (NO single green ball!)
+    // 7 Sweeping upper bark boughs + botanical alpha-tested leaf-card & blossom canopies (ZERO smooth balls!)
     for (let b = 0; b < 7; b++) {
       const a = (b / 7) * Math.PI * 2 + 0.2;
       const bx = Math.cos(a) * 9.5;
       const bz = Math.sin(a) * 9.5;
       const tierY = 30 + (b % 3) * 4.5;
-      parts.push(
+      barkParts.push(
         bakePart(
           new CylinderGeometry(0.75, 1.65, 14, 7),
-          0x633f26,
-          0x94663f,
+          0x5c3a23,
+          0x8c603b,
           bx * 0.52,
           tierY - 4,
           bz * 0.52,
@@ -2415,76 +2928,110 @@ export class WorldScenery3DView {
           0,
           -Math.cos(a) * 0.62,
         ),
-        // Emerald-gold outer foliage cloud cluster
-        bakePart(
-          new IcosahedronGeometry(6.8, 1),
-          0x1b8a4c,
-          0x96f7a8,
-          bx * 1.15,
-          tierY + 2.5,
-          bz * 1.15,
-          0,
-          a,
-          0,
-          1.35,
-          0.66,
-          1.25,
-        ),
-        // Sunlit blossom/gold accent puff nestled beside each bough!
-        bakePart(
-          new IcosahedronGeometry(4.4, 1),
-          b % 2 === 0 ? 0xff8ec8 : 0xf4c44e,
-          b % 2 === 0 ? 0xffe6f4 : 0xfff8b8,
-          bx * 1.48,
-          tierY + 4.8,
-          bz * 1.48,
-          0,
-          a,
-          0,
-          1.2,
-          0.68,
-          1.15,
-        ),
+      );
+      this.pushMonumentCanopyCluster(
+        leafCards,
+        bx * 1.12,
+        tierY + 2.4,
+        bz * 1.12,
+        6.2,
+        3.6,
+        7,
+        10.5,
+        9.4,
+        0x1d6634,
+        0x82cf58,
+        0,
+        42,
+        0,
+        18,
+        b * 1.35,
+      );
+      this.pushMonumentCanopyCluster(
+        blossomCards,
+        bx * 1.42,
+        tierY + 4.4,
+        bz * 1.42,
+        4.2,
+        2.6,
+        4,
+        7.8,
+        7.0,
+        b % 2 === 0 ? 0xf5c0d8 : 0xf7dc92,
+        b % 2 === 0 ? 0xffffff : 0xfff8cc,
+        0,
+        42,
+        0,
+        18,
+        b * 2.1,
       );
     }
 
-    // Upper crown terraced canopy clouds soaring to 56u + 58u radiant golden star crest!
+    // Upper terraced crown botanical leaf-card canopy soaring to 55u!
     for (let c = 0; c < 5; c++) {
       const a = (c / 5) * Math.PI * 2 + 0.5;
-      parts.push(
-        bakePart(
-          new IcosahedronGeometry(6.2, 1),
-          0x24a35d,
-          0xb8ff9e,
-          Math.cos(a) * 6.5,
-          44.5 + (c % 2) * 3.2,
-          Math.sin(a) * 6.5,
-          0,
-          a,
-          0,
-          1.35,
-          0.68,
-          1.25,
-        ),
+      this.pushMonumentCanopyCluster(
+        leafCards,
+        Math.cos(a) * 6.4,
+        44.2 + (c % 2) * 3.0,
+        Math.sin(a) * 6.4,
+        5.5,
+        3.2,
+        5,
+        9.8,
+        8.6,
+        0x22783c,
+        0x98de62,
+        0,
+        44,
+        0,
+        18,
+        c * 1.7,
       );
     }
-    parts.push(
-      bakePart(
-        new IcosahedronGeometry(7.6, 1),
-        0x2ecc71,
-        0xfff29c,
-        0,
-        51.5,
-        0,
-        0,
-        0.4,
-        0,
-        1.35,
-        0.65,
-        1.35,
-      ),
-      bakePart(new OctahedronGeometry(2.8, 0), 0xffd700, 0xffffff, 0, 57.5, 0),
+    this.pushMonumentCanopyCluster(
+      leafCards,
+      0,
+      50.5,
+      0,
+      7.2,
+      4.2,
+      8,
+      11.2,
+      9.8,
+      0x2c8a44,
+      0xb6eb70,
+      0,
+      46,
+      0,
+      18,
+      0.8,
     );
+
+    const propTex = getBiomePropTextures();
+    const barkGeo = generateBoxUVs(mergeParts(barkParts), 3.4);
+    const barkMat = applyPbrSurface(
+      new MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02 }),
+      'bark',
+      { bumpScale: 0.26, envMapIntensity: 0.6 },
+    );
+    const canopyLeafGeo = mergeParts(leafCards);
+    const canopyLeafMat = this.createWindFoliageMaterial('broadleaf', propTex.broadleafLeafMap);
+    const blossomGeo = mergeParts(blossomCards);
+    const blossomMat = this.createWindFoliageMaterial('sakura', propTex.sakuraBlossomMap);
+    this.worldGeos.push(barkGeo, canopyLeafGeo, blossomGeo);
+    this.worldMats.push(barkMat, canopyLeafMat, blossomMat);
+
+    const barkMesh = new Mesh(barkGeo, barkMat);
+    barkMesh.castShadow = true;
+    barkMesh.receiveShadow = true;
+    const leafMesh = new Mesh(canopyLeafGeo, canopyLeafMat);
+    leafMesh.castShadow = true;
+    leafMesh.receiveShadow = true;
+    const blossomMesh = new Mesh(blossomGeo, blossomMat);
+    blossomMesh.castShadow = true;
+    blossomMesh.receiveShadow = true;
+    root.add(barkMesh, leafMesh, blossomMesh);
 
     // Animated swaying spirit lanterns, 2 counter-rotating golden halos & 14 swirling falling golden leaf-sparkles!
     const lanternGeo = bakePart(new OctahedronGeometry(0.68, 0), 0x6ef29a, 0xfff5b0);
@@ -2897,6 +3444,7 @@ export class WorldScenery3DView {
 
   /** 5. Đền Cổ Ánh Trăng (45u): monumental triple crimson-gold Torii promenade, giant levitating crescent moon & twin Spirit Sakura trees! */
   private populateMoonShrine(
+    root: Group,
     parts: BufferGeometry[],
     detailGroup: Group,
     spinItems: Mesh[],
@@ -2960,42 +3508,61 @@ export class WorldScenery3DView {
       );
     }
 
-    // Twin Giant Spirit Sakura Trees (22u tall!) flanking the Torii promenade
+    // Twin Giant Spirit Sakura Trees (22u tall!) flanking the Torii promenade with airy botanical blossom cards
+    const shrineSakuraCards: BufferGeometry[] = [];
     for (const side of [-1, 1]) {
       const sx = side * 12.2;
       parts.push(
         bakePart(new CylinderGeometry(0.65, 1.25, 13.5, 8), 0x4a2c40, 0x734663, sx, 6.5, -2.5),
-        bakePart(
-          new IcosahedronGeometry(5.6, 1),
-          0xff6b9d,
-          0xffe6f4,
-          sx,
-          15.5,
-          -2.5,
-          0,
-          0,
-          0,
-          1.32,
-          0.72,
-          1.2,
-        ),
-        bakePart(
-          new IcosahedronGeometry(4.2, 1),
-          0xff85c0,
-          0xffffff,
-          sx - side * 3.4,
-          18.2,
-          -0.5,
-          0,
-          0,
-          0,
-          1.2,
-          0.72,
-          1.1,
-        ),
-        bakePart(new IcosahedronGeometry(3.8, 1), 0xff85c0, 0xffeef6, sx + side * 2.6, 13.5, 2.0),
+      );
+      this.pushMonumentCanopyCluster(
+        shrineSakuraCards,
+        sx,
+        15.6,
+        -2.5,
+        5.2,
+        3.2,
+        10,
+        7.8,
+        6.8,
+        0xf2b8d4,
+        0xffffff,
+        sx,
+        15.5,
+        -2.5,
+        8.5,
+        side > 0 ? 0.5 : 2.1,
+      );
+      this.pushMonumentCanopyCluster(
+        shrineSakuraCards,
+        sx - side * 2.8,
+        18.2,
+        -0.8,
+        3.8,
+        2.5,
+        6,
+        6.6,
+        5.8,
+        0xf7c8de,
+        0xffffff,
+        sx,
+        15.5,
+        -2.5,
+        8.5,
+        side > 0 ? 1.4 : 3.2,
       );
     }
+    const shrineSakuraGeo = mergeParts(shrineSakuraCards);
+    const shrineSakuraMat = this.createWindFoliageMaterial(
+      'sakura',
+      getBiomePropTextures().sakuraBlossomMap,
+    );
+    this.worldGeos.push(shrineSakuraGeo);
+    this.worldMats.push(shrineSakuraMat);
+    const shrineSakuraMesh = new Mesh(shrineSakuraGeo, shrineSakuraMat);
+    shrineSakuraMesh.castShadow = true;
+    shrineSakuraMesh.receiveShadow = true;
+    root.add(shrineSakuraMesh);
 
     // Giant Levitating Luminous Crescent Moon (soaring to 45u!) + Pearl Orb + Lunar Halos
     const crescentGeo = bakePart(
@@ -3182,8 +3749,78 @@ export class WorldScenery3DView {
   }
 
   // ---------------------------------------------------------------------------
-  // 6. Multi-Layered Realistic Biome Ecosystem (~2,200–2,500 GPU-Instanced Props)
+  // 6. Photorealistic 2-Layer Botanical Ecosystem (~2,700+ GPU-Instanced Props + Wind Sway)
   // ---------------------------------------------------------------------------
+
+  private createWindFoliageMaterial(
+    kind: FoliageTextureKind,
+    map: ReturnType<typeof getBiomePropTextures>['broadleafLeafMap'],
+  ): MeshStandardMaterial {
+    // Subtle translucent sunlit subsurface bounce prevents muddy olive-brown canopy undersides
+    const sssEmissive =
+      kind === 'sakura'
+        ? 0x3b182c
+        : kind === 'snowPine'
+          ? 0x162b3d
+          : kind === 'palm'
+            ? 0x163822
+            : 0x14331b;
+    const mat = new MeshStandardMaterial({
+      vertexColors: true,
+      map,
+      alphaTest: 0.42,
+      transparent: false,
+      side: DoubleSide,
+      roughness: kind === 'snowPine' ? 0.5 : 0.62,
+      metalness: 0.0,
+      envMapIntensity: 0.88,
+      emissive: sssEmissive,
+      emissiveIntensity: 0.14,
+    });
+
+    const windAmp =
+      kind === 'palm' ? 0.24 : kind === 'sakura' ? 0.18 : kind === 'grassFern' ? 0.14 : 0.13;
+    const windMinY =
+      kind === 'grassFern' ? -0.52 : kind === 'palm' ? 6.2 : kind === 'sakura' ? 3.4 : 2.6;
+    const windSpanY = kind === 'grassFern' ? 1.6 : kind === 'palm' ? 6.0 : 9.2;
+    const windTimeUniform = this.windUniform;
+
+    mat.customProgramCacheKey = () => `botanical-wind-${kind}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms['uWindTime'] = windTimeUniform;
+      shader.uniforms['uWindAmp'] = { value: windAmp };
+      shader.uniforms['uWindMinY'] = { value: windMinY };
+      shader.uniforms['uWindSpanY'] = { value: windSpanY };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform float uWindTime;
+uniform float uWindAmp;
+uniform float uWindMinY;
+uniform float uWindSpanY;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+{
+  vec3 windSeedPos = vec3(0.0);
+  #ifdef USE_INSTANCING
+    windSeedPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+  #endif
+  float windH = clamp((transformed.y - uWindMinY) / uWindSpanY, 0.0, 1.0);
+  windH = windH * windH;
+  float windPhase = uWindTime * 1.52 + windSeedPos.x * 0.085 + windSeedPos.z * 0.068;
+  float windGust = sin(windPhase + transformed.y * 0.34) + 0.4 * cos(windPhase * 1.85 + transformed.x * 0.55);
+  transformed.x += windGust * uWindAmp * windH;
+  transformed.z += cos(windPhase * 0.88 - transformed.z * 0.38) * (uWindAmp * 0.65) * windH;
+}`,
+        );
+    };
+
+    return mat;
+  }
 
   private buildBiomeEcosystem(
     worldRadius: number,
@@ -3193,7 +3830,8 @@ export class WorldScenery3DView {
     riverSegments: readonly Segment2D[],
     lakes: readonly LakeCircle2D[],
   ): void {
-    const archetypes: readonly BiomePropArchetype[] = createBiomePropArchetypes();
+    const archetypes: readonly BiomePropArchetype[] = buildBiomePropArchetypes();
+    const propTex = getBiomePropTextures();
     const kindToIdx = new Map<BiomePropKind, number>();
     const buckets: {
       x: number;
@@ -3206,25 +3844,61 @@ export class WorldScenery3DView {
     }[][] = [];
     for (let i = 0; i < archetypes.length; i++) {
       const arch = archetypes[i]!;
-      this.worldGeos.push(arch.geometry);
+      if (arch.solidGeo) this.worldGeos.push(arch.solidGeo);
+      if (arch.foliageGeo) this.worldGeos.push(arch.foliageGeo);
       kindToIdx.set(arch.kind, i);
       buckets.push([]);
     }
 
-    const organicMat = new MeshStandardMaterial({
+    const barkMat = new MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.78,
+      map: propTex.barkMap,
+      bumpMap: propTex.barkBumpMap,
+      bumpScale: 0.24,
+      roughness: 0.88,
+      metalness: 0.02,
+    });
+    const rockMat = new MeshStandardMaterial({
+      vertexColors: true,
+      map: propTex.rockMap,
+      bumpMap: propTex.rockBumpMap,
+      bumpScale: 0.26,
+      roughness: 0.86,
       metalness: 0.04,
     });
     const crystalPropMat = new MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.3,
+      map: propTex.rockMap,
+      bumpMap: propTex.rockBumpMap,
+      bumpScale: 0.16,
+      roughness: 0.24,
       metalness: 0.16,
+      envMapIntensity: 1.25,
       emissive: SKY_THEMES[this.currentTheme].horizonHex,
-      emissiveIntensity: 0.14,
+      emissiveIntensity: 0.08,
     });
     this.crystalPropMat = crystalPropMat;
-    this.worldMats.push(organicMat, crystalPropMat);
+
+    const foliageMats: Record<FoliageTextureKind, MeshStandardMaterial> = {
+      broadleaf: this.createWindFoliageMaterial('broadleaf', propTex.broadleafLeafMap),
+      pine: this.createWindFoliageMaterial('pine', propTex.pineNeedleMap),
+      snowPine: this.createWindFoliageMaterial('snowPine', propTex.snowPineNeedleMap),
+      sakura: this.createWindFoliageMaterial('sakura', propTex.sakuraBlossomMap),
+      palm: this.createWindFoliageMaterial('palm', propTex.palmFrondMap),
+      grassFern: this.createWindFoliageMaterial('grassFern', propTex.grassFernMap),
+    };
+
+    this.worldMats.push(
+      barkMat,
+      rockMat,
+      crystalPropMat,
+      foliageMats.broadleaf,
+      foliageMats.pine,
+      foliageMats.snowPine,
+      foliageMats.sakura,
+      foliageMats.palm,
+      foliageMats.grassFern,
+    );
 
     // Spatial hash grid for O(1) prop-to-prop clearance checks
     const cellSize = 8;
@@ -3262,6 +3936,15 @@ export class WorldScenery3DView {
         const dx = x - s.x;
         const dz = z - s.z;
         if (dx * dx + dz * dz < pad * pad) return false;
+        // Keep a wide southern (+Z) camera approach vista completely clear of tall hero/mid trees in front of every Sanctuary Castle
+        if (
+          shelterPad >= 7 &&
+          Math.abs(dx) < Math.max(s.radius + 10, 18) &&
+          dz > 0 &&
+          dz < Math.max(s.radius + 44, 52)
+        ) {
+          return false;
+        }
       }
       for (let i = 0; i < landmarks.length; i++) {
         const lm = landmarks[i]!;
@@ -3269,6 +3952,15 @@ export class WorldScenery3DView {
         const dx = x - lm.x;
         const dz = z - lm.z;
         if (dx * dx + dz * dz < pad * pad) return false;
+        // Keep a wide southern (+Z) camera approach vista completely clear of tall hero/mid trees in front of EVERY Landmark & World Wonder!
+        if (
+          landmarkPad >= 9 &&
+          Math.abs(dx) < Math.max(lm.radius + 12, 22) &&
+          dz > 0 &&
+          dz < Math.max(lm.radius + 48, 56)
+        ) {
+          return false;
+        }
       }
       for (let i = 0; i < lakes.length; i++) {
         const lk = lakes[i]!;
@@ -3355,7 +4047,7 @@ export class WorldScenery3DView {
     // -------------------------------------------------------------------------
     // Layer A: ~36–48 Scenic Outer Rolling Hillocks (radius 6..12u, height 1.8..4.5u)
     // -------------------------------------------------------------------------
-    const targetHillocks = Math.max(6, Math.round(42 * areaRatio));
+    const targetHillocks = Math.max(6, Math.round(44 * areaRatio));
     let hillockAttempts = 0;
     while (hillocks.length < targetHillocks && hillockAttempts < 1400) {
       hillockAttempts++;
@@ -3410,7 +4102,8 @@ export class WorldScenery3DView {
       riverPad = 5.0,
       lakePad = 2.6,
     ): boolean => {
-      if (!isClearZone(x, z, margin, 26, 10, 10, 5.5, riverPad, lakePad)) return false;
+      const lmPad = minGap >= 1.9 ? 10 : 8;
+      if (!isClearZone(x, z, margin, 26, 10, lmPad, 5.5, riverPad, lakePad)) return false;
       if (avoidHillockFactor > 0 && insideHillockCore(x, z, avoidHillockFactor)) return false;
       if (hasPlacedConflict(x, z, minGap)) return false;
       pushProp(x, z, kind, scale, scale, scale, minGap, tint, true);
@@ -3418,9 +4111,9 @@ export class WorldScenery3DView {
     };
 
     const targetHeroes = Math.round(520 * areaRatio);
-    const targetMid = Math.round(550 * areaRatio);
-    const targetReeds = Math.round(260 * areaRatio);
-    const targetGround = Math.round(970 * areaRatio);
+    const targetMid = Math.round(560 * areaRatio);
+    const targetReeds = Math.round(280 * areaRatio);
+    const targetGround = Math.round(1340 * areaRatio);
 
     let heroCount = 0;
     let midCount = 0;
@@ -3645,7 +4338,7 @@ export class WorldScenery3DView {
     // Layer D2: Open Meadow Grass, Wildflowers, Fallen-Petal Tufts & Snow-Dusted Stones
     // -------------------------------------------------------------------------
     let groundAttempts = 0;
-    while (groundCount < targetGround && groundAttempts < 5000) {
+    while (groundCount < targetGround && groundAttempts < 6800) {
       groundAttempts++;
       let px: number;
       let pz: number;
@@ -3679,13 +4372,34 @@ export class WorldScenery3DView {
       }
     }
 
-    // Upload all 20 GPU InstancedMesh batches
+    // Upload 2-layer Solid + Alpha-Tested Botanical Foliage GPU InstancedMesh batches with real shadows!
     for (let k = 0; k < archetypes.length; k++) {
       const list = buckets[k]!;
       if (list.length === 0) continue;
       const arch = archetypes[k]!;
-      const mat = arch.isCrystalline ? crystalPropMat : organicMat;
-      const inst = new InstancedMesh(arch.geometry, mat, list.length);
+
+      const solidMat =
+        arch.solidKind === 'crystal'
+          ? crystalPropMat
+          : arch.solidKind === 'rock'
+            ? rockMat
+            : barkMat;
+      const solidInst = arch.solidGeo
+        ? new InstancedMesh(arch.solidGeo, solidMat, list.length)
+        : null;
+      const foliageInst =
+        arch.foliageGeo && arch.foliageKind
+          ? new InstancedMesh(arch.foliageGeo, foliageMats[arch.foliageKind], list.length)
+          : null;
+
+      if (solidInst) {
+        solidInst.castShadow = !arch.isGroundCover;
+        solidInst.receiveShadow = true;
+      }
+      if (foliageInst) {
+        foliageInst.castShadow = !arch.isGroundCover;
+        foliageInst.receiveShadow = true;
+      }
 
       for (let i = 0; i < list.length; i++) {
         const item = list[i]!;
@@ -3696,15 +4410,30 @@ export class WorldScenery3DView {
         QUAT_SCRATCH.setFromEuler(EULER_SCRATCH);
         SCALE_SCRATCH.set(item.sx, item.sy, item.sz);
         M4_SCRATCH.compose(POS_SCRATCH, QUAT_SCRATCH, SCALE_SCRATCH);
-        inst.setMatrixAt(i, M4_SCRATCH);
         COL_TMP.setHex(item.tint);
-        inst.setColorAt(i, COL_TMP);
+
+        if (solidInst) {
+          solidInst.setMatrixAt(i, M4_SCRATCH);
+          solidInst.setColorAt(i, COL_TMP);
+        }
+        if (foliageInst) {
+          foliageInst.setMatrixAt(i, M4_SCRATCH);
+          foliageInst.setColorAt(i, COL_TMP);
+        }
       }
 
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      this.worldInstancedMeshes.push(inst);
-      this.worldGroup.add(inst);
+      if (solidInst) {
+        solidInst.instanceMatrix.needsUpdate = true;
+        if (solidInst.instanceColor) solidInst.instanceColor.needsUpdate = true;
+        this.worldInstancedMeshes.push(solidInst);
+        this.worldGroup.add(solidInst);
+      }
+      if (foliageInst) {
+        foliageInst.instanceMatrix.needsUpdate = true;
+        if (foliageInst.instanceColor) foliageInst.instanceColor.needsUpdate = true;
+        this.worldInstancedMeshes.push(foliageInst);
+        this.worldGroup.add(foliageInst);
+      }
     }
   }
 
@@ -3925,28 +4654,28 @@ export class WorldScenery3DView {
     }
 
     const sc = 0.72 + rng.next() * 0.58; // ~1.04..1.88u tall
-    let tint = 0xe4f5b8;
+    let tint = 0xe8ffd0;
     switch (regionId) {
       case 'royal_citadel':
-        tint = r < 0.5 ? 0xdff59a : 0xf4f8be;
+        tint = r < 0.5 ? 0xd8ff98 : 0xf4ffd0;
         break;
       case 'mushroom_woods':
-        tint = r < 0.5 ? 0x6cd98a : 0x8ef2a8;
+        tint = r < 0.5 ? 0x6ef59a : 0x98ffb8;
         break;
       case 'blossom_valley':
-        tint = r < 0.45 ? 0xffd2ea : 0xcff5b0;
+        tint = r < 0.48 ? 0xffd0ec : 0xd6ffc0;
         break;
       case 'crystal_sanctum':
-        tint = r < 0.5 ? 0xdcf4ff : 0xeffaff;
+        tint = r < 0.5 ? 0xe4f7ff : 0xf6fcff;
         break;
       case 'mermaid_lagoon':
-        tint = r < 0.5 ? 0x7ef2c4 : 0xd4fce2;
+        tint = r < 0.5 ? 0x7affd2 : 0xd8ffea;
         break;
       case 'candy_highlands':
-        tint = r < 0.5 ? 0xffd68e : 0xffe4b8;
+        tint = r < 0.5 ? 0xffd67a : 0xffe8b0;
         break;
       case 'starlight_peaks':
-        tint = r < 0.5 ? 0xbec8ff : 0xdfdbff;
+        tint = r < 0.5 ? 0xc8d2ff : 0xe8e0ff;
         break;
     }
     return { kind: 'grass_wildflower_tuft', scale: sc, tint };
@@ -3956,19 +4685,26 @@ export class WorldScenery3DView {
     const v = rng.next();
     switch (regionId) {
       case 'royal_citadel':
-        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xfff4df : 0xebf8e4;
+        // Vibrant sunlit emerald & golden-sunbeam canopy tint (zero drab olive-brown!)
+        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xeaffdc : 0xfff8d8;
       case 'mushroom_woods':
-        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xddf8ea : 0xeffce4;
+        // Lush luminous rainforest emerald-jade tint
+        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xd8ffeb : 0xeaffde;
       case 'blossom_valley':
-        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xfff0f6 : 0xfffaec;
+        // Radiant blooming rose-sakura & sunlit spring cream
+        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xffe8f6 : 0xfff8e6;
       case 'crystal_sanctum':
-        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xeaf6ff : 0xf4f0ff;
+        // Sparkling frost-white & crystalline glacial blue-white
+        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xedf9ff : 0xf6f4ff;
       case 'mermaid_lagoon':
-        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xfff6e2 : 0xe6fcf8;
+        // Sunlit tropical emerald-aqua & warm golden breeze
+        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xfff8de : 0xdffff8;
       case 'candy_highlands':
-        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xfff2da : 0xffebe6;
+        // Golden-autumn amber, honey-apricot & warm peach blossom
+        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xffefc8 : 0xffe6dc;
       case 'starlight_peaks':
-        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xe6ecff : 0xf0e8ff;
+        // Luminous alpine frost-lavender & starlight blue-white
+        return v < 0.34 ? 0xffffff : v < 0.68 ? 0xeaf0ff : 0xf4ecff;
     }
   }
 
@@ -3976,19 +4712,19 @@ export class WorldScenery3DView {
     const warm = rng.next() < 0.5;
     switch (regionId) {
       case 'royal_citadel':
-        return warm ? 0xc8d4b8 : 0xb8c4b0;
+        return warm ? 0xd2e0c4 : 0xc4d4c0;
       case 'mushroom_woods':
-        return warm ? 0x8cb894 : 0x7aa888;
+        return warm ? 0x8cc8a0 : 0x7ab896;
       case 'blossom_valley':
-        return warm ? 0xcfd6c8 : 0xdcccd6;
+        return warm ? 0xdce2d6 : 0xead6e4;
       case 'crystal_sanctum':
-        return warm ? 0xd8ecff : 0xc6dff8;
+        return warm ? 0xe2f2ff : 0xd0e8ff;
       case 'mermaid_lagoon':
-        return warm ? 0xe6d8ba : 0xc8dcd6;
+        return warm ? 0xf0e2c4 : 0xcce8e2;
       case 'candy_highlands':
-        return warm ? 0xe6c8a8 : 0xdcc0a8;
+        return warm ? 0xf0d2ae : 0xe8c8b0;
       case 'starlight_peaks':
-        return warm ? 0x9aa6cc : 0x8c94bf;
+        return warm ? 0xa6b2dc : 0x98a2d4;
     }
   }
 
@@ -3996,15 +4732,15 @@ export class WorldScenery3DView {
     const alt = rng.next() < 0.5;
     switch (regionId) {
       case 'crystal_sanctum':
-        return alt ? 0xd4eefc : 0xe8f6ff;
+        return alt ? 0xdcf4ff : 0xf0faff;
       case 'starlight_peaks':
-        return alt ? 0xbec8f5 : 0xd2dcff;
+        return alt ? 0xc8d4ff : 0xdce4ff;
       case 'candy_highlands':
-        return alt ? 0xf5e2a6 : 0xffefc2;
+        return alt ? 0xffe69c : 0xfff4c6;
       case 'blossom_valley':
-        return alt ? 0xe4f7c8 : 0xf7e6f0;
+        return alt ? 0xe6ffd0 : 0xffe8f4;
       default:
-        return alt ? 0xffffff : 0xeaf8dc;
+        return alt ? 0xffffff : 0xe4ffd6;
     }
   }
 
@@ -4012,19 +4748,19 @@ export class WorldScenery3DView {
     const alt = rng.next() < 0.5;
     switch (regionId) {
       case 'royal_citadel':
-        return alt ? 0x82c468 : 0x92cf72;
+        return alt ? 0x76d668 : 0x8ae074;
       case 'mushroom_woods':
-        return alt ? 0x3ba66e : 0x48b578;
+        return alt ? 0x36c278 : 0x46d284;
       case 'blossom_valley':
-        return alt ? 0x9ed67e : 0xc2d49a;
+        return alt ? 0x96e484 : 0xcce4a4;
       case 'crystal_sanctum':
-        return alt ? 0xdaf0ff : 0xeef8ff;
+        return alt ? 0xe2f4ff : 0xf4fbff;
       case 'mermaid_lagoon':
-        return alt ? 0xe2cf98 : 0xb2d89c;
+        return alt ? 0xf0dc9e : 0xa8e8a4;
       case 'candy_highlands':
-        return alt ? 0xebb674 : 0xe5a86c;
+        return alt ? 0xf6c274 : 0xf2b46c;
       case 'starlight_peaks':
-        return alt ? 0x7682ba : 0x858fc9;
+        return alt ? 0x7e8cd0 : 0x8f9ce0;
     }
   }
 }

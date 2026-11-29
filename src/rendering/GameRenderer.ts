@@ -1,4 +1,4 @@
-import { Group, Vector3, type Scene } from 'three';
+import { Group, Vector3, type Object3D, type Scene } from 'three';
 import { ADVENTURE_REGIONS, getRegionAt } from '../core/adventure';
 import { CASTLE_ROYAL_SETS } from '../core/castleInterior';
 import { FORM_METADATA } from '../core/config';
@@ -9,6 +9,7 @@ import { BotsView } from './bots';
 import { CastleInterior3DView } from './castleInterior3d';
 import { ClimateWeather3DView } from './climateWeather3d';
 import { FairyMagicView } from './fairyMagic3d';
+import { FairytaleMeadows3DView } from './fairytaleMeadows3d';
 import { FoodView } from './food';
 import { GuardianFairy3DView } from './guardianFairy3d';
 import { HostileMagicView, SPELL_STYLE } from './hostileMagic3d';
@@ -17,6 +18,7 @@ import { BadgeTextureCache, CrownResources, Labels3DView } from './labels3d';
 import { ObstaclesView } from './obstacles';
 import { THEMES } from './palette';
 import { ParticleSystem } from './particles';
+import { enableShadowsOnObject } from './pbrMaterials';
 import { ProjectilesView } from './projectiles';
 import { SceneRig } from './scene';
 import { RoamingMonstersView, Shelter3DView } from './shelter3d';
@@ -45,6 +47,15 @@ function sprayWaveHex(form: SnakeForm): number {
 export class GameRenderer {
   private readonly rig: SceneRig;
   private readonly outerWorldRoot = new Group();
+  private readonly snakeShadowRoot = new Group();
+  private readonly princessShadowRoot = new Group();
+  private readonly botsShadowRoot = new Group();
+  private readonly foodShadowRoot = new Group();
+  private readonly obstaclesShadowRoot = new Group();
+  private readonly monstersShadowRoot = new Group();
+  private lastPrincessOutfit: string | null | undefined = undefined;
+  private lastPrincessMakeup: string | null | undefined = undefined;
+  private lastPrincessWeapon: string | null | undefined = undefined;
   private readonly board = new Board();
   private readonly badgeCache = new BadgeTextureCache();
   private readonly crownResources = new CrownResources();
@@ -63,6 +74,7 @@ export class GameRenderer {
   private readonly castleInteriorView: CastleInterior3DView;
   private readonly hostileMagic: HostileMagicView;
   private readonly worldSceneryView: WorldScenery3DView;
+  private readonly fairytaleMeadowsView: FairytaleMeadows3DView;
   private readonly skySpectacleView: SkySpectacle3DView;
   private readonly climateWeatherView: ClimateWeather3DView;
   private readonly princessSparkPos = new Vector3();
@@ -103,26 +115,54 @@ export class GameRenderer {
     this.half = halfOf(config.maxGrid);
     this.rig = new SceneRig(container, 11.5);
     this.rig.scene.add(this.outerWorldRoot);
-    this.outerWorldRoot.add(this.board.group);
+    this.rig.scene.add(this.snakeShadowRoot);
+    this.rig.scene.add(this.princessShadowRoot);
+    this.outerWorldRoot.add(
+      this.board.group,
+      this.botsShadowRoot,
+      this.foodShadowRoot,
+      this.obstaclesShadowRoot,
+      this.monstersShadowRoot,
+    );
     const outerScene = this.outerWorldRoot as unknown as Scene;
 
-    this.snakeView = new SnakeView(this.rig.scene, this.half, this.badgeCache, this.crownResources);
-    this.botsView = new BotsView(outerScene, this.half, this.badgeCache, this.crownResources);
-    this.foodView = new FoodView(outerScene, this.half);
+    this.snakeView = new SnakeView(
+      this.snakeShadowRoot as unknown as Scene,
+      this.half,
+      this.badgeCache,
+      this.crownResources,
+    );
+    this.botsView = new BotsView(
+      this.botsShadowRoot as unknown as Scene,
+      this.half,
+      this.badgeCache,
+      this.crownResources,
+    );
+    this.foodView = new FoodView(this.foodShadowRoot as unknown as Scene, this.half);
     this.projectilesView = new ProjectilesView(outerScene, this.half);
-    this.obstaclesView = new ObstaclesView(outerScene, this.half, this.badgeCache);
+    this.obstaclesView = new ObstaclesView(
+      this.obstaclesShadowRoot as unknown as Scene,
+      this.half,
+      this.badgeCache,
+    );
     this.labels3dView = new Labels3DView(outerScene, this.half, this.badgeCache);
     this.particles = new ParticleSystem(this.rig.scene);
     this.fairyMagic = new FairyMagicView(outerScene, config.maxGrid);
     this.shelterView = new Shelter3DView(outerScene, config.maxGrid);
-    this.roamingMonstersView = new RoamingMonstersView(outerScene);
+    this.roamingMonstersView = new RoamingMonstersView(this.monstersShadowRoot as unknown as Scene);
     this.guardianFairyView = new GuardianFairy3DView(outerScene);
-    this.princessView = new PrincessFairy3DView(this.rig.scene);
+    this.princessView = new PrincessFairy3DView(this.princessShadowRoot as unknown as Scene);
     this.castleInteriorView = new CastleInterior3DView(this.rig.scene);
     this.hostileMagic = new HostileMagicView(outerScene);
     this.worldSceneryView = new WorldScenery3DView(outerScene, config.worldRadius);
+    this.fairytaleMeadowsView = new FairytaleMeadows3DView(outerScene, config.worldRadius);
     this.skySpectacleView = new SkySpectacle3DView(outerScene);
     this.climateWeatherView = new ClimateWeather3DView(outerScene);
+
+    // Enable initial sun shadows once on construction for static/prebuilt dynamic views
+    this.syncNewShadowChildren(this.snakeShadowRoot);
+    enableShadowsOnObject(this.foodShadowRoot, true, true);
+    enableShadowsOnObject(this.princessShadowRoot, true, true);
 
     this.setTheme(this.currentTheme);
   }
@@ -155,6 +195,7 @@ export class GameRenderer {
 
     this.board.setGameOver(state.phase === 'gameover');
     this.snakeView.onTick(state);
+    this.syncNewShadowChildren(this.snakeShadowRoot);
 
     const head = state.snake[0];
     this.rig.setIntroOrbit(state.phase === 'ready' && state.castleInterior === null);
@@ -177,7 +218,9 @@ export class GameRenderer {
     this.castleInteriorView.sync(state);
     this.foodView.sync(state);
     this.botsView.sync(state);
+    this.syncNestedShadowGroups(this.botsShadowRoot, true);
     this.obstaclesView.sync(state);
+    this.syncNestedShadowGroups(this.obstaclesShadowRoot, false);
     this.labels3dView.sync(state);
     const vanishedSpirit = this.projectilesView.sync(state);
     for (const pos of vanishedSpirit) {
@@ -190,9 +233,11 @@ export class GameRenderer {
     this.fairyMagic.sync(state);
     this.shelterView.sync(state);
     this.roamingMonstersView.sync(state);
+    this.syncNestedShadowGroups(this.monstersShadowRoot, false);
     this.guardianFairyView.sync(state);
     this.hostileMagic.sync(state);
     this.worldSceneryView.sync(state);
+    this.fairytaleMeadowsView.sync(state);
   }
 
   /** Trigger magical 3D particle bursts, camera shake & zoom pulses in response to a `GameEvent`. */
@@ -593,6 +638,16 @@ export class GameRenderer {
         this.rig.triggerZoomPulse(0.055);
         break;
       }
+      case 'landmark_visit': {
+        const lm = state.landmarks?.find((l) => l.id === event.landmarkId);
+        const lmHex = lm?.colorHex ?? 0xffd700;
+        this.eventPos.y += aerialLift + 0.45;
+        this.particles.burstStars(this.eventPos, 0xffe478, 18, 4.6, 1.05, true);
+        this.particles.burstStars(this.eventPos, lmHex, 12, 3.8, 0.9, true);
+        this.particles.expandingWave(this.eventPos, 0xffd700, 4.0, 0.6, 0.24);
+        this.particles.expandingWave(this.eventPos, lmHex, 2.8, 0.46, 0.14);
+        break;
+      }
       case 'chapter_complete':
         this.eventPos.y += aerialLift;
         this.particles.fireworks(this.eventPos);
@@ -653,6 +708,7 @@ export class GameRenderer {
     this.board.setTheme(theme);
     this.foodView.setTheme(theme);
     this.worldSceneryView.setTheme(theme);
+    this.fairytaleMeadowsView.setTheme(theme);
     this.skySpectacleView.setTheme(theme);
     this.climateWeatherView.setTheme(theme);
   }
@@ -701,6 +757,7 @@ export class GameRenderer {
       );
       this.snakeView.draw(alpha, elapsed, delta, state);
       this.princessView.draw(elapsed, delta, state, this.headCamPos, alpha);
+      this.syncPrincessWardrobeShadows(state);
       if (this.princessView.isVisible()) {
         this.princessView.getPrincessWorldPosition(this.princessSparkPos);
         this.headCamPos.x = this.princessSparkPos.x;
@@ -745,6 +802,7 @@ export class GameRenderer {
     this.snakeView.draw(alpha, elapsed, delta, state);
     this.snakeView.getHeadWorldPosition(this.headCamPos);
     this.princessView.draw(elapsed, delta, state, this.headCamPos, alpha);
+    this.syncPrincessWardrobeShadows(state);
     if (this.princessView.isVisible()) {
       this.princessView.getPrincessWorldPosition(this.princessSparkPos);
       this.headCamPos.x = this.princessSparkPos.x;
@@ -1016,6 +1074,7 @@ export class GameRenderer {
     this.guardianFairyView.draw(elapsed, delta, state, this.headCamPos);
     this.hostileMagic.draw(alpha, projectileAlpha, elapsed, state);
     this.worldSceneryView.draw(elapsed, delta, state, this.headCamPos);
+    this.fairytaleMeadowsView.draw(elapsed, delta, state, this.headCamPos);
     this.skySpectacleView.draw(elapsed, delta, state, this.headCamPos);
     this.climateWeatherView.draw(elapsed, delta, state, this.headCamPos);
     this.particles.update(delta);
@@ -1064,13 +1123,73 @@ export class GameRenderer {
     this.castleInteriorView.dispose();
     this.hostileMagic.dispose();
     this.worldSceneryView.dispose();
+    this.fairytaleMeadowsView.dispose();
     this.skySpectacleView.dispose();
     this.climateWeatherView.dispose();
     this.badgeCache.dispose();
     this.crownResources.dispose();
     this.board.dispose();
-    this.rig.scene.remove(this.outerWorldRoot);
+    this.outerWorldRoot.remove(
+      this.botsShadowRoot,
+      this.foodShadowRoot,
+      this.obstaclesShadowRoot,
+      this.monstersShadowRoot,
+    );
+    this.rig.scene.remove(this.snakeShadowRoot, this.princessShadowRoot, this.outerWorldRoot);
     this.rig.dispose();
+  }
+
+  /** Enable shadows only on newly added direct children (e.g. snake body segments), zero allocs. */
+  private syncNewShadowChildren(container: Object3D): void {
+    const children = container.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]!;
+      if (child.userData['__shadowInit'] !== true) {
+        enableShadowsOnObject(child, true, true);
+        child.userData['__shadowInit'] = true;
+      }
+    }
+  }
+
+  /**
+   * Enable shadows on newly added entities inside a view's private root group (bots, hazards,
+   * roaming monsters). When `trackChildCount` is true, also refreshes bots when segments grow.
+   */
+  private syncNestedShadowGroups(container: Object3D, trackChildCount: boolean): void {
+    const viewRoot = container.children[0];
+    if (!viewRoot) return;
+    const entities = viewRoot.children;
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i]!;
+      if (trackChildCount) {
+        const count = entity.children.length;
+        if (entity.userData['__shadowChildCount'] !== count) {
+          enableShadowsOnObject(entity, true, true);
+          entity.userData['__shadowChildCount'] = count;
+        }
+      } else if (entity.userData['__shadowInit'] !== true) {
+        enableShadowsOnObject(entity, true, true);
+        entity.userData['__shadowInit'] = true;
+      }
+    }
+  }
+
+  /** Refresh Princess avatar shadows only when equipped wardrobe assets change (zero allocs). */
+  private syncPrincessWardrobeShadows(state: GameState): void {
+    const w = state.wardrobe;
+    const outfit = w ? w.equippedOutfit : null;
+    const makeup = w ? w.equippedMakeup : null;
+    const weapon = w ? w.equippedWeapon : null;
+    if (
+      outfit !== this.lastPrincessOutfit ||
+      makeup !== this.lastPrincessMakeup ||
+      weapon !== this.lastPrincessWeapon
+    ) {
+      this.lastPrincessOutfit = outfit;
+      this.lastPrincessMakeup = makeup;
+      this.lastPrincessWeapon = weapon;
+      enableShadowsOnObject(this.princessShadowRoot, true, true);
+    }
   }
 
   private syncCastleTransition(state: GameState): void {
@@ -1104,7 +1223,7 @@ export class GameRenderer {
       const head = state.snake[0];
       if (head) {
         cellToWorld(head.x, head.z, this.half, this.headCamPos);
-        this.aerialCamAltitude = 0;
+        this.aerialCamAltitude = state.princessStage === 'princess' ? 3.4 : 0;
         this.rig.snapFollowTarget(this.headCamPos.x, this.headCamPos.z, state.level);
       }
     }
