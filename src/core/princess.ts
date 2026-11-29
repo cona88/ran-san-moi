@@ -206,7 +206,7 @@ export function stepPrincess(state: GameState, prevHead: Vec2): GameState {
         {
           kind: 'princess_reveal',
           cell: head,
-          messageVi: '👸 Tiên Nữ xinh đẹp đã xuất hiện! Bay tới lâu đài để tham quan nhé! ✨',
+          messageVi: '👸 Tiên Nữ biến hình tỏa sáng! Tự động mở cửa bước vào Lâu Đài... ✨',
         },
       ]);
       return {

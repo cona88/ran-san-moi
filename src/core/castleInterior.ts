@@ -270,7 +270,16 @@ export function detectInteriorZone(pos: Vec2): CastleInteriorZone | null {
   return null;
 }
 
-function resolveTargetShelter(state: GameState, shelterId?: string): ShelterHouse | null {
+export interface EnterCastleOptions {
+  readonly nearestAnywhere?: boolean;
+  readonly preserveEvents?: boolean;
+}
+
+function resolveTargetShelter(
+  state: GameState,
+  shelterId?: string,
+  nearestAnywhere = false,
+): ShelterHouse | null {
   if (shelterId !== undefined) {
     return state.shelters.find((s) => s.id === shelterId) ?? null;
   }
@@ -279,13 +288,13 @@ function resolveTargetShelter(state: GameState, shelterId?: string): ShelterHous
     if (active) return active;
   }
   const head = state.snake[0];
-  if (!head) return null;
+  if (!head) return nearestAnywhere ? (state.shelters[0] ?? null) : null;
   let best: ShelterHouse | null = null;
   let bestDist = Infinity;
   for (let i = 0; i < state.shelters.length; i++) {
     const s = state.shelters[i]!;
     const d = Math.hypot(head.x - s.x, head.z - s.z);
-    if (d <= s.radius + 3 && d < bestDist) {
+    if ((nearestAnywhere || d <= s.radius + 3) && d < bestDist) {
       bestDist = d;
       best = s;
     }
@@ -333,12 +342,22 @@ function getWardrobeSlot(
   }
 }
 
-/** Enter the opulent 3D Castle Interior of `shelterId` (or the player's current shelter). */
-export function enterCastle(state: GameState, shelterId?: string): GameState {
-  if (state.phase !== 'playing' || state.castleInterior !== null) {
+/** Enter the opulent 3D Castle Interior of `shelterId` (or the player's current/nearest shelter). */
+export function enterCastle(
+  state: GameState,
+  shelterId?: string,
+  options?: EnterCastleOptions,
+): GameState {
+  if (state.phase !== 'playing') {
     return state;
   }
-  const shelter = resolveTargetShelter(state, shelterId);
+  if (
+    state.castleInterior !== null &&
+    (shelterId === undefined || state.castleInterior.shelterId === shelterId)
+  ) {
+    return state;
+  }
+  const shelter = resolveTargetShelter(state, shelterId, options?.nearestAnywhere ?? false);
   if (!shelter) return state;
 
   const prevWardrobe = state.wardrobe ?? createInitialWardrobe();
@@ -349,6 +368,9 @@ export function enterCastle(state: GameState, shelterId?: string): GameState {
   const unlockedKinds = prevWardrobe.unlockedKinds.includes(shelter.kind)
     ? prevWardrobe.unlockedKinds
     : [...prevWardrobe.unlockedKinds, shelter.kind];
+  const discoveredShelterIds = state.discoveredShelterIds.includes(shelter.id)
+    ? state.discoveredShelterIds
+    : [...state.discoveredShelterIds, shelter.id];
 
   const nextWardrobe: RoyalWardrobeState = {
     ...prevWardrobe,
@@ -383,7 +405,8 @@ export function enterCastle(state: GameState, shelterId?: string): GameState {
       : `🏰 Chào mừng trở lại ${setMeta.themeTitleVi}! ✨`,
   };
 
-  const appended = appendEvents([], state.eventSeq, [enterDraft]);
+  const baseEvents = options?.preserveEvents ? state.events : [];
+  const appended = appendEvents(baseEvents, state.eventSeq, [enterDraft]);
   let events = appended.events;
   let eventSeq = appended.eventSeq;
   let score = state.score;
@@ -432,6 +455,7 @@ export function enterCastle(state: GameState, shelterId?: string): GameState {
     targetHeading: null,
     castleInterior,
     wardrobe: nextWardrobe,
+    discoveredShelterIds,
     score,
     best,
     level,

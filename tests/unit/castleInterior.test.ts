@@ -364,4 +364,21 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
     expect(autoExited.wardrobe.equippedWeapon).toBe('mermaid');
     expect(autoExited.events.some((e) => e.kind === 'castle_exit_interior')).toBe(true);
   });
+
+  it('supports direct castle-to-castle switching via enter_castle with another shelterId', () => {
+    let s = reduce(startPlaying(), { type: 'enter_castle', shelterId: 'shelter-castle-center' });
+    expect(s.castleInterior?.shelterId).toBe('shelter-castle-center');
+    expect(s.wardrobe.unlockedKinds).toEqual(['castle']);
+
+    // Same castleId is a no-op
+    const same = reduce(s, { type: 'enter_castle', shelterId: 'shelter-castle-center' });
+    expect(same).toBe(s);
+
+    // Different shelterId switches directly into the new palace and unlocks its set
+    s = reduce(s, { type: 'enter_castle', shelterId: 'shelter-candy-ne' });
+    expect(s.castleInterior?.shelterId).toBe('shelter-candy-ne');
+    expect(s.castleInterior?.shelterKind).toBe('candy');
+    expect(s.wardrobe.unlockedKinds).toEqual(['castle', 'candy']);
+    expect(s.wardrobe.visitedInteriorIds).toEqual(['shelter-castle-center', 'shelter-candy-ne']);
+  });
 });

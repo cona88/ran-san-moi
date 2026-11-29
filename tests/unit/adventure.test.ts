@@ -6,9 +6,11 @@ import {
   createInitialState,
   DEFAULT_LANDMARKS,
   DEFAULT_SHELTERS,
+  findLandmarkById,
   findNearestUndiscoveredWonder,
   getClimateAt,
   getClimateForRegion,
+  getLandmarkNarrationVi,
   getRegionAt,
   LANDMARK_BUTTERFLY_CHARGE_BONUS,
   LANDMARK_DISCOVERY_SCORE,
@@ -19,6 +21,7 @@ import {
   type AdventureRegionId,
   type BiomeClimateId,
   type GameState,
+  type WorldLandmark,
 } from '../../src/core';
 
 function startPlaying(opts?: Parameters<typeof createInitialState>[0]): GameState {
@@ -35,10 +38,11 @@ function startPlaying(opts?: Parameters<typeof createInitialState>[0]): GameStat
 
 describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
   describe('Initial state, reset, and origin stability', () => {
-    it('initializes 6 landmarks, royal_citadel region, and chapter 0 at spawn', () => {
+    it('initializes 14 landmarks, currentLandmarkId null, royal_citadel region, and chapter 0 at spawn', () => {
       const ready = createInitialState({ seed: 7 });
-      expect(ready.landmarks).toHaveLength(6);
+      expect(ready.landmarks).toHaveLength(14);
       expect(ready.discoveredLandmarkIds).toEqual([]);
+      expect(ready.currentLandmarkId).toBeNull();
       expect(ready.discoveredShelterIds).toEqual(['shelter-castle-center']);
       expect(ready.visitedRegionIds).toEqual(['royal_citadel']);
       expect(ready.currentRegionId).toBe('royal_citadel');
@@ -49,12 +53,13 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       const rngBefore = playing.rng;
       playing = stepAdventure(playing);
       expect(playing.adventureChapter).toBe(0);
+      expect(playing.currentLandmarkId).toBeNull();
       expect(playing.visitedRegionIds).toEqual(['royal_citadel']);
       expect(playing.currentRegionId).toBe('royal_citadel');
       expect(playing.rng).toEqual(rngBefore);
     });
 
-    it('resets adventure progress cleanly on reset action', () => {
+    it('resets adventure progress and currentLandmarkId cleanly on reset action', () => {
       let s = startPlaying();
       s = {
         ...s,
@@ -63,11 +68,13 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       };
       s = reduce(s, { type: 'tick' });
       expect(s.discoveredLandmarkIds).toContain('landmark-world-tree');
+      expect(s.currentLandmarkId).toBe('landmark-world-tree');
       expect(s.adventureChapter).toBe(1);
       expect(s.visitedRegionIds.length).toBeGreaterThan(1);
 
       const reset = reduce(s, { type: 'reset' });
       expect(reset.discoveredLandmarkIds).toEqual([]);
+      expect(reset.currentLandmarkId).toBeNull();
       expect(reset.discoveredShelterIds).toEqual(['shelter-castle-center']);
       expect(reset.visitedRegionIds).toEqual(['royal_citadel']);
       expect(reset.currentRegionId).toBe('royal_citadel');
@@ -76,8 +83,8 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
   });
 
   describe('Landmarks geometry and worldRadius scaling', () => {
-    it('places all 6 colossal landmarks >= 80u from origin and >= 40u from every shelter', () => {
-      expect(DEFAULT_LANDMARKS).toHaveLength(6);
+    it('places all 14 landmarks (6 fantasy + 8 real-world wonders) >= 80u from origin, >= 40u from every shelter, and >= 40u pairwise', () => {
+      expect(DEFAULT_LANDMARKS).toHaveLength(14);
       const kinds = new Set(DEFAULT_LANDMARKS.map((lm) => lm.kind));
       expect(kinds).toEqual(
         new Set([
@@ -87,16 +94,110 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
           'astral_observatory',
           'moon_shrine',
           'dragon_colosseum',
+          'eiffel_tower',
+          'great_pyramid',
+          'great_wall',
+          'taj_mahal',
+          'roman_colosseum',
+          'statue_of_liberty',
+          'sydney_opera',
+          'ha_long_bay',
         ]),
       );
 
-      for (const lm of DEFAULT_LANDMARKS) {
+      for (let i = 0; i < DEFAULT_LANDMARKS.length; i++) {
+        const lm = DEFAULT_LANDMARKS[i]!;
         const distFromOrigin = Math.hypot(lm.x, lm.z);
         expect(distFromOrigin).toBeGreaterThanOrEqual(80);
         for (const shelter of DEFAULT_SHELTERS) {
           const distToShelter = Math.hypot(lm.x - shelter.x, lm.z - shelter.z);
           expect(distToShelter).toBeGreaterThanOrEqual(40);
         }
+        for (let j = i + 1; j < DEFAULT_LANDMARKS.length; j++) {
+          const other = DEFAULT_LANDMARKS[j]!;
+          const pairDist = Math.hypot(lm.x - other.x, lm.z - other.z);
+          expect(pairDist).toBeGreaterThanOrEqual(40);
+        }
+      }
+    });
+
+    it('preserves the 6 fantasy landmarks at indices 0..5 and adds 8 real-world wonders with rich Vietnamese metadata at indices 6..13', () => {
+      const fantasy = DEFAULT_LANDMARKS.slice(0, 6);
+      const realWonders = DEFAULT_LANDMARKS.slice(6);
+
+      expect(fantasy).toHaveLength(6);
+      expect(realWonders).toHaveLength(8);
+
+      for (const lm of fantasy) {
+        expect(lm.isRealWonder).toBe(false);
+        expect(lm.factShortVi?.length).toBeGreaterThan(10);
+        expect(lm.voiceAge6Vi?.length).toBeGreaterThan(10);
+        expect(lm.voiceAge9Vi?.length).toBeGreaterThan(10);
+      }
+
+      const expectedRealWonders = [
+        {
+          id: 'landmark-eiffel-tower',
+          kind: 'eiffel_tower',
+          countryVi: 'Pháp',
+          continentVi: 'Châu Âu',
+        },
+        {
+          id: 'landmark-great-pyramid',
+          kind: 'great_pyramid',
+          countryVi: 'Ai Cập',
+          continentVi: 'Châu Phi',
+        },
+        {
+          id: 'landmark-great-wall',
+          kind: 'great_wall',
+          countryVi: 'Trung Quốc',
+          continentVi: 'Châu Á',
+        },
+        { id: 'landmark-taj-mahal', kind: 'taj_mahal', countryVi: 'Ấn Độ', continentVi: 'Châu Á' },
+        {
+          id: 'landmark-roman-colosseum',
+          kind: 'roman_colosseum',
+          countryVi: 'Ý',
+          continentVi: 'Châu Âu',
+        },
+        {
+          id: 'landmark-statue-of-liberty',
+          kind: 'statue_of_liberty',
+          countryVi: 'Hoa Kỳ',
+          continentVi: 'Châu Mỹ',
+        },
+        {
+          id: 'landmark-sydney-opera',
+          kind: 'sydney_opera',
+          countryVi: 'Úc',
+          continentVi: 'Châu Đại Dương',
+        },
+        {
+          id: 'landmark-ha-long-bay',
+          kind: 'ha_long_bay',
+          countryVi: 'Việt Nam',
+          continentVi: 'Châu Á',
+        },
+      ];
+
+      expect(
+        realWonders.map((lm) => ({
+          id: lm.id,
+          kind: lm.kind,
+          countryVi: lm.countryVi,
+          continentVi: lm.continentVi,
+        })),
+      ).toEqual(expectedRealWonders);
+
+      for (const lm of realWonders) {
+        expect(lm.isRealWonder).toBe(true);
+        expect(lm.countryVi?.length).toBeGreaterThan(0);
+        expect(lm.continentVi?.length).toBeGreaterThan(0);
+        expect(lm.factShortVi?.length).toBeGreaterThan(15);
+        expect(lm.voiceAge6Vi?.length).toBeGreaterThan(15);
+        expect(lm.voiceAge9Vi?.length).toBeGreaterThan(25);
+        expect(lm.voiceAge6Vi).not.toBe(lm.voiceAge9Vi);
       }
     });
 
@@ -106,13 +207,75 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       expect(base[0]).not.toBe(DEFAULT_LANDMARKS[0]);
 
       const half = createInitialLandmarks(140);
+      expect(half).toHaveLength(14);
       expect(half[0]!.x).toBe(-41);
       expect(half[0]!.z).toBe(-31);
       expect(half[0]!.radius).toBeGreaterThanOrEqual(8);
+      expect(half[6]!.id).toBe('landmark-eiffel-tower');
+      expect(half[6]!.x).toBe(64);
 
       const larger = createInitialLandmarks(420);
       expect(larger[0]!.x).toBe(-123);
       expect(larger[0]!.z).toBe(-93);
+    });
+  });
+
+  describe('Landmark lookup and age-adapted Vietnamese narration helpers', () => {
+    it('finds landmarks by id across default and custom arrays and handles missing ids cleanly', () => {
+      const haLong = findLandmarkById('landmark-ha-long-bay');
+      expect(haLong).not.toBeNull();
+      expect(haLong!.kind).toBe('ha_long_bay');
+      expect(haLong!.countryVi).toBe('Việt Nam');
+
+      const scaled = createInitialLandmarks(140);
+      const scaledEiffel = findLandmarkById('landmark-eiffel-tower', scaled);
+      expect(scaledEiffel).not.toBeNull();
+      expect(scaledEiffel!.x).toBe(64);
+
+      expect(findLandmarkById(undefined)).toBeNull();
+      expect(findLandmarkById('')).toBeNull();
+      expect(findLandmarkById('landmark-does-not-exist')).toBeNull();
+    });
+
+    it('returns distinct age6 vs age9 narrations and gracefully falls back when optional fields are omitted', () => {
+      const eiffel = findLandmarkById('landmark-eiffel-tower')!;
+      const age6 = getLandmarkNarrationVi(eiffel, 'age6');
+      const age9 = getLandmarkNarrationVi(eiffel, 'age9');
+      expect(age6).toBe(eiffel.voiceAge6Vi);
+      expect(age9).toBe(eiffel.voiceAge9Vi);
+      expect(age6).not.toBe(age9);
+      expect(age9).toContain('xăng-ti-mét');
+
+      const haLong = findLandmarkById('landmark-ha-long-bay')!;
+      expect(getLandmarkNarrationVi(haLong, 'age6')).toContain('Vịnh Hạ Long');
+      expect(getLandmarkNarrationVi(haLong, 'age9')).toContain('UNESCO');
+
+      const factOnly: WorldLandmark = {
+        id: 'custom-fact',
+        kind: 'world_tree',
+        nameVi: 'Kỳ Quan Thử Nghiệm',
+        icon: '✨',
+        x: 100,
+        z: 100,
+        radius: 12,
+        colorHex: 0xffffff,
+        factShortVi: 'Sự thật ngắn gọn.',
+      };
+      expect(getLandmarkNarrationVi(factOnly, 'age6')).toBe('Sự thật ngắn gọn.');
+      expect(getLandmarkNarrationVi(factOnly, 'age9')).toBe('Sự thật ngắn gọn.');
+
+      const bare: WorldLandmark = {
+        id: 'custom-bare',
+        kind: 'world_tree',
+        nameVi: 'Kỳ Quan Tối Giản',
+        icon: '✨',
+        x: 100,
+        z: 100,
+        radius: 12,
+        colorHex: 0xffffff,
+      };
+      expect(getLandmarkNarrationVi(bare, 'age6')).toContain('Kỳ Quan Tối Giản');
+      expect(getLandmarkNarrationVi(bare, 'age9')).toContain('Kỳ Quan Tối Giản');
     });
   });
 
@@ -200,10 +363,118 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       expect(lmEv!.points).toBe(LANDMARK_DISCOVERY_SCORE);
       expect(lmEv!.messageVi).toContain('Đại Thụ Thế Giới');
 
-      // Re-stepping inside the already-discovered landmark gives no duplicate reward
-      const repeat = stepAdventure({ ...after, events: [] });
+      // Re-stepping inside the already-discovered landmark gives no duplicate reward or visit spam
+      const afterClean = { ...after, events: [] };
+      const repeat = stepAdventure(afterClean);
+      expect(repeat).toBe(afterClean);
       expect(repeat.score).toBe(after.score);
       expect(repeat.events).toHaveLength(0);
+    });
+
+    it('emits landmark_visit once on revisit with zero score/XP/RNG change, does not spam inside, and re-fires after exiting', () => {
+      const eiffel = findLandmarkById('landmark-eiffel-tower')!;
+      const base = startPlaying();
+      const firstEntry: GameState = {
+        ...base,
+        discoveredShelterIds: ['shelter-castle-center', 'shelter-crystal-east'],
+        adventureChapter: 1,
+        visitedRegionIds: ['royal_citadel', 'candy_highlands'] as readonly AdventureRegionId[],
+        currentRegionId: 'candy_highlands',
+        dashEnergy: 40,
+        butterflyCharge: 50,
+        score: 1000,
+        best: 1000,
+        xp: 2,
+        snake: [{ x: eiffel.x, z: eiffel.z }],
+        events: [],
+      };
+
+      // 1. First entry: emits landmark_discovered (NOT landmark_visit)
+      const discovered = stepAdventure(firstEntry);
+      expect(discovered.currentLandmarkId).toBe('landmark-eiffel-tower');
+      expect(discovered.discoveredLandmarkIds).toContain('landmark-eiffel-tower');
+      expect(discovered.events.filter((e) => e.kind === 'landmark_discovered')).toHaveLength(1);
+      expect(discovered.events.find((e) => e.kind === 'landmark_discovered')?.messageVi).toContain(
+        'Pháp',
+      );
+      expect(discovered.events.filter((e) => e.kind === 'landmark_visit')).toHaveLength(0);
+
+      // 2. Staying inside hits zero-allocation fast path (no spam)
+      const stayingClean = { ...discovered, events: [] };
+      const stillInside = stepAdventure(stayingClean);
+      expect(stillInside).toBe(stayingClean);
+      expect(stillInside.events).toHaveLength(0);
+
+      // 3. Exiting clears currentLandmarkId with zero events & zero score/XP/RNG change
+      const outsidePos = { x: eiffel.x + eiffel.radius + 10, z: eiffel.z };
+      const exited = stepAdventure({
+        ...stayingClean,
+        snake: [outsidePos],
+      });
+      expect(exited.currentLandmarkId).toBeNull();
+      expect(exited.events).toHaveLength(0);
+      expect(exited.score).toBe(discovered.score);
+      expect(exited.xp).toBe(discovered.xp);
+      expect(exited.rng).toEqual(discovered.rng);
+
+      // 4. Re-entering emits landmark_visit once with zero score/XP/dash/butterfly/RNG change
+      const beforeRevisit: GameState = {
+        ...exited,
+        dashEnergy: 30,
+        butterflyCharge: 40,
+        snake: [{ x: eiffel.x + 2, z: eiffel.z - 2 }],
+        events: [],
+      };
+      const revisited = stepAdventure(beforeRevisit);
+      expect(revisited.currentLandmarkId).toBe('landmark-eiffel-tower');
+      expect(revisited.score).toBe(beforeRevisit.score);
+      expect(revisited.xp).toBe(beforeRevisit.xp);
+      expect(revisited.level).toBe(beforeRevisit.level);
+      expect(revisited.dashEnergy).toBe(30);
+      expect(revisited.butterflyCharge).toBe(40);
+      expect(revisited.rng).toEqual(beforeRevisit.rng);
+
+      const visitEvents = revisited.events.filter((e) => e.kind === 'landmark_visit');
+      expect(visitEvents).toHaveLength(1);
+      expect(visitEvents[0]!.landmarkId).toBe('landmark-eiffel-tower');
+      expect(visitEvents[0]!.cell).toEqual({ x: eiffel.x + 2, z: eiffel.z - 2 });
+      expect(visitEvents[0]!.messageVi).toContain('Tháp Eiffel');
+      expect(visitEvents[0]!.messageVi).toContain('Pháp');
+      expect(revisited.events.filter((e) => e.kind === 'landmark_discovered')).toHaveLength(0);
+
+      // 5. Staying inside after revisit does NOT spam
+      const revisitedClean = { ...revisited, events: [] };
+      const stayAgain = stepAdventure(revisitedClean);
+      expect(stayAgain).toBe(revisitedClean);
+      expect(stayAgain.events).toHaveLength(0);
+
+      // 6. Exiting and re-entering a second time fires landmark_visit again
+      const exitedAgain = stepAdventure({ ...revisitedClean, snake: [outsidePos] });
+      expect(exitedAgain.currentLandmarkId).toBeNull();
+      const revisitedTwice = stepAdventure({
+        ...exitedAgain,
+        snake: [{ x: eiffel.x, z: eiffel.z }],
+        events: [],
+      });
+      expect(revisitedTwice.currentLandmarkId).toBe('landmark-eiffel-tower');
+      expect(revisitedTwice.events.filter((e) => e.kind === 'landmark_visit')).toHaveLength(1);
+      expect(revisitedTwice.score).toBe(beforeRevisit.score);
+
+      // 7. Fantasy landmark revisit also emits landmark_visit cleanly without country parentheses
+      const worldTree = findLandmarkById('landmark-world-tree')!;
+      const fantasyRevisit = stepAdventure({
+        ...exitedAgain,
+        discoveredLandmarkIds: ['landmark-world-tree'],
+        visitedRegionIds: ['royal_citadel', 'mushroom_woods'],
+        currentRegionId: 'mushroom_woods',
+        currentLandmarkId: null,
+        snake: [{ x: worldTree.x, z: worldTree.z }],
+        events: [],
+      });
+      const fantasyEv = fantasyRevisit.events.find((e) => e.kind === 'landmark_visit');
+      expect(fantasyEv).toBeDefined();
+      expect(fantasyEv!.landmarkId).toBe('landmark-world-tree');
+      expect(fantasyEv!.messageVi).toContain('Đại Thụ Thế Giới');
     });
 
     it('levels up and refreshes leaderboard when landmark XP crosses level threshold', () => {
@@ -273,7 +544,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
   });
 
   describe('Adventure Compass (findNearestUndiscoveredWonder)', () => {
-    it('finds nearest undiscovered landmark or shelter and returns null when all 17 are discovered', () => {
+    it('finds nearest undiscovered landmark or shelter and returns null when all 25 are discovered', () => {
       const s = startPlaying();
       // At (0, -10), Moon Shrine (0, -92) is distance 82, closer than any outer shelter
       const fromCenter = findNearestUndiscoveredWonder({ x: 0, z: -10 }, s);
@@ -291,7 +562,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       expect(nearEast!.icon).toBe('💎');
       expect(nearEast!.distance).toBeCloseTo(10, 5);
 
-      // All 11 shelters + 6 landmarks discovered -> null
+      // All 11 shelters + 14 landmarks discovered -> null
       const completed = findNearestUndiscoveredWonder(
         { x: 0, z: 0 },
         {
@@ -344,7 +615,11 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
     });
 
     it('maps world coordinates deterministically via getClimateAt consistent with getRegionAt', () => {
-      const samples: Array<{ pos: { x: number; z: number }; regionId: AdventureRegionId; climateId: BiomeClimateId }> = [
+      const samples: Array<{
+        pos: { x: number; z: number };
+        regionId: AdventureRegionId;
+        climateId: BiomeClimateId;
+      }> = [
         { pos: { x: 0, z: 0 }, regionId: 'royal_citadel', climateId: 'temperate_sunny' },
         { pos: { x: 0, z: -160 }, regionId: 'mushroom_woods', climateId: 'misty_rainforest' },
         { pos: { x: -120, z: -180 }, regionId: 'blossom_valley', climateId: 'spring_blossom' },

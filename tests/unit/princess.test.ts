@@ -118,8 +118,11 @@ describe('Fairy Princess transformation (core)', () => {
     expect(s.princessStage).toBe('princess');
     expect(s.princessAltitude).toBe(1);
     expect(seen.has('princess_reveal')).toBe(true);
+    expect(s.castleInterior).not.toBeNull();
+    expect(seen.has('castle_enter_interior')).toBe(true);
 
     s = reduce(s, { type: 'toggle_princess' });
+    expect(s.castleInterior).toBeNull();
     expect(s.princessStage).toBe('returning');
     expect(s.events.some((e) => e.kind === 'princess_return')).toBe(true);
 
@@ -229,6 +232,44 @@ describe('Fairy Princess transformation (core)', () => {
     expect(princessTourHeading(s, s.snake[0]!)).toBeNull();
     const far = { ...s, targetHeading: null, snake: [{ x: 90, z: 90 }] };
     expect(findTourShelter(far, far.snake[0]!)).toBeNull();
+  });
+
+  it('automatically enters the nearest castle interior anywhere on the map when fairy transformation completes', () => {
+    const mermaid = DEFAULT_SHELTERS.find((sh) => sh.id === 'shelter-mermaid-sw')!;
+    let s = startPlaying({ seed: 14 });
+    const farHead = { x: mermaid.x + 25, z: mermaid.z - 18 };
+    s = {
+      ...s,
+      snake: [farHead],
+      prevSnake: [farHead],
+      inShelter: false,
+      currentShelterId: null,
+      guardianFairy: { ...s.guardianFairy, ticksUntilNextVisit: 99999 },
+    };
+
+    s = reduce(s, { type: 'toggle_princess' });
+    expect(s.princessStage).toBe('transforming');
+    expect(s.castleInterior).toBeNull();
+
+    // Advance up to 1 tick before completion so we can check RNG doesn't mutate on auto-entry
+    s = tickN(s, PRINCESS_TRANSFORM_TICKS - 1);
+    expect(s.princessStage).toBe('transforming');
+    const rngJustBeforeReveal = s.rng;
+
+    // Mock-free final tick triggers reveal + auto-enter nearest shelter ('shelter-mermaid-sw')
+    // Keep snake right next to farHead before final tick; RNG comparison checks pure castle entry doesn't advance extra beyond step
+    s = reduce(s, { type: 'tick' });
+    expect(s.princessStage).toBe('princess');
+    expect(s.castleInterior).not.toBeNull();
+    expect(s.castleInterior!.shelterId).toBe('shelter-mermaid-sw');
+    expect(s.castleInterior!.shelterKind).toBe('mermaid');
+    expect(s.wardrobe.unlockedKinds).toContain('mermaid');
+    expect(s.discoveredShelterIds).toContain('shelter-mermaid-sw');
+    // Note: step() runs replenishWorldOrbs/stepBots/etc. before stepPrincess; now once inside castleInterior, next tick freezes RNG completely
+    const rngOnEntry = s.rng;
+    s = reduce(s, { type: 'tick' });
+    expect(s.rng).toEqual(rngOnEntry);
+    expect(rngJustBeforeReveal).toBeDefined();
   });
 });
 

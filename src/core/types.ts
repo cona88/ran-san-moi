@@ -191,7 +191,15 @@ export type LandmarkKind =
   | 'crystal_falls'
   | 'astral_observatory'
   | 'moon_shrine'
-  | 'dragon_colosseum';
+  | 'dragon_colosseum'
+  | 'eiffel_tower'
+  | 'great_pyramid'
+  | 'great_wall'
+  | 'taj_mahal'
+  | 'roman_colosseum'
+  | 'statue_of_liberty'
+  | 'sydney_opera'
+  | 'ha_long_bay';
 
 export interface WorldLandmark {
   readonly id: string;
@@ -202,6 +210,12 @@ export interface WorldLandmark {
   readonly z: number;
   readonly radius: number;
   readonly colorHex: number;
+  readonly isRealWonder?: boolean;
+  readonly countryVi?: string;
+  readonly continentVi?: string;
+  readonly factShortVi?: string;
+  readonly voiceAge6Vi?: string;
+  readonly voiceAge9Vi?: string;
 }
 
 /** Fairy Princess transformation stages (snake ↔ beautiful flying fairy princess). */
@@ -486,6 +500,7 @@ export type GameEventKind =
   | 'player_hit_by_magic'
   | 'region_discovered'
   | 'landmark_discovered'
+  | 'landmark_visit'
   | 'chapter_complete'
   | 'castle_enter_interior'
   | 'castle_exit_interior'
@@ -616,6 +631,7 @@ export interface GameState {
   readonly discoveredShelterIds: readonly string[];
   readonly landmarks: readonly WorldLandmark[];
   readonly discoveredLandmarkIds: readonly string[];
+  readonly currentLandmarkId: string | null;
   readonly visitedRegionIds: readonly AdventureRegionId[];
   readonly currentRegionId: AdventureRegionId;
   readonly adventureChapter: number;

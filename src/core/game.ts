@@ -420,6 +420,7 @@ function freshBoard(
         ? state.landmarks
         : createInitialLandmarks(config.worldRadius),
     discoveredLandmarkIds: [],
+    currentLandmarkId: null,
     visitedRegionIds: ['royal_citadel'],
     currentRegionId: 'royal_citadel',
     adventureChapter: 0,
@@ -567,6 +568,7 @@ export function createInitialState(options: NewGameOptions = {}): GameState {
     discoveredShelterIds: ['shelter-castle-center'],
     landmarks: createInitialLandmarks(config.worldRadius),
     discoveredLandmarkIds: [],
+    currentLandmarkId: null,
     visitedRegionIds: ['royal_citadel'],
     currentRegionId: 'royal_citadel',
     adventureChapter: 0,
@@ -1224,37 +1226,50 @@ function step(state: GameState): GameState {
   working = maybeSpawnQuest(working, working.rng);
   working = stepFairyMagic(working);
   working = stepGuardianFairy(working, movedDist);
+  const prevPrincessStage = working.princessStage;
   working = stepPrincess(working, head);
+  if (
+    prevPrincessStage === 'transforming' &&
+    working.princessStage === 'princess' &&
+    working.castleInterior === null
+  ) {
+    working = enterCastle(working, undefined, {
+      nearestAnywhere: true,
+      preserveEvents: true,
+    });
+  }
   working = applyDifficultyMagicRecovery(working);
   working = stepSilkWebs(working);
   working = stepAdventure(working);
   working = syncSnakeLengthToLevel(working);
 
-  // 8b. Step Sky Monster Calamity Event & Calamity Strike
-  const monsterRes = stepMonsterEvent(
-    working.monsterEvent,
-    config,
-    currentHead,
-    working.shelters,
-    working.inShelter,
-  );
-  if (monsterRes.eventDrafts.length > 0) {
-    const ev = appendEvents(working.events, working.eventSeq, monsterRes.eventDrafts);
-    working = { ...working, events: ev.events, eventSeq: ev.eventSeq };
-  }
-  working = { ...working, monsterEvent: monsterRes.nextEvent };
+  if (working.castleInterior === null) {
+    // 8b. Step Sky Monster Calamity Event & Calamity Strike
+    const monsterRes = stepMonsterEvent(
+      working.monsterEvent,
+      config,
+      currentHead,
+      working.shelters,
+      working.inShelter,
+    );
+    if (monsterRes.eventDrafts.length > 0) {
+      const ev = appendEvents(working.events, working.eventSeq, monsterRes.eventDrafts);
+      working = { ...working, events: ev.events, eventSeq: ev.eventSeq };
+    }
+    working = { ...working, monsterEvent: monsterRes.nextEvent };
 
-  if (monsterRes.strikeTriggered) {
-    working = resolveMonsterCalamityStrike({ state: working, config });
+    if (monsterRes.strikeTriggered) {
+      working = resolveMonsterCalamityStrike({ state: working, config });
+      if (working.phase === 'gameover') {
+        return working;
+      }
+    }
+
+    // 8c. Step Slow-Moving Roaming Monsters
+    working = stepRoamingMonsters(working);
     if (working.phase === 'gameover') {
       return working;
     }
-  }
-
-  // 8c. Step Slow-Moving Roaming Monsters
-  working = stepRoamingMonsters(working);
-  if (working.phase === 'gameover') {
-    return working;
   }
 
   const food = nearestOrbPos(working.orbs, currentHead, working.bots);
@@ -1617,7 +1632,10 @@ export function reduce(state: GameState, action: GameAction): GameState {
       return setButterflyHold(state, action.active);
 
     case 'toggle_princess':
-      return state.castleInterior !== null ? state : togglePrincess(state);
+      if (state.castleInterior !== null) {
+        return state.princessStage === 'princess' ? togglePrincess(exitCastle(state)) : state;
+      }
+      return togglePrincess(state);
 
     case 'enter_castle':
       return enterCastle(state, action.shelterId);

@@ -293,9 +293,11 @@ export {
   CHAPTER_XP_REWARD,
   createInitialLandmarks,
   DEFAULT_LANDMARKS,
+  findLandmarkById,
   findNearestUndiscoveredWonder,
   getClimateAt,
   getClimateForRegion,
+  getLandmarkNarrationVi,
   getRegionAt,
   LANDMARK_BUTTERFLY_CHARGE_BONUS,
   LANDMARK_DISCOVERY_SCORE,
@@ -325,4 +327,5 @@ export {
   steerCastleInterior,
   stepCastleInterior,
   turnCastleInterior,
+  type EnterCastleOptions,
 } from './castleInterior';
