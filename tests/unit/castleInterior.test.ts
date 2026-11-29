@@ -6,11 +6,13 @@ import {
   createInitialState,
   DEFAULT_SHELTERS,
   detectInteriorZone,
+  getAdjacentSignatureShelterId,
   INTERIOR_BOUNDS,
   INTERIOR_DASH_SPEED,
   INTERIOR_SPOTS,
   INTERIOR_WALK_SPEED,
   reduce,
+  SIGNATURE_PALACE_SHELTER_IDS,
   type GameState,
   type ShelterKind,
 } from '../../src/core';
@@ -380,5 +382,23 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
     expect(s.castleInterior?.shelterKind).toBe('candy');
     expect(s.wardrobe.unlockedKinds).toEqual(['castle', 'candy']);
     expect(s.wardrobe.visitedInteriorIds).toEqual(['shelter-castle-center', 'shelter-candy-ne']);
+  });
+
+  it('cycles smoothly across all 7 distinct signature palaces via getAdjacentSignatureShelterId', () => {
+    expect(SIGNATURE_PALACE_SHELTER_IDS).toHaveLength(7);
+    const seenKinds: ShelterKind[] = [];
+    let curKind: ShelterKind = 'castle';
+    for (let i = 0; i < 7; i++) {
+      const nextId = getAdjacentSignatureShelterId(DEFAULT_SHELTERS, curKind, 1);
+      expect(nextId).not.toBeNull();
+      const target = DEFAULT_SHELTERS.find((s) => s.id === nextId)!;
+      seenKinds.push(target.kind);
+      curKind = target.kind;
+    }
+    expect(new Set(seenKinds).size).toBe(7);
+    expect(curKind).toBe('castle');
+    expect(getAdjacentSignatureShelterId(DEFAULT_SHELTERS, 'castle', -1)).toBe(
+      'shelter-mushroom-north',
+    );
   });
 });

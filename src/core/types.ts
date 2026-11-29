@@ -652,6 +652,7 @@ export interface GameState {
   readonly princessTourLaps: number;
   readonly castleInterior: CastleInteriorState | null;
   readonly wardrobe: RoyalWardrobeState;
+  readonly lastExitedShelterId?: string | null;
 }
 
 export type GameAction =

@@ -31,6 +31,26 @@ export const FURNITURE_ZONE_RADIUS = 4.2;
 
 export const INTERIOR_BOUNDS = { halfW: 20, halfD: 23 } as const;
 
+export const SIGNATURE_PALACE_KINDS: readonly ShelterKind[] = [
+  'castle',
+  'mermaid',
+  'candy',
+  'blossom',
+  'crystal',
+  'starlight',
+  'mushroom',
+] as const;
+
+export const SIGNATURE_PALACE_SHELTER_IDS: readonly string[] = [
+  'shelter-castle-center',
+  'shelter-mermaid-sw',
+  'shelter-candy-ne',
+  'shelter-blossom-nw',
+  'shelter-crystal-east',
+  'shelter-starlight-se',
+  'shelter-mushroom-north',
+] as const;
+
 export const INTERIOR_SPOTS = {
   exitGate: { x: 0, z: 21.5 },
   outfitPedestal: { x: -9, z: -12.5 },
@@ -273,33 +293,81 @@ export function detectInteriorZone(pos: Vec2): CastleInteriorZone | null {
 export interface EnterCastleOptions {
   readonly nearestAnywhere?: boolean;
   readonly preserveEvents?: boolean;
+  readonly autoAdvanceVisited?: boolean;
+}
+
+/** Find the signature shelter ID of the next/previous distinct `ShelterKind` theme. */
+export function getAdjacentSignatureShelterId(
+  shelters: readonly ShelterHouse[],
+  currentKind: ShelterKind,
+  delta: -1 | 1,
+): string | null {
+  if (shelters.length === 0) return null;
+  const curIdx = SIGNATURE_PALACE_KINDS.indexOf(currentKind);
+  const startIdx = curIdx >= 0 ? curIdx : 0;
+  for (let step = 1; step <= SIGNATURE_PALACE_KINDS.length; step++) {
+    const idx =
+      (startIdx + delta * step + SIGNATURE_PALACE_KINDS.length * 2) % SIGNATURE_PALACE_KINDS.length;
+    const targetId = SIGNATURE_PALACE_SHELTER_IDS[idx];
+    const targetKind = SIGNATURE_PALACE_KINDS[idx];
+    const match =
+      (targetId ? shelters.find((s) => s.id === targetId) : undefined) ??
+      shelters.find((s) => s.kind === targetKind);
+    if (match) return match.id;
+  }
+  return shelters[0]?.id ?? null;
+}
+
+function findNextSignatureShelter(state: GameState, currentNearest: ShelterHouse): ShelterHouse {
+  const visited = state.wardrobe?.visitedInteriorIds ?? [];
+  for (let i = 0; i < SIGNATURE_PALACE_SHELTER_IDS.length; i++) {
+    const id = SIGNATURE_PALACE_SHELTER_IDS[i]!;
+    if (!visited.includes(id)) {
+      const candidate = state.shelters.find((s) => s.id === id);
+      if (candidate) return candidate;
+    }
+  }
+  const nextId = getAdjacentSignatureShelterId(state.shelters, currentNearest.kind, 1);
+  return (nextId ? state.shelters.find((s) => s.id === nextId) : undefined) ?? currentNearest;
 }
 
 function resolveTargetShelter(
   state: GameState,
   shelterId?: string,
   nearestAnywhere = false,
+  autoAdvanceVisited = false,
 ): ShelterHouse | null {
   if (shelterId !== undefined) {
     return state.shelters.find((s) => s.id === shelterId) ?? null;
   }
+  let nearest: ShelterHouse | null = null;
   if (state.inShelter && state.currentShelterId !== null) {
-    const active = state.shelters.find((s) => s.id === state.currentShelterId);
-    if (active) return active;
+    nearest = state.shelters.find((s) => s.id === state.currentShelterId) ?? null;
   }
-  const head = state.snake[0];
-  if (!head) return nearestAnywhere ? (state.shelters[0] ?? null) : null;
-  let best: ShelterHouse | null = null;
-  let bestDist = Infinity;
-  for (let i = 0; i < state.shelters.length; i++) {
-    const s = state.shelters[i]!;
-    const d = Math.hypot(head.x - s.x, head.z - s.z);
-    if ((nearestAnywhere || d <= s.radius + 3) && d < bestDist) {
-      bestDist = d;
-      best = s;
+  if (!nearest) {
+    const head = state.snake[0];
+    if (!head) {
+      nearest = nearestAnywhere ? (state.shelters[0] ?? null) : null;
+    } else {
+      let bestDist = Infinity;
+      for (let i = 0; i < state.shelters.length; i++) {
+        const s = state.shelters[i]!;
+        const d = Math.hypot(head.x - s.x, head.z - s.z);
+        if ((nearestAnywhere || d <= s.radius + 3) && d < bestDist) {
+          bestDist = d;
+          nearest = s;
+        }
+      }
     }
   }
-  return best;
+  if (autoAdvanceVisited && nearest) {
+    const visited = state.wardrobe?.visitedInteriorIds ?? [];
+    const lastVisitedId = visited.length > 0 ? visited[visited.length - 1] : null;
+    if (visited.includes(nearest.id) && nearest.id === lastVisitedId) {
+      return findNextSignatureShelter(state, nearest);
+    }
+  }
+  return nearest;
 }
 
 function itemLabelForSlot(slot: CastleCosmeticSlot, set: CastleRoyalSet): string {
@@ -357,7 +425,12 @@ export function enterCastle(
   ) {
     return state;
   }
-  const shelter = resolveTargetShelter(state, shelterId, options?.nearestAnywhere ?? false);
+  const shelter = resolveTargetShelter(
+    state,
+    shelterId,
+    options?.nearestAnywhere ?? false,
+    options?.autoAdvanceVisited ?? false,
+  );
   if (!shelter) return state;
 
   const prevWardrobe = state.wardrobe ?? createInitialWardrobe();
@@ -454,6 +527,7 @@ export function enterCastle(
     isDashing: false,
     targetHeading: null,
     castleInterior,
+    lastExitedShelterId: null,
     wardrobe: nextWardrobe,
     discoveredShelterIds,
     score,
@@ -498,6 +572,7 @@ export function exitCastle(state: GameState): GameState {
   return {
     ...state,
     castleInterior: null,
+    lastExitedShelterId: ci.shelterId,
     snake: nextSnake,
     prevSnake,
     heading: exitHeading,

@@ -38,6 +38,7 @@ export interface GameUICallbacks {
   onEnterCastle?(): void;
   onExitCastle?(): void;
   onSwitchCastle?(delta: -1 | 1): void;
+  onSelectCastle?(shelterId: string): void;
   onEquipCastleItem?(slot: CastleCosmeticSlot, kind: ShelterKind | null): void;
 }
 

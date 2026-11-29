@@ -444,6 +444,7 @@ function freshBoard(
     princessTourLaps: 0,
     castleInterior: null,
     wardrobe: createInitialWardrobe(),
+    lastExitedShelterId: null,
   });
 }
 
@@ -589,6 +590,7 @@ export function createInitialState(options: NewGameOptions = {}): GameState {
     princessTourLaps: 0,
     castleInterior: null,
     wardrobe: createInitialWardrobe(),
+    lastExitedShelterId: null,
   });
 }
 
@@ -1236,7 +1238,29 @@ function step(state: GameState): GameState {
     working = enterCastle(working, undefined, {
       nearestAnywhere: true,
       preserveEvents: true,
+      autoAdvanceVisited: true,
     });
+  }
+  if (
+    (working.lastExitedShelterId ?? null) !== null &&
+    (!working.inShelter || working.princessStage !== 'princess')
+  ) {
+    working = { ...working, lastExitedShelterId: null };
+  }
+  if (
+    working.princessStage === 'princess' &&
+    working.castleInterior === null &&
+    working.targetHeading !== null
+  ) {
+    const exitedId = working.lastExitedShelterId ?? null;
+    for (let i = 0; i < working.shelters.length; i++) {
+      const s = working.shelters[i]!;
+      if (s.id === exitedId) continue;
+      if (Math.hypot(currentHead.x - s.x, currentHead.z - s.z) <= s.radius * 0.55) {
+        working = enterCastle(working, s.id, { preserveEvents: true });
+        break;
+      }
+    }
   }
   working = applyDifficultyMagicRecovery(working);
   working = stepSilkWebs(working);

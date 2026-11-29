@@ -27,6 +27,7 @@ import {
   createInitialState,
   euclideanDistance,
   findLandmarkById,
+  getAdjacentSignatureShelterId,
   normalizeAngle,
   powerFormForSkin,
   reduce,
@@ -263,12 +264,20 @@ function bootstrap(): void {
     morphNext() {
       sound.unlock();
       if (state.phase !== 'playing') return;
+      if (state.castleInterior !== null) {
+        switchCastle(1);
+        return;
+      }
       dispatch({ type: 'morph', delta: 1 });
       ui.flashControlFeedback('morph', state.form);
     },
     morphPrev() {
       sound.unlock();
       if (state.phase !== 'playing') return;
+      if (state.castleInterior !== null) {
+        switchCastle(-1);
+        return;
+      }
       dispatch({ type: 'morph', delta: -1 });
       ui.flashControlFeedback('morph', state.form);
     },
@@ -299,10 +308,18 @@ function bootstrap(): void {
     },
     castFairySkill(skill: FairySkillKind) {
       sound.unlock();
-      if (state.phase === 'playing') {
-        dispatch({ type: 'cast_fairy_skill', skill });
-        ui.flashControlFeedback('skill', skill);
+      if (state.phase !== 'playing') return;
+      if (state.castleInterior !== null) {
+        if (skill === 'flower') {
+          const kind = state.castleInterior.shelterKind;
+          dispatch({ type: 'equip_castle_item', slot: 'outfit', kind });
+          dispatch({ type: 'equip_castle_item', slot: 'makeup', kind });
+          dispatch({ type: 'equip_castle_item', slot: 'weapon', kind });
+        }
+        return;
       }
+      dispatch({ type: 'cast_fairy_skill', skill });
+      ui.flashControlFeedback('skill', skill);
     },
     setButterflyHold(active: boolean) {
       if (active) sound.unlock();
@@ -337,6 +354,18 @@ function bootstrap(): void {
     cameraLook(nx: number, ny: number) {
       renderer.setCameraLook(nx, ny);
     },
+  };
+
+  const switchCastle = (delta: -1 | 1): void => {
+    if (state.phase !== 'playing' || state.castleInterior === null) return;
+    const nextId = getAdjacentSignatureShelterId(
+      state.shelters,
+      state.castleInterior.shelterKind,
+      delta,
+    );
+    if (nextId) {
+      dispatch({ type: 'enter_castle', shelterId: nextId });
+    }
   };
 
   const togglePanoramicVista = (): boolean => {
@@ -459,15 +488,12 @@ function bootstrap(): void {
     },
     onSwitchCastle(delta: -1 | 1) {
       sound.unlock();
-      if (state.phase !== 'playing' || state.castleInterior === null) return;
-      const shelters = state.shelters;
-      if (shelters.length === 0) return;
-      const curIdx = shelters.findIndex((s) => s.id === state.castleInterior?.shelterId);
-      const nextIdx = ((curIdx >= 0 ? curIdx : 0) + delta + shelters.length) % shelters.length;
-      const target = shelters[nextIdx];
-      if (target) {
-        dispatch({ type: 'enter_castle', shelterId: target.id });
-      }
+      switchCastle(delta);
+    },
+    onSelectCastle(shelterId: string) {
+      sound.unlock();
+      if (state.phase !== 'playing') return;
+      dispatch({ type: 'enter_castle', shelterId });
     },
     onEquipCastleItem(slot: CastleCosmeticSlot, kind: ShelterKind | null) {
       sound.unlock();

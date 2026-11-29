@@ -48,6 +48,21 @@ const SLOT_META: Readonly<
   },
 };
 
+const PALACE_QUICK_TABS: ReadonlyArray<{
+  readonly kind: ShelterKind;
+  readonly shelterId: string;
+  readonly emoji: string;
+  readonly shortVi: string;
+}> = [
+  { kind: 'castle', shelterId: 'shelter-castle-center', emoji: '🏰', shortVi: 'Vàng' },
+  { kind: 'mermaid', shelterId: 'shelter-mermaid-sw', emoji: '🧜‍♀️', shortVi: 'Tiên Cá' },
+  { kind: 'candy', shelterId: 'shelter-candy-ne', emoji: '🍭', shortVi: 'Kẹo' },
+  { kind: 'blossom', shelterId: 'shelter-blossom-nw', emoji: '🌸', shortVi: 'Anh Đào' },
+  { kind: 'crystal', shelterId: 'shelter-crystal-east', emoji: '💎', shortVi: 'Pha Lê' },
+  { kind: 'starlight', shelterId: 'shelter-starlight-se', emoji: '⭐', shortVi: 'Tinh Tú' },
+  { kind: 'mushroom', shelterId: 'shelter-mushroom-north', emoji: '🍄', shortVi: 'Rừng Nấm' },
+];
+
 function zonePromptVi(zone: CastleInteriorZone | null): string {
   switch (zone) {
     case 'vanity':
@@ -65,7 +80,7 @@ function zonePromptVi(zone: CastleInteriorZone | null): string {
     case 'exit':
       return '🚪 Cổng Ánh Sáng • Bước qua hoặc bấm R / ○ để ra Vương Quốc!';
     default:
-      return '✨ Chạm bục trưng bày hoặc chọn bên dưới để mặc thử!';
+      return '✨ Bấm 7 lâu đài phía trên (hoặc △ / E) để đổi cung điện • □ mặc cả bộ!';
   }
 }
 
@@ -134,6 +149,10 @@ export class CastleInteriorUI {
   private readonly headerEl: HTMLElement;
   private readonly collectorBadgeEl: HTMLElement;
   private readonly exitBtnEl: HTMLButtonElement;
+  private readonly palaceTabBtns: ReadonlyArray<{
+    readonly kind: ShelterKind;
+    readonly btnEl: HTMLButtonElement;
+  }>;
   private readonly prevCastleBtnEl: HTMLButtonElement;
   private readonly nextCastleBtnEl: HTMLButtonElement;
   private readonly titleEl: HTMLElement;
@@ -201,13 +220,39 @@ export class CastleInteriorUI {
       this.collectorBadgeEl,
       this.exitBtnEl,
     );
+    this.palaceTabBtns = PALACE_QUICK_TABS.map((tab) => {
+      const btnEl = el('button', {
+        className: 'castle-palace-tab',
+        type: 'button',
+        title: `Tham quan ${CASTLE_ROYAL_SETS[tab.kind].themeTitleVi}`,
+        ariaLabel: `Tham quan ${CASTLE_ROYAL_SETS[tab.kind].themeTitleVi}`,
+      });
+      btnEl.dataset.palaceKind = tab.kind;
+      btnEl.textContent = `${tab.emoji} ${tab.shortVi}`;
+      btnEl.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.callbacks.onSelectCastle?.(tab.shelterId);
+      });
+      return { kind: tab.kind, btnEl };
+    });
+    const palaceTabsEl = el(
+      'div',
+      {
+        id: 'castle-palace-tabs',
+        className: 'castle-palace-tabs',
+        ariaLabel: 'Chọn nhanh 7 Lâu Đài Hoàng Gia',
+      },
+      ...this.palaceTabBtns.map((t) => t.btnEl),
+    );
+    palaceTabsEl.setAttribute('role', 'tablist');
+
     this.titleEl = el('div', { className: 'castle-header-title', text: '' });
     this.prevCastleBtnEl = el('button', {
       id: 'prev-castle-btn',
       className: 'castle-switch-btn',
       type: 'button',
-      text: '‹',
-      title: 'Tham quan lâu đài trước',
+      text: '‹ Trước (Q)',
+      title: 'Tham quan lâu đài trước (Phím Q)',
       ariaLabel: 'Tham quan lâu đài trước',
     });
     this.prevCastleBtnEl.addEventListener('click', (ev) => {
@@ -218,8 +263,8 @@ export class CastleInteriorUI {
       id: 'next-castle-btn',
       className: 'castle-switch-btn',
       type: 'button',
-      text: '›',
-      title: 'Tham quan lâu đài tiếp theo',
+      text: 'Tiếp (△/E) ›',
+      title: 'Tham quan lâu đài tiếp theo (Phím E hoặc nút △ trên DualSense)',
       ariaLabel: 'Tham quan lâu đài tiếp theo',
     });
     this.nextCastleBtnEl.addEventListener('click', (ev) => {
@@ -240,6 +285,7 @@ export class CastleInteriorUI {
       'div',
       { id: 'castle-interior-header', className: 'castle-interior-header' },
       topRow,
+      palaceTabsEl,
       titleNavRow,
       this.subtitleEl,
       this.zonePromptEl,
@@ -334,6 +380,14 @@ export class CastleInteriorUI {
     this.subtitleEl.textContent = royalSet.interiorSubtitleVi;
     this.zonePromptEl.textContent = zonePromptVi(interior.nearZone);
     this.collectorBadgeEl.textContent = `🏛️ Đã thăm ${visitedCount}/${totalShelters} Lâu Đài`;
+
+    for (const tab of this.palaceTabBtns) {
+      const isActive = tab.kind === interior.shelterKind;
+      const isVisited = wardrobe.unlockedKinds.includes(tab.kind);
+      tab.btnEl.classList.toggle('is-active', isActive);
+      tab.btnEl.classList.toggle('is-visited', isVisited);
+      tab.btnEl.setAttribute('aria-selected', String(isActive));
+    }
 
     const kinds: ShelterKind[] = [interior.shelterKind];
     for (const k of wardrobe.unlockedKinds) {

@@ -271,6 +271,40 @@ describe('Fairy Princess transformation (core)', () => {
     expect(s.rng).toEqual(rngOnEntry);
     expect(rngJustBeforeReveal).toBeDefined();
   });
+
+  it('auto-advances to the next unvisited signature palace when transforming again at center, and auto-enters other castles when flying into them', () => {
+    let s = startPlaying({ seed: 15 });
+    // First transformation at (0, 0) enters shelter-castle-center
+    s = reduce(s, { type: 'toggle_princess' });
+    s = tickN(s, PRINCESS_TRANSFORM_TICKS);
+    expect(s.castleInterior?.shelterId).toBe('shelter-castle-center');
+
+    // Return to snake & wait cooldown at center
+    s = reduce(s, { type: 'toggle_princess' });
+    s = tickN(s, PRINCESS_RETURN_TICKS + PRINCESS_COOLDOWN_TICKS);
+    expect(s.princessStage).toBe('snake');
+    expect(s.princessCooldownTicks).toBe(0);
+
+    // Second transformation at (0, 0) auto-advances to next unvisited signature palace ('shelter-mermaid-sw')
+    s = reduce(s, { type: 'toggle_princess' });
+    s = tickN(s, PRINCESS_TRANSFORM_TICKS);
+    expect(s.princessStage).toBe('princess');
+    expect(s.castleInterior?.shelterId).toBe('shelter-mermaid-sw');
+
+    // Exit mermaid palace (stays flying outside as princess), then actively steer into Candy palace center -> auto-enters Candy palace
+    s = reduce(s, { type: 'exit_castle' });
+    expect(s.princessStage).toBe('princess');
+    expect(s.castleInterior).toBeNull();
+    const candy = DEFAULT_SHELTERS.find((sh) => sh.id === 'shelter-candy-ne')!;
+    s = {
+      ...s,
+      snake: [{ x: candy.x, z: candy.z }],
+      prevSnake: [{ x: candy.x - 1, z: candy.z }],
+      targetHeading: 0,
+    };
+    s = reduce(s, { type: 'tick' });
+    expect(s.castleInterior?.shelterId).toBe('shelter-candy-ne');
+  });
 });
 
 describe('Fairy Princess rendering & audio', () => {

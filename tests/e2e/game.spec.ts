@@ -3508,17 +3508,96 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: auto-enter castle on
     equippedWeapon: 'castle',
   });
 
-  // 3) Hop directly to next castle via #next-castle-btn and verify interior updates, then switch back via #prev-castle-btn
-  await page.locator('#next-castle-btn').click();
-  const switchedShelterId = await page.evaluate(() => {
-    type Bridge = {
-      getState: () => { castleInterior: { shelterId: string } | null };
+  // 3) Verify 7-Palace Quick-Picker Bar (#castle-palace-tabs), zero overlap inside Castle Interior HUD, click Mermaid tab, press KeyE for Candy, then return to Castle tab
+  const palaceTabs = page.locator('#castle-palace-tabs .castle-palace-tab');
+  await expect(palaceTabs).toHaveCount(7);
+
+  const interiorLayout = await page.evaluate(() => {
+    type Box = { name: string; left: number; top: number; right: number; bottom: number };
+    const readBox = (selector: string): Box | null => {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (!el || el.classList.contains('hidden')) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return { name: selector, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
     };
-    return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState().castleInterior
-      ?.shelterId;
+    const overlap = (a: Box, b: Box): boolean =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+
+    const boxes = [
+      '#hud-top .hud-left-col',
+      '#hud-top .hud-right-col',
+      '#castle-interior-header',
+      '#castle-boutique-bar',
+    ]
+      .map(readBox)
+      .filter((b): b is Box => b !== null);
+
+    const overlaps: string[] = [];
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        if (overlap(a, b)) overlaps.push(`${a.name} <-> ${b.name}`);
+      }
+    }
+    const outOfBounds = boxes
+      .filter((b) => b.left < 0 || b.top < 0 || b.right > 1280.5 || b.bottom > 800.5)
+      .map((b) => b.name);
+    const tabs = Array.from(
+      document.querySelectorAll<HTMLElement>('#castle-palace-tabs .castle-palace-tab'),
+    ).map((el) => Math.round(el.getBoundingClientRect().top));
+    return { overlaps, outOfBounds, tabRows: new Set(tabs).size };
   });
-  expect(switchedShelterId).not.toBe('shelter-castle-center');
-  await page.locator('#prev-castle-btn').click();
+  expect(interiorLayout.overlaps).toEqual([]);
+  expect(interiorLayout.outOfBounds).toEqual([]);
+  expect(interiorLayout.tabRows).toBe(1);
+
+  await page.locator('#castle-palace-tabs [data-palace-kind="mermaid"]').click();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          type Bridge = {
+            getState: () => { castleInterior: { shelterKind: string } | null };
+          };
+          return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState()
+            .castleInterior?.shelterKind;
+        }),
+      { timeout: 3000 },
+    )
+    .toBe('mermaid');
+
+  await page.keyboard.press('KeyE');
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          type Bridge = {
+            getState: () => { castleInterior: { shelterKind: string } | null };
+          };
+          return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState()
+            .castleInterior?.shelterKind;
+        }),
+      { timeout: 3000 },
+    )
+    .toBe('candy');
+
+  await page.locator('#castle-palace-tabs [data-palace-kind="castle"]').click();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          type Bridge = {
+            getState: () => { castleInterior: { shelterId: string } | null };
+          };
+          return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState()
+            .castleInterior?.shelterId;
+        }),
+      { timeout: 3000 },
+    )
+    .toBe('shelter-castle-center');
 
   // 4) Exit via #exit-castle-btn -> flying outside as Princess inside shelter: #enter-castle-btn visible & zero overlap across 11 HUD boxes
   await page.locator('#exit-castle-btn').click();
