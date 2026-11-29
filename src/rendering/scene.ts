@@ -1,24 +1,31 @@
 import {
+  ACESFilmicToneMapping,
   AmbientLight,
+  BackSide,
   Color,
   DirectionalLight,
   DynamicDrawUsage,
   Euler,
+  Float32BufferAttribute,
   Fog,
   HemisphereLight,
   InstancedMesh,
   Matrix4,
+  Mesh,
   MeshBasicMaterial,
-  NeutralToneMapping,
   OctahedronGeometry,
+  PCFShadowMap,
   PerspectiveCamera,
+  PMREMGenerator,
   PointLight,
   Quaternion,
   Scene,
+  SphereGeometry,
   SRGBColorSpace,
   Vector2,
   Vector3,
   WebGLRenderer,
+  type WebGLRenderTarget,
 } from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -29,8 +36,8 @@ import { cameraFitDistance } from './cameraFit';
 import { THEMES } from './palette';
 
 const FOV = 50;
-const FOG_NEAR = 125;
-const FOG_FAR = 860;
+const FOG_NEAR = 175;
+const FOG_FAR = 940;
 const CAMERA_FAR = 1550;
 const INTRO_ORBIT_RADIUS = 48;
 const INTRO_ORBIT_ELEV_RAD = (15 * Math.PI) / 180;
@@ -41,6 +48,14 @@ const DEFAULT_ADVENTURE_VISTA = 0.12;
 const MAX_LOOK_OFFSET = 4.2;
 const AMBIENT_PARTICLE_COUNT = 84;
 const SNAP_DISTANCE_SQ = 12 * 12;
+
+const SHADOW_MAP_SIZE = 2048;
+const SHADOW_FRUSTUM_HALF = 78;
+const SHADOW_TEXEL_SIZE = (SHADOW_FRUSTUM_HALF * 2) / SHADOW_MAP_SIZE;
+const SUN_OFFSET_X = -52;
+const SUN_OFFSET_Y = 68;
+const SUN_OFFSET_Z = 44;
+const SUN_DIR = new Vector3(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z).normalize();
 
 interface AmbientMote {
   readonly baseAngle: number;
@@ -67,81 +82,142 @@ interface ClimateLightingSpec {
 
 const CLIMATE_LIGHTING: Readonly<Record<AdventureRegionId, ClimateLightingSpec>> = {
   royal_citadel: {
-    dirTint: 0xffe49e,
-    dirIntensityMult: 1.06,
-    hemiSky: 0x9edbff,
-    hemiGround: 0x82b868,
+    // Crisp sunlit fairytale daylight with rich luminous sky-azure aerial perspective
+    dirTint: 0xffefc8,
+    dirIntensityMult: 1.04,
+    hemiSky: 0x76c8ff,
+    hemiGround: 0x569a52,
     hemiIntensity: 0.44,
-    fogTint: 0xf7e6be,
-    fogNearMult: 1.04,
-    fogFarMult: 1.05,
-    tintStrength: 0.46,
+    fogTint: 0x9cd2ff,
+    fogNearMult: 1.18,
+    fogFarMult: 1.24,
+    tintStrength: 0.72,
   },
   mushroom_woods: {
-    dirTint: 0x9cf0c8,
-    dirIntensityMult: 0.8,
-    hemiSky: 0x5cc4a2,
-    hemiGround: 0x2c6e49,
-    hemiIntensity: 0.5,
-    fogTint: 0x3b8a78,
-    fogNearMult: 0.6,
-    fogFarMult: 0.56,
-    tintStrength: 0.62,
+    // Enchanting bioluminescent valley with luminous emerald-aqua fairy mist
+    dirTint: 0xd8f8da,
+    dirIntensityMult: 0.92,
+    hemiSky: 0x5ecdb2,
+    hemiGround: 0x2c6b44,
+    hemiIntensity: 0.48,
+    fogTint: 0x66c8b4,
+    fogNearMult: 0.84,
+    fogFarMult: 0.82,
+    tintStrength: 0.72,
   },
   blossom_valley: {
-    dirTint: 0xffd2e5,
-    dirIntensityMult: 1.0,
-    hemiSky: 0xffd8ec,
-    hemiGround: 0x92cf7e,
-    hemiIntensity: 0.48,
-    fogTint: 0xf7cde0,
-    fogNearMult: 0.94,
-    fogFarMult: 0.92,
-    tintStrength: 0.54,
+    // Radiant spring sunlight with soft rosy-sakura storybook haze
+    dirTint: 0xffe8e6,
+    dirIntensityMult: 1.02,
+    hemiSky: 0xb2ceff,
+    hemiGround: 0x6ca864,
+    hemiIntensity: 0.46,
+    fogTint: 0xf4c2e4,
+    fogNearMult: 1.08,
+    fogFarMult: 1.12,
+    tintStrength: 0.7,
   },
   crystal_sanctum: {
-    dirTint: 0xcbeeff,
-    dirIntensityMult: 1.1,
-    hemiSky: 0xb8e6ff,
-    hemiGround: 0xd8f3ff,
-    hemiIntensity: 0.56,
-    fogTint: 0xbce6fa,
-    fogNearMult: 0.84,
-    fogFarMult: 0.78,
-    tintStrength: 0.6,
+    // Sparkling alpine brilliance with crisp icy sapphire-blue air & sculpted snow contrast
+    dirTint: 0xe8f6ff,
+    dirIntensityMult: 1.0,
+    hemiSky: 0x84ccff,
+    hemiGround: 0xa6d6f5,
+    hemiIntensity: 0.46,
+    fogTint: 0x9ed8ff,
+    fogNearMult: 1.04,
+    fogFarMult: 1.02,
+    tintStrength: 0.74,
   },
   mermaid_lagoon: {
-    dirTint: 0xd4f4ff,
-    dirIntensityMult: 1.08,
-    hemiSky: 0x7ae2ff,
-    hemiGround: 0x32cbb8,
-    hemiIntensity: 0.5,
-    fogTint: 0x9ae8f5,
-    fogNearMult: 1.0,
-    fogFarMult: 0.98,
-    tintStrength: 0.56,
+    // Sun-drenched Caribbean fantasy coast with radiant tropical aqua bounce
+    dirTint: 0xfff6dc,
+    dirIntensityMult: 1.04,
+    hemiSky: 0x56d4ff,
+    hemiGround: 0x32c4b8,
+    hemiIntensity: 0.46,
+    fogTint: 0x7ee2fa,
+    fogNearMult: 1.14,
+    fogFarMult: 1.18,
+    tintStrength: 0.72,
   },
   candy_highlands: {
-    dirTint: 0xffcc88,
-    dirIntensityMult: 1.05,
-    hemiSky: 0xffe2ad,
-    hemiGround: 0xd49a6a,
-    hemiIntensity: 0.46,
-    fogTint: 0xf7cfa0,
-    fogNearMult: 0.96,
-    fogFarMult: 0.94,
-    tintStrength: 0.56,
+    // Storybook golden-hour sunlight with warm golden-peach alpenglow haze
+    dirTint: 0xffd594,
+    dirIntensityMult: 1.02,
+    hemiSky: 0xffd2a4,
+    hemiGround: 0x9e7456,
+    hemiIntensity: 0.44,
+    fogTint: 0xfac09a,
+    fogNearMult: 1.08,
+    fogFarMult: 1.1,
+    tintStrength: 0.7,
   },
   starlight_peaks: {
-    dirTint: 0xbaa8ff,
-    dirIntensityMult: 0.84,
-    hemiSky: 0x7d74e8,
-    hemiGround: 0x454e88,
-    hemiIntensity: 0.48,
-    fogTint: 0x4d4c8c,
-    fogNearMult: 0.76,
-    fogFarMult: 0.7,
-    tintStrength: 0.62,
+    // Dreamy royal twilight with luminous starlight violet-aurora mist
+    dirTint: 0xc8d4ff,
+    dirIntensityMult: 0.92,
+    hemiSky: 0x828cff,
+    hemiGround: 0x454680,
+    hemiIntensity: 0.46,
+    fogTint: 0x8684e0,
+    fogNearMult: 0.96,
+    fogFarMult: 0.94,
+    tintStrength: 0.74,
+  },
+};
+
+interface SkyEnvPalette {
+  readonly zenith: number;
+  readonly midSky: number;
+  readonly horizon: number;
+  readonly ground: number;
+  readonly nadir: number;
+  readonly sunGlow: number;
+  readonly sunDiscRgb: readonly [number, number, number];
+  readonly cloudRgb: readonly [number, number, number];
+}
+
+const SKY_ENV_PALETTES: Readonly<Record<VisualTheme, SkyEnvPalette>> = {
+  honeycomb_arena: {
+    zenith: 0x1b6fe8,
+    midSky: 0x6ecbff,
+    horizon: 0xffdfb0,
+    ground: 0x4b9450,
+    nadir: 0x2f6a3b,
+    sunGlow: 0xffd98a,
+    sunDiscRgb: [4.8, 3.9, 2.5],
+    cloudRgb: [1.42, 1.32, 1.18],
+  },
+  candy_island: {
+    zenith: 0x5868d4,
+    midSky: 0xc292e8,
+    horizon: 0xffd2cc,
+    ground: 0x8e6b86,
+    nadir: 0x563d58,
+    sunGlow: 0xffcc96,
+    sunDiscRgb: [4.0, 3.0, 2.3],
+    cloudRgb: [1.38, 1.18, 1.24],
+  },
+  crystal_garden: {
+    zenith: 0x0c0524,
+    midSky: 0x220f4a,
+    horizon: 0x4b2470,
+    ground: 0x120828,
+    nadir: 0x090416,
+    sunGlow: 0x8a5cd8,
+    sunDiscRgb: [1.8, 1.5, 2.8],
+    cloudRgb: [0.55, 0.38, 0.82],
+  },
+  starlight_galaxy: {
+    zenith: 0x050a20,
+    midSky: 0x0e1d4a,
+    horizon: 0x1d3b68,
+    ground: 0x081028,
+    nadir: 0x040814,
+    sunGlow: 0x4ea4e8,
+    sunDiscRgb: [1.6, 2.1, 3.2],
+    cloudRgb: [0.38, 0.62, 0.92],
   },
 };
 
@@ -161,6 +237,8 @@ export class SceneRig {
   private viewportDirty = true;
 
   private readonly renderer: WebGLRenderer;
+  private readonly pmremGenerator: PMREMGenerator;
+  private readonly envTargets = new Map<VisualTheme, WebGLRenderTarget>();
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
@@ -177,6 +255,7 @@ export class SceneRig {
     color: 0xffffff,
     transparent: true,
     opacity: 0.72,
+    depthWrite: false,
   });
   private readonly ambientMesh: InstancedMesh;
   private readonly motes: AmbientMote[] = [];
@@ -275,9 +354,13 @@ export class SceneRig {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
     this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.toneMapping = NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
     container.appendChild(this.renderer.domElement);
+
+    this.pmremGenerator = new PMREMGenerator(this.renderer);
 
     const palette = THEMES[this.currentTheme];
     this.scene.background = new Color(palette.background);
@@ -286,14 +369,27 @@ export class SceneRig {
 
     this.camera = new PerspectiveCamera(FOV, w / h, 0.1, CAMERA_FAR);
 
-    this.ambientLight = new AmbientLight(palette.ambientColor, palette.ambientIntensity);
+    this.ambientLight = new AmbientLight(palette.ambientColor, palette.ambientIntensity * 0.14);
     this.scene.add(this.ambientLight);
 
-    this.dirLight = new DirectionalLight(palette.dirColor, palette.dirIntensity);
-    this.dirLight.position.set(14, 26, 16);
+    this.dirLight = new DirectionalLight(palette.dirColor, palette.dirIntensity * 2.12);
+    this.dirLight.position.set(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z);
+    this.dirLight.castShadow = true;
+    this.dirLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+    this.dirLight.shadow.camera.left = -SHADOW_FRUSTUM_HALF;
+    this.dirLight.shadow.camera.right = SHADOW_FRUSTUM_HALF;
+    this.dirLight.shadow.camera.top = SHADOW_FRUSTUM_HALF;
+    this.dirLight.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
+    this.dirLight.shadow.camera.near = 10;
+    this.dirLight.shadow.camera.far = 250;
+    this.dirLight.shadow.camera.updateProjectionMatrix();
+    this.dirLight.shadow.bias = -0.00045;
+    this.dirLight.shadow.normalBias = 0.045;
+    this.dirLight.shadow.radius = 2.4;
     this.scene.add(this.dirLight);
+    this.scene.add(this.dirLight.target);
 
-    this.hemiLight = new HemisphereLight(0x9edbff, 0x82b868, 0.44);
+    this.hemiLight = new HemisphereLight(0x76c8ff, 0x569a52, 0.44);
     this.scene.add(this.hemiLight);
 
     this.fillLight = new PointLight(palette.fillColor, palette.fillIntensity, 64);
@@ -316,7 +412,7 @@ export class SceneRig {
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new Vector2(w, h), 0.27, 0.38, 0.79);
+    this.bloomPass = new UnrealBloomPass(new Vector2(w, h), 0.26, 0.5, 0.96);
     this.composer.addPass(this.bloomPass);
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
@@ -325,41 +421,51 @@ export class SceneRig {
     this.fitCamera();
   }
 
-  /** Apply a visual theme to background, fog, lights, bloom thresholds and ambient motes. */
+  /** Apply a visual theme to background, fog, lights, PMREM sky IBL, bloom & ambient motes. */
   setTheme(theme: VisualTheme): void {
     this.currentTheme = theme;
     const palette = THEMES[theme];
 
     this.ambientLight.color.setHex(palette.ambientColor);
-    this.ambientLight.intensity = palette.ambientIntensity;
     this.fillLight.color.setHex(palette.fillColor);
     this.accentLight.color.setHex(palette.accentColor);
+
+    const envTarget = this.getOrBuildThemeEnvironment(theme);
+    this.scene.environment = envTarget.texture;
+    this.scene.environmentIntensity =
+      theme === 'honeycomb_arena' ? 0.54 : theme === 'candy_island' ? 0.58 : 0.34;
 
     this.recomputeClimateTargets();
     this.applyClimateImmediate();
 
-    // Anti-glare bloom & fill/accent vibrancy tuning: keep warm/pastel arenas crisp while VFX glow.
+    // Sculpted ACES filmic exposure, crisp shadows & selective HDR bloom (lights/sparkles only).
     if (theme === 'honeycomb_arena') {
-      this.bloomPass.threshold = 0.79;
-      this.bloomPass.strength = 0.27;
-      this.bloomPass.radius = 0.38;
-      this.baseAmbientOpacity = 0.58;
-      this.baseFillIntensity = palette.fillIntensity * 1.42;
-      this.baseAccentIntensity = palette.accentIntensity * 1.48;
+      this.renderer.toneMappingExposure = 0.98;
+      this.ambientLight.intensity = palette.ambientIntensity * 0.14;
+      this.bloomPass.threshold = 0.96;
+      this.bloomPass.strength = 0.26;
+      this.bloomPass.radius = 0.5;
+      this.baseAmbientOpacity = 0.62;
+      this.baseFillIntensity = palette.fillIntensity * 0.8;
+      this.baseAccentIntensity = palette.accentIntensity * 0.8;
     } else if (theme === 'candy_island') {
-      this.bloomPass.threshold = 0.78;
-      this.bloomPass.strength = 0.29;
-      this.bloomPass.radius = 0.4;
-      this.baseAmbientOpacity = 0.78;
-      this.baseFillIntensity = palette.fillIntensity * 1.28;
-      this.baseAccentIntensity = palette.accentIntensity * 1.32;
+      this.renderer.toneMappingExposure = 0.98;
+      this.ambientLight.intensity = palette.ambientIntensity * 0.26;
+      this.bloomPass.threshold = 0.9;
+      this.bloomPass.strength = 0.3;
+      this.bloomPass.radius = 0.52;
+      this.baseAmbientOpacity = 0.72;
+      this.baseFillIntensity = palette.fillIntensity * 0.95;
+      this.baseAccentIntensity = palette.accentIntensity * 0.95;
     } else {
-      this.bloomPass.threshold = 0.36;
-      this.bloomPass.strength = 0.48;
-      this.bloomPass.radius = 0.44;
-      this.baseAmbientOpacity = 0.85;
-      this.baseFillIntensity = palette.fillIntensity;
-      this.baseAccentIntensity = palette.accentIntensity;
+      this.renderer.toneMappingExposure = 0.98;
+      this.ambientLight.intensity = palette.ambientIntensity * 0.24;
+      this.bloomPass.threshold = 0.82;
+      this.bloomPass.strength = 0.42;
+      this.bloomPass.radius = 0.54;
+      this.baseAmbientOpacity = 0.84;
+      this.baseFillIntensity = palette.fillIntensity * 0.65;
+      this.baseAccentIntensity = palette.accentIntensity * 0.65;
     }
     this.ambientMaterial.opacity = this.baseAmbientOpacity;
     this.fillLight.intensity = this.baseFillIntensity;
@@ -585,6 +691,11 @@ export class SceneRig {
     return this.currentZoom;
   }
 
+  /** Normalized world-space direction pointing toward the primary directional sun. */
+  getSunDirection(out = new Vector3()): Vector3 {
+    return out.copy(SUN_DIR);
+  }
+
   /** Match renderer, composer and camera to the current window size. */
   resize(): void {
     this.viewportDirty = true;
@@ -599,9 +710,17 @@ export class SceneRig {
   }
 
   dispose(): void {
+    this.scene.environment = null;
+    for (const target of this.envTargets.values()) {
+      target.dispose();
+    }
+    this.envTargets.clear();
+    this.pmremGenerator.dispose();
+
     this.scene.remove(this.ambientMesh);
     this.scene.remove(this.ambientLight);
     this.scene.remove(this.dirLight);
+    this.scene.remove(this.dirLight.target);
     this.scene.remove(this.hemiLight);
     this.scene.remove(this.fillLight);
     this.scene.remove(this.accentLight);
@@ -612,9 +731,125 @@ export class SceneRig {
     this.accentLight.dispose();
     this.ambientGeometry.dispose();
     this.ambientMaterial.dispose();
+    this.bloomPass.dispose();
+    this.outputPass.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+  }
+
+  /** Bake (and cache) a procedural sky-dome + sun + horizon + earth-bounce PMREM environment map. */
+  private getOrBuildThemeEnvironment(theme: VisualTheme): WebGLRenderTarget {
+    const existing = this.envTargets.get(theme);
+    if (existing) return existing;
+
+    const spec = SKY_ENV_PALETTES[theme];
+    const envScene = new Scene();
+    const disposables: { dispose(): void }[] = [];
+
+    // 1. Procedural Sky + Horizon Mie Glow + Earth Bounce dome (vertex-colored, zero shader risk)
+    const domeGeo = new SphereGeometry(42, 32, 20);
+    const pos = domeGeo.getAttribute('position');
+    const colors = new Float32Array(pos.count * 3);
+
+    const zenithCol = new Color(spec.zenith);
+    const midSkyCol = new Color(spec.midSky);
+    const horizonCol = new Color(spec.horizon);
+    const groundCol = new Color(spec.ground);
+    const nadirCol = new Color(spec.nadir);
+    const sunGlowCol = new Color(spec.sunGlow);
+    const tmpCol = new Color();
+    const tmpDir = new Vector3();
+
+    for (let i = 0; i < pos.count; i++) {
+      tmpDir.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
+      const ny = tmpDir.y;
+
+      if (ny >= 0) {
+        if (ny < 0.26) {
+          const t = Math.pow(ny / 0.26, 0.7);
+          tmpCol.copy(horizonCol).lerp(midSkyCol, t);
+        } else {
+          const t = Math.pow((ny - 0.26) / 0.74, 0.82);
+          tmpCol.copy(midSkyCol).lerp(zenithCol, t);
+        }
+        // Warm golden Mie solar forward-scattering glow around the sun azimuth
+        const sunDot = Math.max(0, tmpDir.dot(SUN_DIR));
+        const mieHalo = Math.pow(sunDot, 4.2) * 0.65;
+        if (mieHalo > 0.001) {
+          tmpCol.lerp(sunGlowCol, Math.min(0.88, mieHalo));
+        }
+      } else {
+        const down = Math.min(1, -ny);
+        const horizonBlend = Math.pow(down, 0.38);
+        tmpCol.copy(horizonCol).lerp(groundCol, Math.min(1, horizonBlend * 1.18));
+        if (down > 0.32) {
+          tmpCol.lerp(nadirCol, (down - 0.32) / 0.68);
+        }
+      }
+
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+    }
+    domeGeo.setAttribute('color', new Float32BufferAttribute(colors, 3));
+    const domeMat = new MeshBasicMaterial({ vertexColors: true, side: BackSide });
+    envScene.add(new Mesh(domeGeo, domeMat));
+    disposables.push(domeGeo, domeMat);
+
+    // 2. HDR Solar / Lunar specular disc & soft atmospheric corona for crisp water/metal glints
+    const sunGeo = new SphereGeometry(3.6, 16, 12);
+    const sunMat = new MeshBasicMaterial({ color: 0xffffff });
+    sunMat.color.setRGB(spec.sunDiscRgb[0], spec.sunDiscRgb[1], spec.sunDiscRgb[2]);
+    const sunMesh = new Mesh(sunGeo, sunMat);
+    sunMesh.position.copy(SUN_DIR).multiplyScalar(31);
+    envScene.add(sunMesh);
+    disposables.push(sunGeo, sunMat);
+
+    const coronaGeo = new SphereGeometry(9.6, 16, 12);
+    const coronaMat = new MeshBasicMaterial({
+      color: spec.sunGlow,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const coronaMesh = new Mesh(coronaGeo, coronaMat);
+    coronaMesh.position.copy(SUN_DIR).multiplyScalar(33);
+    envScene.add(coronaMesh);
+    disposables.push(coronaGeo, coronaMat);
+
+    // 3. Soft sunlit golden-ivory sky-cloud / aurora specular bounce cards for rich reflections
+    const patchGeo = new SphereGeometry(6.5, 12, 8);
+    const patchMat = new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.46,
+      depthWrite: false,
+    });
+    patchMat.color.setRGB(spec.cloudRgb[0], spec.cloudRgb[1], spec.cloudRgb[2]);
+    disposables.push(patchGeo, patchMat);
+
+    const patchPositions: readonly [number, number, number, number, number, number][] = [
+      [18, 16, -24, 1.95, 0.55, 1.15],
+      [-22, 13, -18, 1.75, 0.5, 1.05],
+      [25, 11, 14, 1.65, 0.52, 1.2],
+      [-8, 22, 22, 1.85, 0.48, 1.05],
+      [-24, 8, 18, 2.0, 0.45, 1.15],
+    ];
+    for (let i = 0; i < patchPositions.length; i++) {
+      const p = patchPositions[i]!;
+      const patch = new Mesh(patchGeo, patchMat);
+      patch.position.set(p[0], p[1], p[2]);
+      patch.scale.set(p[3], p[4], p[5]);
+      envScene.add(patch);
+    }
+
+    const target = this.pmremGenerator.fromScene(envScene, 0.032);
+    for (let i = 0; i < disposables.length; i++) {
+      disposables[i]!.dispose();
+    }
+    this.envTargets.set(theme, target);
+    return target;
   }
 
   private recomputeClimateTargets(): void {
@@ -624,34 +859,43 @@ export class SceneRig {
       this.currentTheme === 'crystal_garden' || this.currentTheme === 'starlight_galaxy';
     const isPastelTheme = this.currentTheme === 'candy_island';
 
-    const dirMix = isDarkTheme ? spec.tintStrength * 0.55 : spec.tintStrength * 0.82;
-    const fogMix = isDarkTheme
-      ? spec.tintStrength * 0.34
-      : isPastelTheme
-        ? spec.tintStrength * 0.65
-        : spec.tintStrength * 0.86;
-    const hemiMix = isDarkTheme ? 0.55 : 0.28;
-    const hemiScale = isDarkTheme ? 0.72 : 1.0;
+    const dirMix = isDarkTheme ? 0.12 : spec.tintStrength * 0.82;
+    const hemiMix = isDarkTheme ? 0.82 : 0.2;
+    const hemiScale = isDarkTheme ? 0.42 : isPastelTheme ? 0.82 : 0.76;
+    const sunKeyScale = isDarkTheme ? 0.84 : isPastelTheme ? 1.85 : 2.12;
 
     this.targetDirColor
       .setHex(palette.dirColor)
-      .lerp(this.scratchClimateColor.setHex(spec.dirTint), dirMix);
-    this.targetDirIntensity = palette.dirIntensity * spec.dirIntensityMult;
+      .lerp(
+        this.scratchClimateColor.setHex(isDarkTheme ? palette.ambientColor : spec.dirTint),
+        dirMix,
+      );
+    this.targetDirIntensity = palette.dirIntensity * sunKeyScale * spec.dirIntensityMult;
 
     this.targetHemiSky
       .setHex(spec.hemiSky)
       .lerp(this.scratchClimateColor.setHex(palette.ambientColor), hemiMix);
     this.targetHemiGround
       .setHex(spec.hemiGround)
-      .lerp(this.scratchClimateColor.setHex(palette.floorBase), hemiMix);
+      .lerp(this.scratchClimateColor.setHex(palette.floorBase), isDarkTheme ? 0.88 : hemiMix);
     this.targetHemiIntensity = spec.hemiIntensity * hemiScale;
 
-    this.targetFogColor
-      .setHex(palette.fogColor)
-      .lerp(this.scratchClimateColor.setHex(spec.fogTint), fogMix);
-    this.targetBgColor
-      .setHex(palette.background)
-      .lerp(this.scratchClimateColor.setHex(spec.fogTint), fogMix);
+    if (isDarkTheme) {
+      // Never mix bright daylight fog tints into night themes; keep deep midnight indigo/sapphire
+      this.scratchClimateColor.setHex(spec.fogTint).multiplyScalar(0.14);
+      this.targetFogColor.setHex(palette.fogColor).lerp(this.scratchClimateColor, 0.12);
+      this.targetBgColor.setHex(palette.background).lerp(this.scratchClimateColor, 0.08);
+    } else {
+      const fogMix = isPastelTheme
+        ? spec.tintStrength * 0.65
+        : Math.min(0.88, spec.tintStrength * 1.24);
+      this.targetFogColor
+        .setHex(palette.fogColor)
+        .lerp(this.scratchClimateColor.setHex(spec.fogTint), fogMix);
+      this.targetBgColor
+        .setHex(palette.background)
+        .lerp(this.scratchClimateColor.setHex(spec.fogTint), fogMix);
+    }
     this.targetFogNearMult = spec.fogNearMult;
     this.targetFogFarMult = spec.fogFarMult;
   }
@@ -837,6 +1081,17 @@ export class SceneRig {
     this.camera.position.copy(this.scratchFollowPos);
     this.camera.lookAt(this.scratchFollowLook);
     this.camera.updateMatrixWorld();
+
+    // Player-following texel-snapped directional sun shadow frustum (zero allocations)
+    const snappedSunX = Math.round(this.currentFollowX / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+    const snappedSunZ = Math.round(this.currentFollowZ / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+    this.dirLight.target.position.set(snappedSunX, 0, snappedSunZ);
+    this.dirLight.position.set(
+      snappedSunX + SUN_OFFSET_X,
+      SUN_OFFSET_Y,
+      snappedSunZ + SUN_OFFSET_Z,
+    );
+    this.dirLight.target.updateMatrixWorld();
 
     this.fillLight.position.set(this.currentFollowX - 10, 8, this.currentFollowZ - 9);
     this.accentLight.position.set(this.currentFollowX + 10, 7, this.currentFollowZ + 10);

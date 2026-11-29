@@ -1,14 +1,19 @@
 /**
- * Live 3D regional weather particles & low-altitude mist wisps across all 7 kingdom climates.
+ * Live 3D regional weather particles, luminous floating pixie sparkle stars &
+ * dreamy low-altitude mist wisps across all 7 kingdom climates.
  *
- * Uses exactly 2 GPU `InstancedMesh`es (~220 weather particles + ~28 soft mist wisps),
+ * Uses exactly 3 GPU `InstancedMesh`es (360 crisp weather particles + 90 additive HDR
+ * 4-point/diamond pixie sparkle stars catching bloom + 28 soft dreamy mist wisps),
  * deterministic seeded PRNG (zero `Math.random()`), zero per-frame heap allocations in `draw()`,
  * and full GPU disposal in `dispose()`.
  */
 import {
+  AdditiveBlending,
+  BufferGeometry,
   Color,
   DynamicDrawUsage,
   Euler,
+  Float32BufferAttribute,
   InstancedMesh,
   Matrix4,
   MeshBasicMaterial,
@@ -21,11 +26,15 @@ import {
 import { getRegionAt } from '../core/adventure';
 import type { AdventureRegionId, GameState, VisualTheme } from '../core/types';
 
-const WEATHER_PARTICLE_COUNT = 220;
+const WEATHER_PARTICLE_COUNT = 360;
+const PIXIE_SPARKLE_COUNT = 90;
 const MIST_WISP_COUNT = 28;
-const WEATHER_BOX_SPAN = 48;
-const WEATHER_HEIGHT_SPAN = 13.5;
+const WEATHER_BOX_SPAN = 54;
+const WEATHER_HEIGHT_SPAN = 15;
 const WEATHER_BASE_Y = 0.25;
+const PIXIE_BOX_SPAN = 44;
+const PIXIE_HEIGHT_SPAN = 11.5;
+const PIXIE_BASE_Y = 0.55;
 const MIST_BOX_SPAN = 64;
 
 interface SeededRng {
@@ -54,11 +63,93 @@ function wrapPositive(val: number, span: number): number {
   return ((val % span) + span) % span;
 }
 
+/**
+ * Builds a lightweight 24-triangle 3-axis 6-point crystal sparkle star (`BufferGeometry`)
+ * that projects as a crisp 4-point fairytale diamond glint from any camera angle.
+ */
+function buildSparkleStarGeometry(radius = 0.22, waist = 0.036): BufferGeometry {
+  const positions: number[] = [];
+
+  const pushTri = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+  ): void => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  };
+
+  // Push one double-pyramid along unit axis u with orthogonal right-handed waist axes v, w (v × w = u)
+  const pushAxisSpire = (
+    ux: number,
+    uy: number,
+    uz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    wx: number,
+    wy: number,
+    wz: number,
+    tipLen: number,
+    wLen: number,
+  ): void => {
+    const tpx = ux * tipLen;
+    const tpy = uy * tipLen;
+    const tpz = uz * tipLen;
+    const tnx = -tpx;
+    const tny = -tpy;
+    const tnz = -tpz;
+
+    const ring: readonly [number, number, number][] = [
+      [vx * wLen, vy * wLen, vz * wLen],
+      [wx * wLen, wy * wLen, wz * wLen],
+      [-vx * wLen, -vy * wLen, -vz * wLen],
+      [-wx * wLen, -wy * wLen, -wz * wLen],
+    ];
+
+    for (let i = 0; i < 4; i++) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % 4]!;
+      pushTri(a[0], a[1], a[2], b[0], b[1], b[2], tpx, tpy, tpz);
+      pushTri(b[0], b[1], b[2], a[0], a[1], a[2], tnx, tny, tnz);
+    }
+  };
+
+  // Tall vertical spire + crossed horizontal spikes for iconic fairytale sparkle glint
+  pushAxisSpire(0, 1, 0, 0, 0, 1, 1, 0, 0, radius * 1.28, waist);
+  pushAxisSpire(1, 0, 0, 0, 1, 0, 0, 0, 1, radius, waist);
+  pushAxisSpire(0, 0, 1, 1, 0, 0, 0, 1, 0, radius, waist);
+
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 interface WeatherSeed {
   readonly offsetX: number;
   readonly offsetY: number;
   readonly offsetZ: number;
   readonly driftFreq: number;
+  readonly phase: number;
+  readonly scaleVar: number;
+  readonly spinSpeed: number;
+  readonly colorSlot: number;
+}
+
+interface PixieSparkleSeed {
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly offsetZ: number;
+  readonly orbitRadius: number;
+  readonly orbitSpeed: number;
+  readonly riseSpeed: number;
+  readonly twinkleSpeed: number;
   readonly phase: number;
   readonly scaleVar: number;
   readonly spinSpeed: number;
@@ -79,6 +170,7 @@ interface MistSeed {
 
 interface ClimateWeatherProfile {
   readonly colors: readonly [number, number, number, number];
+  readonly sparkleColors: readonly [number, number, number];
   readonly mistColors: readonly [number, number];
   readonly mistOpacity: number;
   readonly weatherOpacity: number;
@@ -95,122 +187,130 @@ interface ClimateWeatherProfile {
 
 const CLIMATE_WEATHER_PROFILES: Readonly<Record<AdventureRegionId, ClimateWeatherProfile>> = {
   royal_citadel: {
-    // Golden floating pollen motes & soft warm sun haze
-    colors: [0xffe066, 0xfff3b0, 0xffc83d, 0xffe98a],
-    mistColors: [0xfff0c8, 0xffe4a8],
-    mistOpacity: 0.085,
-    weatherOpacity: 0.84,
+    // Golden pixie-dust sparkles & warm champagne sunlit motes
+    colors: [0xffe875, 0xfff8cc, 0xffd04a, 0xffefb0],
+    sparkleColors: [0xffe880, 0xfff8dc, 0xffd060],
+    mistColors: [0xfff2cc, 0xffe6b2],
+    mistOpacity: 0.06,
+    weatherOpacity: 0.88,
     vx: 0.65,
-    vy: 0.24,
+    vy: 0.28,
     vz: 0.35,
-    swayAmp: 0.85,
-    swaySpeed: 1.25,
-    scaleXYZ: [0.78, 0.78, 0.78],
-    spinMult: 0.7,
-    blinkAmp: 0.26,
-    mistScaleMult: 0.85,
+    swayAmp: 0.9,
+    swaySpeed: 1.3,
+    scaleXYZ: [0.8, 0.8, 0.8],
+    spinMult: 0.8,
+    blinkAmp: 0.42,
+    mistScaleMult: 0.86,
   },
   mushroom_woods: {
-    // Warm amber & emerald fireflies + humid forest mist wisps
-    colors: [0x6ef7a7, 0xffd24d, 0xa8ff78, 0x38e89e],
-    mistColors: [0x6de0b8, 0xa2f2d2],
-    mistOpacity: 0.22,
-    weatherOpacity: 0.92,
+    // Pulsing emerald-gold fireflies & dreamy emerald-aqua fairy mist wisps
+    colors: [0x66ffb0, 0xffe055, 0xa8ff70, 0x40f8c8],
+    sparkleColors: [0x6cffba, 0xffe466, 0x70f8ff],
+    mistColors: [0x68e8c4, 0x9ef8da],
+    mistOpacity: 0.115,
+    weatherOpacity: 0.94,
     vx: 0.28,
-    vy: 0.14,
+    vy: 0.16,
     vz: -0.22,
-    swayAmp: 1.35,
-    swaySpeed: 1.65,
-    scaleXYZ: [0.92, 0.92, 0.92],
-    spinMult: 0.5,
-    blinkAmp: 0.58,
-    mistScaleMult: 1.32,
+    swayAmp: 1.4,
+    swaySpeed: 1.7,
+    scaleXYZ: [0.94, 0.94, 0.94],
+    spinMult: 0.55,
+    blinkAmp: 0.68,
+    mistScaleMult: 1.28,
   },
   blossom_valley: {
-    // Fluttering pink & white sakura petals
-    colors: [0xff9ed2, 0xffc7e6, 0xfff4f8, 0xff75bd],
-    mistColors: [0xffd8eb, 0xffeef6],
-    mistOpacity: 0.105,
-    weatherOpacity: 0.92,
+    // Fluttering pink & white sakura petals with soft rosy-gold sparkles
+    colors: [0xff9ad2, 0xffcbe8, 0xfff6fa, 0xff6eb8],
+    sparkleColors: [0xffb0df, 0xfff4fa, 0xffe49e],
+    mistColors: [0xffd4eb, 0xffecf6],
+    mistOpacity: 0.072,
+    weatherOpacity: 0.94,
     vx: 1.85,
-    vy: -1.15,
+    vy: -1.12,
     vz: 0.95,
-    swayAmp: 1.45,
-    swaySpeed: 1.9,
-    scaleXYZ: [1.48, 0.22, 1.08],
-    spinMult: 2.35,
-    blinkAmp: 0.14,
-    mistScaleMult: 0.95,
+    swayAmp: 1.5,
+    swaySpeed: 1.95,
+    scaleXYZ: [1.55, 0.2, 1.12],
+    spinMult: 2.45,
+    blinkAmp: 0.18,
+    mistScaleMult: 0.96,
   },
   crystal_sanctum: {
-    // Falling snowflakes & sparkling diamond dust
-    colors: [0xe8fbff, 0x9eeeff, 0xffffff, 0x76dcff],
-    mistColors: [0xcff4ff, 0xe8faff],
-    mistOpacity: 0.17,
-    weatherOpacity: 0.94,
+    // Sparkling sapphire-white ice crystals & diamond snow dust
+    colors: [0xf0fcff, 0x96eaff, 0xffffff, 0x6cd8ff],
+    sparkleColors: [0xffffff, 0x9cf0ff, 0xd8f4ff],
+    mistColors: [0xc4f2ff, 0xe8faff],
+    mistOpacity: 0.095,
+    weatherOpacity: 0.95,
     vx: 0.52,
-    vy: -2.25,
+    vy: -2.15,
     vz: 0.42,
-    swayAmp: 0.9,
-    swaySpeed: 1.45,
+    swayAmp: 0.92,
+    swaySpeed: 1.5,
     scaleXYZ: [1.08, 0.48, 1.08],
-    spinMult: 1.65,
-    blinkAmp: 0.3,
-    mistScaleMult: 1.15,
+    spinMult: 1.75,
+    blinkAmp: 0.46,
+    mistScaleMult: 1.14,
   },
   mermaid_lagoon: {
-    // Shimmering sea-spray & rising turquoise bubbles
-    colors: [0x54f2ff, 0xa8fbff, 0x22d8ee, 0xe8ffff],
-    mistColors: [0x8ef2ff, 0xc4fbff],
-    mistOpacity: 0.135,
-    weatherOpacity: 0.88,
+    // Iridescent rainbow sea-bubbles & sparkling aqua pearl spray
+    colors: [0x5cf6ff, 0xffb8f0, 0x7affea, 0xfff4b8],
+    sparkleColors: [0x6ef8ff, 0xffc4ec, 0xfff0a8],
+    mistColors: [0x82f4ff, 0xc8fbff],
+    mistOpacity: 0.085,
+    weatherOpacity: 0.9,
     vx: 0.45,
     vy: 1.55,
     vz: -0.35,
-    swayAmp: 0.95,
-    swaySpeed: 1.75,
-    scaleXYZ: [0.96, 0.96, 0.96],
-    spinMult: 0.65,
-    blinkAmp: 0.28,
-    mistScaleMult: 1.05,
+    swayAmp: 1.0,
+    swaySpeed: 1.8,
+    scaleXYZ: [0.98, 0.98, 0.98],
+    spinMult: 0.7,
+    blinkAmp: 0.36,
+    mistScaleMult: 1.04,
   },
   candy_highlands: {
-    // Golden-peach meadow sparkles & floating fluff
-    colors: [0xffd082, 0xffa8b8, 0xfff0c2, 0xffb978],
-    mistColors: [0xffe0ba, 0xffd0c4],
-    mistOpacity: 0.1,
-    weatherOpacity: 0.88,
+    // Warm golden dandelion & honey sparkles with pastel meadow fluff
+    colors: [0xffda78, 0xffb0c8, 0xfff4c4, 0xffbe74],
+    sparkleColors: [0xffe28a, 0xffc8d8, 0xe8d0ff],
+    mistColors: [0xffe0b8, 0xffd0c8],
+    mistOpacity: 0.068,
+    weatherOpacity: 0.9,
     vx: 1.05,
-    vy: 0.42,
+    vy: 0.46,
     vz: 0.6,
-    swayAmp: 1.15,
-    swaySpeed: 1.4,
-    scaleXYZ: [1.02, 0.82, 1.02],
-    spinMult: 1.15,
-    blinkAmp: 0.25,
-    mistScaleMult: 0.92,
+    swayAmp: 1.2,
+    swaySpeed: 1.45,
+    scaleXYZ: [1.02, 0.84, 1.02],
+    spinMult: 1.2,
+    blinkAmp: 0.38,
+    mistScaleMult: 0.94,
   },
   starlight_peaks: {
-    // Silver-violet star-snow & aurora mist wisps
-    colors: [0xdcc2ff, 0xf2ecff, 0x8cf8ff, 0xb388ff],
-    mistColors: [0x9c8eff, 0x76e8ff],
-    mistOpacity: 0.19,
-    weatherOpacity: 0.92,
+    // Glowing violet-silver starlight dust & aurora mist wisps
+    colors: [0xe2c4ff, 0xf8f2ff, 0x82f8ff, 0xc08cff],
+    sparkleColors: [0xf4ecff, 0xc89eff, 0x86f8ff],
+    mistColors: [0xa090ff, 0x78e8ff],
+    mistOpacity: 0.105,
+    weatherOpacity: 0.94,
     vx: -0.65,
-    vy: -1.45,
+    vy: -1.38,
     vz: 0.55,
-    swayAmp: 1.15,
-    swaySpeed: 1.55,
+    swayAmp: 1.2,
+    swaySpeed: 1.6,
     scaleXYZ: [1.06, 0.56, 1.06],
-    spinMult: 1.8,
-    blinkAmp: 0.42,
-    mistScaleMult: 1.24,
+    spinMult: 1.85,
+    blinkAmp: 0.54,
+    mistScaleMult: 1.22,
   },
 };
 
 /**
- * Renders live, smoothly-transitioning 3D regional weather particles and low-altitude
- * atmospheric mist wisps centered around the player's world camera focus.
+ * Renders live, smoothly-transitioning 3D regional weather particles, luminous floating
+ * pixie sparkle stars catching bloom, and dreamy low-altitude mist wisps centered around
+ * the player's world camera focus.
  */
 export class ClimateWeather3DView {
   private readonly weatherGeo = new OctahedronGeometry(0.16, 0);
@@ -222,18 +322,31 @@ export class ClimateWeather3DView {
   });
   private readonly weatherMesh: InstancedMesh;
 
+  private readonly sparkleGeo = buildSparkleStarGeometry(0.22, 0.036);
+  private readonly sparkleMat = new MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.94,
+    blending: AdditiveBlending,
+    depthWrite: false,
+  });
+  private readonly sparkleMesh: InstancedMesh;
+
   private readonly mistGeo = new SphereGeometry(1, 10, 8);
   private readonly mistMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.08,
+    blending: AdditiveBlending,
     depthWrite: false,
   });
   private readonly mistMesh: InstancedMesh;
 
   private readonly weatherSeeds: WeatherSeed[] = [];
+  private readonly sparkleSeeds: PixieSparkleSeed[] = [];
   private readonly mistSeeds: MistSeed[] = [];
   private readonly weatherColors: Color[] = [];
+  private readonly sparkleColors: Color[] = [];
   private readonly mistColors: Color[] = [];
 
   private readonly scratchMatrix = new Matrix4();
@@ -242,6 +355,7 @@ export class ClimateWeather3DView {
   private readonly scratchEuler = new Euler();
   private readonly scratchQuat = new Quaternion();
   private readonly scratchTargetColor = new Color();
+  private readonly scratchHdrColor = new Color();
 
   private activeTheme: VisualTheme = 'honeycomb_arena';
   private activeRegion: AdventureRegionId = 'royal_citadel';
@@ -274,6 +388,10 @@ export class ClimateWeather3DView {
     this.weatherMesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.weatherMesh.frustumCulled = false;
 
+    this.sparkleMesh = new InstancedMesh(this.sparkleGeo, this.sparkleMat, PIXIE_SPARKLE_COUNT);
+    this.sparkleMesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.sparkleMesh.frustumCulled = false;
+
     this.mistMesh = new InstancedMesh(this.mistGeo, this.mistMat, MIST_WISP_COUNT);
     this.mistMesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.mistMesh.frustumCulled = false;
@@ -301,11 +419,36 @@ export class ClimateWeather3DView {
       this.weatherMesh.instanceColor.needsUpdate = true;
     }
 
+    const initialHdrGain = this.getSparkleHdrGain();
+    for (let i = 0; i < PIXIE_SPARKLE_COUNT; i++) {
+      const slot = i % 3;
+      this.sparkleSeeds.push({
+        offsetX: (rng.next() - 0.5) * PIXIE_BOX_SPAN,
+        offsetY: rng.next() * PIXIE_HEIGHT_SPAN,
+        offsetZ: (rng.next() - 0.5) * PIXIE_BOX_SPAN,
+        orbitRadius: 0.55 + rng.next() * 1.35,
+        orbitSpeed: (rng.next() > 0.5 ? 1 : -1) * (0.45 + rng.next() * 0.85),
+        riseSpeed: 0.22 + rng.next() * 0.58,
+        twinkleSpeed: 2.4 + rng.next() * 3.4,
+        phase: rng.next() * Math.PI * 2,
+        scaleVar: 0.72 + rng.next() * 0.78,
+        spinSpeed: (rng.next() > 0.5 ? 1 : -1) * (0.5 + rng.next() * 1.2),
+        colorSlot: slot,
+      });
+      const col = new Color(initialProfile.sparkleColors[slot]!);
+      this.sparkleColors.push(col);
+      this.scratchHdrColor.copy(col).multiplyScalar(initialHdrGain);
+      this.sparkleMesh.setColorAt(i, this.scratchHdrColor);
+    }
+    if (this.sparkleMesh.instanceColor) {
+      this.sparkleMesh.instanceColor.needsUpdate = true;
+    }
+
     for (let i = 0; i < MIST_WISP_COUNT; i++) {
       const slot = i % 2;
       this.mistSeeds.push({
         offsetX: (rng.next() - 0.5) * MIST_BOX_SPAN,
-        baseY: 0.55 + rng.next() * 2.4,
+        baseY: 0.5 + rng.next() * 2.3,
         offsetZ: (rng.next() - 0.5) * MIST_BOX_SPAN,
         radiusX: 3.4 + rng.next() * 3.8,
         radiusZ: 2.5 + rng.next() * 3.1,
@@ -324,17 +467,27 @@ export class ClimateWeather3DView {
 
     this.scene.add(this.mistMesh);
     this.scene.add(this.weatherMesh);
+    this.scene.add(this.sparkleMesh);
   }
 
-  /** Adapt weather opacity/contrast slightly when switching VisualThemes. */
+  /** Adapt weather opacity and HDR sparkle intensity when switching VisualThemes. */
   setTheme(theme: VisualTheme): void {
     this.activeTheme = theme;
+    const hdrGain = this.getSparkleHdrGain();
+    for (let i = 0; i < PIXIE_SPARKLE_COUNT; i++) {
+      this.scratchHdrColor.copy(this.sparkleColors[i]!).multiplyScalar(hdrGain);
+      this.sparkleMesh.setColorAt(i, this.scratchHdrColor);
+    }
+    if (this.sparkleMesh.instanceColor) {
+      this.sparkleMesh.instanceColor.needsUpdate = true;
+    }
   }
 
-  /** Update regional weather particles and low-altitude mist wisps (zero per-frame allocations). */
+  /** Update regional weather particles, pixie sparkle stars & mist wisps (zero per-frame allocations). */
   draw(elapsed: number, delta: number, state: GameState, focusPos: Vector3): void {
     const insideCastle = state.castleInterior !== null;
     this.weatherMesh.visible = !insideCastle;
+    this.sparkleMesh.visible = !insideCastle;
     this.mistMesh.visible = !insideCastle;
     if (insideCastle) return;
 
@@ -370,11 +523,11 @@ export class ClimateWeather3DView {
     this.curBlinkAmp += (profile.blinkAmp - this.curBlinkAmp) * smooth;
     this.curMistScaleMult += (profile.mistScaleMult - this.curMistScaleMult) * smooth;
 
-    const darkThemeMistBoost =
-      this.activeTheme === 'starlight_galaxy' || this.activeTheme === 'crystal_garden' ? 0.88 : 1.0;
+    const darkThemeMistScale =
+      this.activeTheme === 'starlight_galaxy' || this.activeTheme === 'crystal_garden' ? 0.45 : 1.0;
     this.curWeatherOpacity += (profile.weatherOpacity - this.curWeatherOpacity) * smooth;
     this.curMistOpacity +=
-      (profile.mistOpacity * darkThemeMistBoost - this.curMistOpacity) * smooth;
+      (profile.mistOpacity * darkThemeMistScale - this.curMistOpacity) * smooth;
 
     this.weatherMat.opacity = this.curWeatherOpacity;
     this.mistMat.opacity = this.curMistOpacity;
@@ -388,6 +541,7 @@ export class ClimateWeather3DView {
     if (updateColors) {
       this.colorBlendRemaining = Math.max(0, this.colorBlendRemaining - dt);
       const colorSmooth = Math.min(1, 1 - Math.exp(-2.4 * dt));
+      const hdrGain = this.getSparkleHdrGain();
 
       for (let i = 0; i < WEATHER_PARTICLE_COUNT; i++) {
         const seed = this.weatherSeeds[i]!;
@@ -398,6 +552,18 @@ export class ClimateWeather3DView {
       }
       if (this.weatherMesh.instanceColor) {
         this.weatherMesh.instanceColor.needsUpdate = true;
+      }
+
+      for (let i = 0; i < PIXIE_SPARKLE_COUNT; i++) {
+        const seed = this.sparkleSeeds[i]!;
+        const cur = this.sparkleColors[i]!;
+        this.scratchTargetColor.setHex(profile.sparkleColors[seed.colorSlot]!);
+        cur.lerp(this.scratchTargetColor, colorSmooth);
+        this.scratchHdrColor.copy(cur).multiplyScalar(hdrGain);
+        this.sparkleMesh.setColorAt(i, this.scratchHdrColor);
+      }
+      if (this.sparkleMesh.instanceColor) {
+        this.sparkleMesh.instanceColor.needsUpdate = true;
       }
 
       for (let i = 0; i < MIST_WISP_COUNT; i++) {
@@ -447,6 +613,36 @@ export class ClimateWeather3DView {
     }
     this.weatherMesh.instanceMatrix.needsUpdate = true;
 
+    for (let i = 0; i < PIXIE_SPARKLE_COUNT; i++) {
+      const p = this.sparkleSeeds[i]!;
+      const orbitAngle = elapsed * p.orbitSpeed + p.phase;
+      const baseX = p.offsetX + this.driftX * 0.35 + Math.cos(orbitAngle) * p.orbitRadius;
+      const baseZ = p.offsetZ + this.driftZ * 0.35 + Math.sin(orbitAngle) * p.orbitRadius;
+
+      const wx = wrapAroundFocus(baseX, this.smoothFocusX, PIXIE_BOX_SPAN);
+      const wz = wrapAroundFocus(baseZ, this.smoothFocusZ, PIXIE_BOX_SPAN);
+      const wy = PIXIE_BASE_Y + wrapPositive(p.offsetY + elapsed * p.riseSpeed, PIXIE_HEIGHT_SPAN);
+
+      const yNorm = (wy - PIXIE_BASE_Y) / PIXIE_HEIGHT_SPAN;
+      const edgeFade = Math.min(1, yNorm * 6) * Math.min(1, (1 - yNorm) * 6);
+      // Cubic glint curve so pixie stars flash crisply like diamonds in sunbeams
+      const rawWave = 0.5 + 0.5 * Math.sin(elapsed * p.twinkleSpeed + p.phase * 1.7);
+      const glint = 0.14 + 1.06 * rawWave * rawWave * rawWave;
+      const scale = p.scaleVar * edgeFade * glint;
+
+      this.scratchPos.set(wx, wy, wz);
+      this.scratchScale.set(scale, scale, scale);
+      this.scratchEuler.set(
+        Math.sin(elapsed * 0.9 + p.phase) * 0.35,
+        elapsed * p.spinSpeed + p.phase,
+        Math.cos(elapsed * 0.75 + p.phase) * 0.35,
+      );
+      this.scratchQuat.setFromEuler(this.scratchEuler);
+      this.scratchMatrix.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
+      this.sparkleMesh.setMatrixAt(i, this.scratchMatrix);
+    }
+    this.sparkleMesh.instanceMatrix.needsUpdate = true;
+
     for (let i = 0; i < MIST_WISP_COUNT; i++) {
       const m = this.mistSeeds[i]!;
       const wx = wrapAroundFocus(
@@ -465,7 +661,7 @@ export class ClimateWeather3DView {
       this.scratchPos.set(wx, wy, wz);
       this.scratchScale.set(
         m.radiusX * this.curMistScaleMult * pulse,
-        0.28 * this.curMistScaleMult,
+        0.24 * this.curMistScaleMult,
         m.radiusZ * this.curMistScaleMult * pulse,
       );
       this.scratchEuler.set(0, m.phase + elapsed * 0.04, 0);
@@ -479,10 +675,19 @@ export class ClimateWeather3DView {
   /** Dispose all geometries, materials and scene attachments. */
   dispose(): void {
     this.scene.remove(this.weatherMesh);
+    this.scene.remove(this.sparkleMesh);
     this.scene.remove(this.mistMesh);
     this.weatherGeo.dispose();
     this.weatherMat.dispose();
+    this.sparkleGeo.dispose();
+    this.sparkleMat.dispose();
     this.mistGeo.dispose();
     this.mistMat.dispose();
+  }
+
+  private getSparkleHdrGain(): number {
+    return this.activeTheme === 'crystal_garden' || this.activeTheme === 'starlight_galaxy'
+      ? 1.95
+      : 2.15;
   }
 }
