@@ -1,4 +1,4 @@
-import { ADVENTURE_REGIONS, CASTLE_ROYAL_SETS, DEFAULT_LANDMARKS } from '../core';
+import { ADVENTURE_REGIONS, CASTLE_ROYAL_SETS, findLandmarkById } from '../core';
 import { FORM_METADATA } from '../core/config';
 import type {
   AgeProfile,
@@ -11,6 +11,7 @@ import type {
   GameState,
   SnakeForm,
   VisualTheme,
+  WorldLandmark,
 } from '../core/types';
 import type { ControllerStatus } from '../input/controls';
 import { AbsorbedPowerBanner } from './absorbedPower';
@@ -71,6 +72,18 @@ function chompPopupStyle(streak: number, points: number): { label: string; color
   return { label: `Ngoạm! +${points}`, color: '#ffe24b' };
 }
 
+interface AdventureCrestOptions {
+  readonly variant: 'region' | 'landmark' | 'wonder' | 'chapter';
+  readonly kicker: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly countryBadge?: string;
+  readonly rewardBadge?: string;
+  readonly landmarkId?: string | null;
+  readonly durationMs?: number;
+  readonly isKnowledgeCard?: boolean;
+}
+
 /**
  * Top-level UI facade connecting the Snake-Clash-style BossBar, AbsorbedPower
  * badge, Smart Quest Banner, corner HUD & Live Leaderboard, 3 circular
@@ -99,10 +112,21 @@ export class GameUI {
   private readonly adventureCrestEl: HTMLElement;
   private readonly adventureCrestKicker: HTMLElement;
   private readonly adventureCrestTitle: HTMLElement;
+  private readonly adventureCrestMeta: HTMLElement;
+  private readonly adventureCrestCountry: HTMLElement;
+  private readonly adventureCrestReward: HTMLElement;
+  private readonly adventureCrestDiamond: HTMLElement;
+  private readonly adventureCrestSpeakBtn: HTMLButtonElement;
   private readonly adventureCrestSub: HTMLElement;
+  private adventureCrestFadeTimer: ReturnType<typeof setTimeout> | null = null;
   private adventureCrestTimer: ReturnType<typeof setTimeout> | null = null;
+  private adventureSpeakPulseTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeCrestLandmarkId: string | null = null;
   private lastLandmarkCrestTitle = '';
+  private lastLandmarkCrestLandmark: WorldLandmark | null = null;
   private lastLandmarkCrestAtMs = -Infinity;
+  private lastVisitCrestLandmarkId = '';
+  private lastVisitCrestAtMs = -Infinity;
 
   private lastPhase: GamePhase | '' = '';
   private bestAtRunStart = 0;
@@ -170,28 +194,63 @@ export class GameUI {
 
     this.adventureCrestKicker = el('span', { className: 'adventure-crest-kicker', text: '' });
     this.adventureCrestTitle = el('div', { className: 'adventure-crest-title', text: '' });
+    this.adventureCrestCountry = el('span', {
+      className: 'adventure-crest-country hidden',
+      text: '',
+    });
+    this.adventureCrestReward = el('span', {
+      className: 'adventure-crest-reward hidden',
+      text: '',
+    });
+    this.adventureCrestSpeakBtn = el('button', {
+      className: 'adventure-crest-speak-btn hidden',
+      type: 'button',
+      text: '🔊 Nghe Lại',
+      title: 'Nghe Kiến Thức Kỳ Quan',
+      ariaLabel: 'Nghe Kiến Thức',
+    });
+    this.adventureCrestSpeakBtn.dataset['action'] = 'speak-wonder';
+    this.adventureCrestSpeakBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!this.activeCrestLandmarkId) return;
+      callbacks.onSpeakLandmark?.(this.activeCrestLandmarkId);
+      this.flashAdventureSpeakButton();
+      this.adventureCrestEl.classList.remove('crest-leaving');
+      this.adventureCrestEl.classList.add('crest-active');
+      this.scheduleAdventureCrestHide(6000);
+    });
+    this.adventureCrestMeta = el(
+      'div',
+      { className: 'adventure-crest-meta hidden' },
+      this.adventureCrestCountry,
+      this.adventureCrestSpeakBtn,
+    );
     this.adventureCrestSub = el('div', { className: 'adventure-crest-sub', text: '' });
+    this.adventureCrestDiamond = el('span', { className: 'adventure-crest-diamond', text: '◆' });
     this.adventureCrestEl = el(
       'div',
       { id: 'adventure-crest', className: 'adventure-crest hidden' },
       el(
         'div',
         { className: 'adventure-crest-divider top' },
-        el('span', { className: 'adventure-crest-line' }),
+        el('span', { className: 'adventure-crest-line top-lead' }),
         this.adventureCrestKicker,
         el('span', { className: 'adventure-crest-line' }),
       ),
       this.adventureCrestTitle,
+      this.adventureCrestMeta,
       this.adventureCrestSub,
       el(
         'div',
         { className: 'adventure-crest-divider bottom' },
-        el('span', { className: 'adventure-crest-line' }),
-        el('span', { className: 'adventure-crest-diamond', text: '◆' }),
+        el('span', { className: 'adventure-crest-line bottom-lead' }),
+        this.adventureCrestReward,
+        this.adventureCrestDiamond,
         el('span', { className: 'adventure-crest-line' }),
       ),
     );
-    this.adventureCrestEl.setAttribute('aria-hidden', 'true');
+    this.adventureCrestEl.setAttribute('role', 'status');
+    this.adventureCrestEl.setAttribute('aria-live', 'polite');
     this.shellEl.appendChild(this.adventureCrestEl);
   }
 
@@ -755,39 +814,105 @@ export class GameUI {
           '🧭',
         );
         if (state.phase === 'playing') {
-          this.showAdventureCrest(
-            'region',
-            '✦ VÙNG ĐẤT MỚI ✦',
-            reg?.nameVi ?? '🗺️ Vùng Đất Huyền Thoại',
-            'Khám phá vùng đất mới của Vương Quốc ✨',
-          );
+          this.showAdventureCrest({
+            variant: 'region',
+            kicker: '✦ VÙNG ĐẤT MỚI ✦',
+            title: reg?.nameVi ?? '🗺️ Vùng Đất Huyền Thoại',
+            subtitle: 'Khám phá vùng đất mới của Vương Quốc ✨',
+            durationMs: 2600,
+          });
         }
         break;
       }
 
       case 'landmark_discovered': {
-        const landmarks = state.landmarks ?? DEFAULT_LANDMARKS;
-        const lm = event.landmarkId ? landmarks.find((l) => l.id === event.landmarkId) : null;
+        const lm = findLandmarkById(event.landmarkId, state.landmarks);
         const pts = event.points ?? 200;
         const lmTitle = lm?.nameVi ?? '🌟 Kỳ Quan Khổng Lồ';
         if (screenPos) {
           this.popups.spawnCelebration(screenPos.x, screenPos.y, `+${pts} ✨`, '#ffd447');
         }
-        this.showToast(
-          '🌟 Khám Phá Kỳ Quan!',
-          event.messageVi ?? `✨ Khám phá ${lmTitle}! (+${pts}đ) 🌟`,
-          '🏛️',
-        );
-        if (state.phase === 'playing') {
-          this.lastLandmarkCrestTitle = lmTitle;
-          this.lastLandmarkCrestAtMs = performance.now();
-          this.showAdventureCrest(
-            'landmark',
-            '✦ KỲ QUAN HUYỀN THOẠI ✦',
-            lmTitle,
-            `+${pts}đ • Hồi đầy Lướt ✨`,
+        if (lm?.isRealWonder) {
+          const placeLabel = lm.countryVi ? ` (${lm.countryVi})` : '';
+          this.showToast(
+            '🌍 Kỳ Quan Thế Giới!',
+            `${lmTitle}${placeLabel} • +${pts}đ ✨`,
+            lm.icon || '🌍',
+          );
+        } else {
+          this.showToast(
+            '🌟 Khám Phá Kỳ Quan!',
+            event.messageVi ?? `✨ Khám phá ${lmTitle}! (+${pts}đ) 🌟`,
+            '🏛️',
           );
         }
+        if (state.phase === 'playing') {
+          this.lastLandmarkCrestTitle = lmTitle;
+          this.lastLandmarkCrestLandmark = lm;
+          this.lastLandmarkCrestAtMs = performance.now();
+          if (lm?.isRealWonder) {
+            const countryPill = lm.countryVi
+              ? lm.continentVi
+                ? `📍 ${lm.countryVi} • ${lm.continentVi}`
+                : `📍 ${lm.countryVi}`
+              : '';
+            this.showAdventureCrest({
+              variant: 'wonder',
+              kicker: '✦ KỲ QUAN THẾ GIỚI ✦',
+              title: lmTitle,
+              subtitle: lm.factShortVi ?? `+${pts}đ • Hồi đầy Lướt ✨`,
+              countryBadge: countryPill,
+              rewardBadge: `+${pts}đ • Hồi Lướt ✨`,
+              landmarkId: lm.id,
+              durationMs: 6500,
+              isKnowledgeCard: true,
+            });
+          } else {
+            const hasFact = Boolean(lm?.factShortVi);
+            this.showAdventureCrest({
+              variant: 'landmark',
+              kicker: '✦ KỲ QUAN HUYỀN THOẠI ✦',
+              title: lmTitle,
+              subtitle: lm?.factShortVi ?? `+${pts}đ • Hồi đầy Lướt ✨`,
+              rewardBadge: hasFact ? `+${pts}đ • Hồi Lướt ✨` : '',
+              landmarkId: hasFact && lm ? lm.id : null,
+              durationMs: hasFact ? 4800 : 2600,
+              isKnowledgeCard: hasFact,
+            });
+          }
+        }
+        break;
+      }
+
+      case 'landmark_visit': {
+        const lm = findLandmarkById(event.landmarkId, state.landmarks);
+        if (!lm || state.phase !== 'playing') break;
+        const now = performance.now();
+        if (
+          this.activeCrestLandmarkId === lm.id &&
+          this.lastVisitCrestLandmarkId === lm.id &&
+          now - this.lastVisitCrestAtMs < 1500
+        ) {
+          break;
+        }
+        this.lastVisitCrestLandmarkId = lm.id;
+        this.lastVisitCrestAtMs = now;
+        const isReal = Boolean(lm.isRealWonder);
+        const countryPill = lm.countryVi
+          ? lm.continentVi
+            ? `📍 ${lm.countryVi} • ${lm.continentVi}`
+            : `📍 ${lm.countryVi}`
+          : '';
+        this.showAdventureCrest({
+          variant: isReal ? 'wonder' : 'landmark',
+          kicker: isReal ? '🌍 KHÁM PHÁ KIẾN THỨC' : '✦ KỲ QUAN VƯƠNG QUỐC ✦',
+          title: lm.nameVi,
+          subtitle: lm.factShortVi ?? 'Ghé thăm kỳ quan tuyệt đẹp của thế giới ✨',
+          countryBadge: countryPill,
+          landmarkId: lm.id,
+          durationMs: 5500,
+          isKnowledgeCard: true,
+        });
         break;
       }
 
@@ -812,22 +937,55 @@ export class GameUI {
             this.lastLandmarkCrestTitle.length > 0 &&
             performance.now() - this.lastLandmarkCrestAtMs < 120;
           if (sameTickAsLandmark) {
-            this.showAdventureCrest(
-              'chapter',
-              `✦ KỲ QUAN HUYỀN THOẠI • CHƯƠNG ${ch} ✦`,
-              this.lastLandmarkCrestTitle,
-              `+200đ • Hồi đầy Lướt • Hoàn thành Chương ${ch} (+${pts}đ) 🏆`,
-            );
+            const lm = this.lastLandmarkCrestLandmark;
+            if (lm?.isRealWonder) {
+              const countryPill = lm.countryVi
+                ? lm.continentVi
+                  ? `📍 ${lm.countryVi} • ${lm.continentVi}`
+                  : `📍 ${lm.countryVi}`
+                : '';
+              this.showAdventureCrest({
+                variant: 'wonder',
+                kicker: `✦ KỲ QUAN THẾ GIỚI • CHƯƠNG ${ch} ✦`,
+                title: lm.nameVi,
+                subtitle: lm.factShortVi ?? `+200đ • Hoàn thành Chương ${ch} (+${pts}đ) 🏆`,
+                countryBadge: countryPill,
+                rewardBadge: `+200đ • Chương ${ch} (+${pts}đ) 🏆`,
+                landmarkId: lm.id,
+                durationMs: 6500,
+                isKnowledgeCard: true,
+              });
+            } else if (lm?.factShortVi) {
+              this.showAdventureCrest({
+                variant: 'chapter',
+                kicker: `✦ KỲ QUAN HUYỀN THOẠI • CHƯƠNG ${ch} ✦`,
+                title: this.lastLandmarkCrestTitle,
+                subtitle: lm.factShortVi,
+                rewardBadge: `+200đ • Chương ${ch} (+${pts}đ) 🏆`,
+                landmarkId: lm.id,
+                durationMs: 5200,
+                isKnowledgeCard: true,
+              });
+            } else {
+              this.showAdventureCrest({
+                variant: 'chapter',
+                kicker: `✦ KỲ QUAN HUYỀN THOẠI • CHƯƠNG ${ch} ✦`,
+                title: this.lastLandmarkCrestTitle,
+                subtitle: `+200đ • Hồi đầy Lướt • Hoàn thành Chương ${ch} (+${pts}đ) 🏆`,
+                durationMs: 2800,
+              });
+            }
           } else {
             const chapterHeadline =
               event.messageVi?.replace(/^[^C]*?(Chương\s+\d+:[^!(]+).*$/u, '$1').trim() ||
               `Chương ${ch}: Huyền Thoại Vương Quốc`;
-            this.showAdventureCrest(
-              'chapter',
-              '✦ HOÀN THÀNH CHƯƠNG ✦',
-              `👑 ${chapterHeadline}`,
-              `+${pts}đ • +15 XP 🏆`,
-            );
+            this.showAdventureCrest({
+              variant: 'chapter',
+              kicker: '✦ HOÀN THÀNH CHƯƠNG ✦',
+              title: `👑 ${chapterHeadline}`,
+              subtitle: `+${pts}đ • +15 XP 🏆`,
+              durationMs: 2600,
+            });
           }
         }
         break;
@@ -936,41 +1094,101 @@ export class GameUI {
     this.hud.setPanoramicActive(active);
   }
 
-  private showAdventureCrest(
-    variant: 'region' | 'landmark' | 'chapter',
-    kicker: string,
-    title: string,
-    subtitle: string,
-  ): void {
-    if (this.adventureCrestTimer !== null) {
-      clearTimeout(this.adventureCrestTimer);
-      this.adventureCrestTimer = null;
-    }
-    this.adventureCrestKicker.textContent = kicker;
-    this.adventureCrestTitle.textContent = title;
-    this.adventureCrestSub.textContent = subtitle;
+  private showAdventureCrest(opts: AdventureCrestOptions): void {
+    this.clearAdventureCrestTimers();
+    const durationMs = opts.durationMs ?? 2600;
+    const countryBadge = opts.countryBadge?.trim() ?? '';
+    const rewardBadge = opts.rewardBadge?.trim() ?? '';
+    const landmarkId = opts.landmarkId ?? null;
+    const showSpeakBtn = Boolean(landmarkId);
+    const hasMeta = countryBadge.length > 0 || showSpeakBtn;
+
+    this.activeCrestLandmarkId = landmarkId;
+    this.adventureCrestKicker.textContent = opts.kicker;
+    this.adventureCrestTitle.textContent = opts.title;
+    this.adventureCrestSub.textContent = opts.subtitle;
+    this.adventureCrestSub.classList.toggle('is-fact', Boolean(opts.isKnowledgeCard));
+
+    this.adventureCrestCountry.textContent = countryBadge;
+    this.adventureCrestCountry.classList.toggle('hidden', countryBadge.length === 0);
+
+    const hasReward = rewardBadge.length > 0;
+    this.adventureCrestReward.textContent = rewardBadge;
+    this.adventureCrestReward.classList.toggle('hidden', !hasReward);
+    this.adventureCrestDiamond.classList.toggle('hidden', hasReward);
+
+    this.adventureCrestSpeakBtn.classList.toggle('hidden', !showSpeakBtn);
+    this.adventureCrestMeta.classList.toggle('hidden', !hasMeta);
+
+    this.adventureCrestEl.style.transition = 'none';
     this.adventureCrestEl.classList.remove(
       'hidden',
       'crest-region',
       'crest-landmark',
+      'crest-wonder',
       'crest-chapter',
+      'crest-knowledge',
       'crest-active',
+      'crest-leaving',
     );
-    this.adventureCrestEl.classList.add(`crest-${variant}`);
+    this.adventureCrestEl.classList.add(`crest-${opts.variant}`);
+    if (opts.isKnowledgeCard) {
+      this.adventureCrestEl.classList.add('crest-knowledge');
+    }
     void this.adventureCrestEl.offsetWidth;
+    this.adventureCrestEl.style.transition = '';
     this.adventureCrestEl.classList.add('crest-active');
 
-    this.adventureCrestTimer = setTimeout(() => {
-      this.hideAdventureCrest();
-    }, 2600);
+    this.scheduleAdventureCrestHide(durationMs);
   }
 
-  private hideAdventureCrest(): void {
+  private scheduleAdventureCrestHide(durationMs: number): void {
+    this.clearAdventureCrestTimers();
+    const fadeDelay = Math.max(400, durationMs - 340);
+    this.adventureCrestFadeTimer = setTimeout(() => {
+      this.adventureCrestEl.classList.remove('crest-active');
+      this.adventureCrestEl.classList.add('crest-leaving');
+      this.adventureCrestFadeTimer = null;
+    }, fadeDelay);
+    this.adventureCrestTimer = setTimeout(() => {
+      this.hideAdventureCrest();
+    }, durationMs);
+  }
+
+  private clearAdventureCrestTimers(): void {
+    if (this.adventureCrestFadeTimer !== null) {
+      clearTimeout(this.adventureCrestFadeTimer);
+      this.adventureCrestFadeTimer = null;
+    }
     if (this.adventureCrestTimer !== null) {
       clearTimeout(this.adventureCrestTimer);
       this.adventureCrestTimer = null;
     }
-    this.adventureCrestEl.classList.remove('crest-active');
+  }
+
+  private flashAdventureSpeakButton(): void {
+    if (this.adventureSpeakPulseTimer !== null) {
+      clearTimeout(this.adventureSpeakPulseTimer);
+      this.adventureSpeakPulseTimer = null;
+    }
+    this.adventureCrestSpeakBtn.classList.remove('is-speaking');
+    void this.adventureCrestSpeakBtn.offsetWidth;
+    this.adventureCrestSpeakBtn.classList.add('is-speaking');
+    this.adventureSpeakPulseTimer = setTimeout(() => {
+      this.adventureCrestSpeakBtn.classList.remove('is-speaking');
+      this.adventureSpeakPulseTimer = null;
+    }, 650);
+  }
+
+  private hideAdventureCrest(): void {
+    this.clearAdventureCrestTimers();
+    if (this.adventureSpeakPulseTimer !== null) {
+      clearTimeout(this.adventureSpeakPulseTimer);
+      this.adventureSpeakPulseTimer = null;
+    }
+    this.activeCrestLandmarkId = null;
+    this.adventureCrestSpeakBtn.classList.remove('is-speaking');
+    this.adventureCrestEl.classList.remove('crest-active', 'crest-leaving');
     this.adventureCrestEl.classList.add('hidden');
   }
 

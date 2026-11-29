@@ -25,8 +25,8 @@ import {
   clamp,
   computeLeaderboard,
   createInitialState,
-  DEFAULT_LANDMARKS,
   euclideanDistance,
+  findLandmarkById,
   normalizeAngle,
   powerFormForSkin,
   reduce,
@@ -328,8 +328,10 @@ function bootstrap(): void {
       if (state.phase !== 'playing') return;
       if (state.castleInterior !== null) {
         dispatch({ type: 'exit_castle' });
-      } else if (state.inShelter) {
+      } else if (state.princessStage === 'princess' && state.inShelter) {
         dispatch({ type: 'enter_castle' });
+      } else if (state.princessStage === 'snake') {
+        controls.togglePrincess();
       }
     },
     cameraLook(nx: number, ny: number) {
@@ -429,6 +431,13 @@ function bootstrap(): void {
     onSpeakQuest() {
       voice.speakQuest(state.quest);
     },
+    onSpeakLandmark(landmarkId: string) {
+      sound.unlock();
+      const lm = findLandmarkById(landmarkId, state.landmarks);
+      if (!lm) return;
+      sound.playWonderChime(lm.kind);
+      voice.speakLandmark(lm, state.ageProfile);
+    },
     onTogglePrincess() {
       controls.togglePrincess();
     },
@@ -446,6 +455,18 @@ function bootstrap(): void {
       sound.unlock();
       if (state.phase === 'playing' && state.castleInterior !== null) {
         dispatch({ type: 'exit_castle' });
+      }
+    },
+    onSwitchCastle(delta: -1 | 1) {
+      sound.unlock();
+      if (state.phase !== 'playing' || state.castleInterior === null) return;
+      const shelters = state.shelters;
+      if (shelters.length === 0) return;
+      const curIdx = shelters.findIndex((s) => s.id === state.castleInterior?.shelterId);
+      const nextIdx = ((curIdx >= 0 ? curIdx : 0) + delta + shelters.length) % shelters.length;
+      const target = shelters[nextIdx];
+      if (target) {
+        dispatch({ type: 'enter_castle', shelterId: target.id });
       }
     },
     onEquipCastleItem(slot: CastleCosmeticSlot, kind: ShelterKind | null) {
@@ -760,8 +781,7 @@ function bootstrap(): void {
 
   function teleportToLandmarkForTest(landmarkId = 'landmark-world-tree'): boolean {
     if (state.phase !== 'playing') return false;
-    const landmarks = state.landmarks ?? DEFAULT_LANDMARKS;
-    const lm = landmarks.find((item) => item.id === landmarkId);
+    const lm = findLandmarkById(landmarkId, state.landmarks);
     if (!lm) return false;
 
     const targetPos: Vec2 = { x: lm.x, z: lm.z };
@@ -792,6 +812,7 @@ function bootstrap(): void {
       prevSnake: nextPrevSnake,
       inShelter: false,
       currentShelterId: null,
+      currentLandmarkId: null,
       bots: safeBots,
       activeBossId,
       hazards: state.hazards.filter((h) => euclideanDistance(h.cell, targetPos) >= 15),
@@ -820,9 +841,6 @@ function bootstrap(): void {
 
   function enterCastleForTest(shelterId = 'shelter-castle-center'): boolean {
     if (state.phase !== 'playing') return false;
-    if (state.castleInterior !== null && state.castleInterior.shelterId !== shelterId) {
-      dispatch({ type: 'exit_castle' });
-    }
     dispatch({ type: 'enter_castle', shelterId });
     return state.castleInterior !== null;
   }

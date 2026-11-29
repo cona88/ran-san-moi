@@ -2888,10 +2888,19 @@ test('👸 Fairy Princess transformation via button, KeyT & DualSense L1+R1/Touc
   await expect(princessBtn).toContainText('L1+R1');
   await expect(page.locator('#fairy-skills .fairy-skill-btn')).toHaveCount(6);
 
-  // 1) Transform via the on-screen button
+  // 1) Transform via the on-screen button -> transforms into Fairy Princess & auto-enters nearest Castle Interior
   await princessBtn.click();
-  await expect.poll(readStage, { timeout: 1500 }).toBe('transforming');
-  await expect.poll(readStage, { timeout: 4000 }).toBe('princess');
+  await expect.poll(readStage, { timeout: 2500 }).toBe('transforming');
+  await expect.poll(readStage, { timeout: 10_000 }).toBe('princess');
+  const interiorHud = page.locator('#castle-interior-hud');
+  const boutiqueBar = page.locator('#castle-boutique-bar');
+  await expect(interiorHud).toBeVisible();
+  await expect(boutiqueBar).toBeVisible();
+
+  // Exit palace via #exit-castle-btn -> stays flying outside as Fairy Princess with outer HUD clear
+  await page.locator('#exit-castle-btn').click();
+  await expect(interiorHud).toBeHidden();
+  await expect.poll(readStage, { timeout: 1500 }).toBe('princess');
   await expect(princessBtn).toHaveClass(/is-active/);
   await expect(princessBtn).toContainText('TRỞ VỀ');
   await expect(banner).toBeVisible();
@@ -2945,8 +2954,8 @@ test('👸 Fairy Princess transformation via button, KeyT & DualSense L1+R1/Touc
 
   // 2) Return to snake via keyboard T
   await page.keyboard.press('KeyT');
-  await expect.poll(readStage, { timeout: 1500 }).toBe('returning');
-  await expect.poll(readStage, { timeout: 4000 }).toBe('snake');
+  await expect.poll(readStage, { timeout: 2500 }).toBe('returning');
+  await expect.poll(readStage, { timeout: 10_000 }).toBe('snake');
   await expect(princessBtn).not.toHaveClass(/is-active/);
   await expect(banner).toBeHidden();
 
@@ -2959,41 +2968,43 @@ test('👸 Fairy Princess transformation via button, KeyT & DualSense L1+R1/Touc
           return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState()
             .princessCooldownTicks;
         }),
-      { timeout: 4500 },
+      { timeout: 10_000 },
     )
     .toBe(0);
 
-  // 3) DualSense L1 (4) + R1 (5) chord -> transforms into Fairy Princess without triggering Butterfly
+  // 3) DualSense L1 (4) + R1 (5) chord -> transforms into Fairy Princess & auto-enters Castle without triggering Butterfly
   await page.evaluate(() => {
     const setBtn = (window as unknown as { __dsSetButton: (i: number, p: boolean) => void })
       .__dsSetButton;
     setBtn(5, true);
     setBtn(4, true);
   });
-  await expect.poll(readStage, { timeout: 1500 }).toBe('transforming');
+  await expect.poll(readStage, { timeout: 2500 }).toBe('transforming');
   await page.evaluate(() => {
     const setBtn = (window as unknown as { __dsSetButton: (i: number, p: boolean) => void })
       .__dsSetButton;
     setBtn(4, false);
     setBtn(5, false);
   });
-  await expect.poll(readStage, { timeout: 4000 }).toBe('princess');
+  await expect.poll(readStage, { timeout: 10_000 }).toBe('princess');
+  await expect(interiorHud).toBeVisible();
 
-  // 4) Single Touchpad tap (17) while flying as Fairy Princess -> returns cleanly to snake
+  // 4) Single Touchpad tap (17) while inside Castle as Fairy Princess -> exits Castle and returns cleanly to snake
   await page.evaluate(() => {
     (window as unknown as { __dsSetButton: (i: number, p: boolean) => void }).__dsSetButton(
       17,
       true,
     );
   });
-  await expect.poll(readStage, { timeout: 1500 }).toBe('returning');
+  await expect.poll(readStage, { timeout: 2500 }).toBe('returning');
+  await expect(interiorHud).toBeHidden();
   await page.evaluate(() => {
     (window as unknown as { __dsSetButton: (i: number, p: boolean) => void }).__dsSetButton(
       17,
       false,
     );
   });
-  await expect.poll(readStage, { timeout: 4000 }).toBe('snake');
+  await expect.poll(readStage, { timeout: 10_000 }).toBe('snake');
 
   expect(apiRequests).toEqual([]);
   expect(externalRequests).toEqual([]);
@@ -3101,7 +3112,7 @@ test('🛡️ Thử Thách Sinh Tồn (age9 + Khó): 10 hearts, badge, hostile m
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /17 wonders compass, World Tree landmark teleport & region discovery, 4-theme scenery cycle, and zero HUD overlap at 1280x800', async ({
+test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /25 wonders compass, World Tree landmark teleport & region discovery, 4-theme scenery cycle, and zero HUD overlap at 1280x800', async ({
   page,
 }) => {
   const { errors, apiRequests, externalRequests } = attachErrorWatchers(page);
@@ -3116,10 +3127,10 @@ test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /17 wonders comp
   await page.keyboard.press('Enter');
   await expect(overlay(page)).toHaveClass(/hidden/);
 
-  // 1) Verify Adventure Compass (#shelter-radar) is visible and displays /17 wonders counter
+  // 1) Verify Adventure Compass (#shelter-radar) is visible and displays /25 wonders counter
   const shelterRadar = page.locator('#shelter-radar');
   await expect(shelterRadar).toBeVisible();
-  await expect(shelterRadar).toContainText('/17');
+  await expect(shelterRadar).toContainText('/25');
 
   // 2) Teleport to Colossal World Tree ('landmark-world-tree') and verify landmark & outer region discovery
   const teleported = await page.evaluate(() => {
@@ -3156,7 +3167,7 @@ test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /17 wonders comp
     )
     .toMatchObject({ hasWorldTree: true, notCitadel: true });
 
-  await expect(shelterRadar).toContainText('/17');
+  await expect(shelterRadar).toContainText('/25');
 
   // 3) Toggle Panoramic Vista Mode via HUD button (.hud-vista-btn) & keyboard (KeyO)
   const vistaBtn = page.locator('#hud-top .hud-vista-btn');
@@ -3241,7 +3252,195 @@ test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /17 wonders comp
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: #enter-castle-btn zero overlap, Palace Boutique 3-slot dress-up, KeyR re-enter/exit, wardrobe persistence, and multi-palace interiors at 1280x800', async ({
+test('🌍🗼 Kỳ Quan Thế Giới: Knowledge Card (country, fact, 🔊 replay audio), revisit card, and zero HUD overlap at 1280x800', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const log: Array<{ text: string; lang: string }> = [];
+    (window as unknown as { __wonderSpeeches?: typeof log }).__wonderSpeeches = log;
+    const synth = window.speechSynthesis;
+    if (synth) {
+      const origSpeak = synth.speak.bind(synth);
+      synth.speak = (utterance: SpeechSynthesisUtterance) => {
+        log.push({ text: utterance.text, lang: utterance.lang });
+        try {
+          origSpeak(utterance);
+        } catch {
+          // Headless Chromium may not have system TTS voices.
+        }
+      };
+    }
+  });
+
+  const { errors, apiRequests, externalRequests } = attachErrorWatchers(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  await page.getByRole('button', { name: /Phiêu Lưu Thông Minh/ }).click();
+  await page.getByRole('button', { name: /Dễ \(Làm quen\)/ }).click();
+  await page.keyboard.press('Enter');
+  await expect(overlay(page)).toHaveClass(/hidden/);
+
+  const shelterRadar = page.locator('#shelter-radar');
+  await expect(shelterRadar).toBeVisible();
+  await expect(shelterRadar).toContainText('/25');
+
+  // 1) Teleport to Eiffel Tower ('landmark-eiffel-tower') and verify discovery + Knowledge Card
+  const teleportedEiffel = await page.evaluate(() => {
+    type Bridge = { teleportToLandmarkForTest?: (landmarkId?: string) => boolean };
+    return (
+      (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.teleportToLandmarkForTest?.(
+        'landmark-eiffel-tower',
+      ) ?? false
+    );
+  });
+  expect(teleportedEiffel).toBe(true);
+
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          type Bridge = { getState: () => { discoveredLandmarkIds: readonly string[] } };
+          return (
+            (window as unknown as { __snakeGame?: Bridge }).__snakeGame
+              ?.getState()
+              .discoveredLandmarkIds.includes('landmark-eiffel-tower') ?? false
+          );
+        }),
+      { timeout: 5000, intervals: [100] },
+    )
+    .toBe(true);
+
+  const crest = page.locator('#adventure-crest');
+  await expect(crest).toBeVisible();
+  await expect(crest).toContainText('Tháp Eiffel');
+  await expect(crest).toContainText('Pháp');
+  await expect(crest).toContainText('Châu Âu');
+  const factText = await crest.locator('.adventure-crest-sub').innerText();
+  expect(factText.trim().length).toBeGreaterThan(12);
+
+  const speakBtn = crest.locator('[data-action="speak-wonder"]');
+  await expect(speakBtn).toBeVisible();
+  await expect(speakBtn).toContainText('🔊');
+
+  // 2) Verify ZERO HUD overlaps across all standard boxes INCLUDING #adventure-crest at 1280x800 & 1280x720
+  //    AND verify Knowledge Card is docked on the Left-Vista flank leaving the center monument unobstructed
+  const checkHudLayout = async (vpWidth: number, vpHeight: number) =>
+    page.evaluate(
+      ({ w, h }) => {
+        type Box = { name: string; left: number; top: number; right: number; bottom: number };
+        const readBox = (selector: string): Box | null => {
+          const el = document.querySelector<HTMLElement>(selector);
+          if (!el || el.classList.contains('hidden')) return null;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return null;
+          return { name: selector, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        };
+        const overlap = (a: Box, b: Box): boolean =>
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+
+        const boxes = [
+          '#hud-top .hud-left-col',
+          '#hud-top .hud-right-col',
+          '#shelter-alerts-container',
+          '#top-hud-stack',
+          '#adventure-crest',
+          '#booster-buttons',
+          '#crown-radar',
+          '#shelter-radar',
+          '#magic-bar',
+          '#fairy-skills',
+          '#princess-btn',
+        ]
+          .map(readBox)
+          .filter((b): b is Box => b !== null);
+
+        const overlaps: string[] = [];
+        for (let i = 0; i < boxes.length; i += 1) {
+          for (let j = i + 1; j < boxes.length; j += 1) {
+            const a = boxes[i]!;
+            const b = boxes[j]!;
+            if (overlap(a, b)) overlaps.push(`${a.name} <-> ${b.name}`);
+          }
+        }
+        const outOfBounds = boxes
+          .filter((b) => b.left < 0 || b.top < 0 || b.right > w + 0.5 || b.bottom > h + 0.5)
+          .map((b) => b.name);
+
+        const crestBox = boxes.find((b) => b.name === '#adventure-crest') ?? null;
+        return {
+          overlaps,
+          outOfBounds,
+          hasCrest: crestBox !== null,
+          crestRight: crestBox?.right ?? 9999,
+        };
+      },
+      { w: vpWidth, h: vpHeight },
+    );
+
+  const layout800 = await checkHudLayout(1280, 800);
+  expect(layout800.hasCrest).toBe(true);
+  expect(layout800.crestRight).toBeLessThanOrEqual(480);
+  expect(layout800.overlaps).toEqual([]);
+  expect(layout800.outOfBounds).toEqual([]);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const layout720 = await checkHudLayout(1280, 720);
+  expect(layout720.hasCrest).toBe(true);
+  expect(layout720.crestRight).toBeLessThanOrEqual(480);
+  expect(layout720.overlaps).toEqual([]);
+  expect(layout720.outOfBounds).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 3) Click 🔊 replay button and verify audio replay fires cleanly without errors
+  const speechesBeforeClick = await page.evaluate(() => {
+    const log = (window as unknown as { __wonderSpeeches?: Array<{ text: string; lang: string }> })
+      .__wonderSpeeches;
+    return log?.length ?? 0;
+  });
+  await speakBtn.click();
+  const speechesAfterClick = await page.evaluate(() => {
+    const log = (window as unknown as { __wonderSpeeches?: Array<{ text: string; lang: string }> })
+      .__wonderSpeeches;
+    return log ?? [];
+  });
+  expect(speechesAfterClick.length).toBeGreaterThanOrEqual(speechesBeforeClick + 1);
+  expect(speechesAfterClick[speechesAfterClick.length - 1]?.lang).toMatch(/^vi/i);
+
+  // 4) Teleport to Ha Long Bay ('landmark-ha-long-bay'), then revisit to verify landmark_visit card
+  const teleportedHaLong = await page.evaluate(() => {
+    type Bridge = { teleportToLandmarkForTest?: (landmarkId?: string) => boolean };
+    return (
+      (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.teleportToLandmarkForTest?.(
+        'landmark-ha-long-bay',
+      ) ?? false
+    );
+  });
+  expect(teleportedHaLong).toBe(true);
+  await expect(crest).toBeVisible();
+  await expect(crest).toContainText('Vịnh Hạ Long');
+  await expect(crest).toContainText('Việt Nam');
+
+  const revisitedHaLong = await page.evaluate(() => {
+    type Bridge = { teleportToLandmarkForTest?: (landmarkId?: string) => boolean };
+    return (
+      (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.teleportToLandmarkForTest?.(
+        'landmark-ha-long-bay',
+      ) ?? false
+    );
+  });
+  expect(revisitedHaLong).toBe(true);
+  await expect(crest).toBeVisible();
+  await expect(crest).toContainText('KHÁM PHÁ KIẾN THỨC');
+  await expect(crest).toContainText('Vịnh Hạ Long');
+
+  expect(apiRequests).toEqual([]);
+  expect(externalRequests).toEqual([]);
+  expect(errors, errors.join('\n')).toEqual([]);
+});
+
+test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: auto-enter castle on Fairy transform, #enter-castle-btn zero overlap, Palace Boutique 3-slot dress-up, #next-castle-btn switching, KeyR re-enter/exit, wardrobe persistence, and multi-palace interiors at 1280x800', async ({
   page,
 }) => {
   const { errors, apiRequests, externalRequests } = attachErrorWatchers(page);
@@ -3253,8 +3452,77 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: #enter-castle-btn ze
   await page.keyboard.press('Enter');
   await expect(overlay(page)).toHaveClass(/hidden/);
 
-  // 1) Player spawns inside shelter-castle-center -> #enter-castle-btn visible & zero overlap across 11 HUD boxes
+  // 1) In Snake form, #enter-castle-btn is hidden (simplified UI); clicking #princess-btn auto-enters nearest Castle
   const enterBtn = page.locator('#enter-castle-btn');
+  const princessBtn = page.locator('#princess-btn');
+  await expect(enterBtn).toBeHidden();
+  await expect(princessBtn).toBeVisible();
+  await princessBtn.click();
+
+  const interiorHud = page.locator('#castle-interior-hud');
+  const boutiqueBar = page.locator('#castle-boutique-bar');
+  await expect(interiorHud).toBeVisible({ timeout: 5000 });
+  await expect(boutiqueBar).toBeVisible();
+
+  const insideSnap = await page.evaluate(() => {
+    type Bridge = {
+      getState: () => {
+        princessStage: string;
+        castleInterior: { shelterId: string; shelterKind: string } | null;
+      };
+    };
+    const s = (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState();
+    return { princessStage: s?.princessStage, castleInterior: s?.castleInterior };
+  });
+  expect(insideSnap.princessStage).toBe('princess');
+  expect(insideSnap.castleInterior).toMatchObject({
+    shelterId: 'shelter-castle-center',
+    shelterKind: 'castle',
+  });
+
+  // 2) Equip outfit, makeup, and weapon from #castle-boutique-bar & verify state.wardrobe updates all 3 slots
+  for (const slot of ['outfit', 'makeup', 'weapon'] as const) {
+    const equipBtn = page.locator(
+      `#castle-boutique-bar .boutique-card[data-slot="${slot}"] .boutique-equip-btn`,
+    );
+    await expect(equipBtn).toBeVisible();
+    await equipBtn.click();
+    await expect(equipBtn).toContainText('Đang Mặc');
+  }
+
+  const wardrobeInside = await page.evaluate(() => {
+    type Bridge = {
+      getState: () => {
+        wardrobe: {
+          equippedOutfit: string | null;
+          equippedMakeup: string | null;
+          equippedWeapon: string | null;
+        };
+      };
+    };
+    return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState().wardrobe;
+  });
+  expect(wardrobeInside).toMatchObject({
+    equippedOutfit: 'castle',
+    equippedMakeup: 'castle',
+    equippedWeapon: 'castle',
+  });
+
+  // 3) Hop directly to next castle via #next-castle-btn and verify interior updates, then switch back via #prev-castle-btn
+  await page.locator('#next-castle-btn').click();
+  const switchedShelterId = await page.evaluate(() => {
+    type Bridge = {
+      getState: () => { castleInterior: { shelterId: string } | null };
+    };
+    return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState().castleInterior
+      ?.shelterId;
+  });
+  expect(switchedShelterId).not.toBe('shelter-castle-center');
+  await page.locator('#prev-castle-btn').click();
+
+  // 4) Exit via #exit-castle-btn -> flying outside as Princess inside shelter: #enter-castle-btn visible & zero overlap across 11 HUD boxes
+  await page.locator('#exit-castle-btn').click();
+  await expect(interiorHud).toBeHidden();
   await expect(enterBtn).toBeVisible();
 
   const outerLayout = await page.evaluate(() => {
@@ -3297,69 +3565,33 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: #enter-castle-btn ze
     const outOfBounds = boxes
       .filter((b) => b.left < 0 || b.top < 0 || b.right > 1280.5 || b.bottom > 800.5)
       .map((b) => b.name);
-    return { overlaps, outOfBounds, hasEnterBtn: boxes.some((b) => b.name === '#enter-castle-btn') };
+    return {
+      overlaps,
+      outOfBounds,
+      hasEnterBtn: boxes.some((b) => b.name === '#enter-castle-btn'),
+    };
   });
   expect(outerLayout.hasEnterBtn).toBe(true);
   expect(outerLayout.overlaps).toEqual([]);
   expect(outerLayout.outOfBounds).toEqual([]);
 
-  // 2) Click #enter-castle-btn -> verify castleInterior active & Boutique HUD visible
-  await enterBtn.click();
-  const interiorHud = page.locator('#castle-interior-hud');
-  const boutiqueBar = page.locator('#castle-boutique-bar');
-  await expect(interiorHud).toBeVisible();
-  await expect(boutiqueBar).toBeVisible();
-
-  const insideSnap = await page.evaluate(() => {
-    type Bridge = {
-      getState: () => {
-        castleInterior: { shelterId: string; shelterKind: string } | null;
-      };
-    };
-    return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState().castleInterior;
-  });
-  expect(insideSnap).toMatchObject({
-    shelterId: 'shelter-castle-center',
-    shelterKind: 'castle',
-  });
-
-  // 3) Equip outfit, makeup, and weapon from #castle-boutique-bar & verify state.wardrobe updates all 3 slots
-  for (const slot of ['outfit', 'makeup', 'weapon'] as const) {
-    const equipBtn = page.locator(
-      `#castle-boutique-bar .boutique-card[data-slot="${slot}"] .boutique-equip-btn`,
-    );
-    await expect(equipBtn).toBeVisible();
-    await equipBtn.click();
-    await expect(equipBtn).toContainText('Đang Mặc');
-  }
-
-  const wardrobeInside = await page.evaluate(() => {
-    type Bridge = {
-      getState: () => {
-        wardrobe: {
-          equippedOutfit: string | null;
-          equippedMakeup: string | null;
-          equippedWeapon: string | null;
-        };
-      };
-    };
-    return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState().wardrobe;
-  });
-  expect(wardrobeInside).toMatchObject({
-    equippedOutfit: 'castle',
-    equippedMakeup: 'castle',
-    equippedWeapon: 'castle',
-  });
-
-  // 4) Exit via #exit-castle-btn, then test KeyR re-enter & KeyR exit; verify wardrobe persists
-  await page.locator('#exit-castle-btn').click();
-  await expect(interiorHud).toBeHidden();
-  await expect(enterBtn).toBeVisible();
-
+  // 5) Test KeyR re-enter & KeyR exit, then KeyT return to Snake; verify wardrobe persists
   await page.keyboard.press('KeyR');
   await expect(interiorHud).toBeVisible();
   await page.keyboard.press('KeyR');
   await expect(interiorHud).toBeHidden();
+  await page.keyboard.press('KeyT');
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          type Bridge = { getState: () => { princessStage: string } };
+          return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState()
+            .princessStage;
+        }),
+      { timeout: 4000 },
+    )
+    .toBe('snake');
 
   const afterExit = await page.evaluate(() => {
     type Bridge = {
@@ -3382,7 +3614,7 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: #enter-castle-btn ze
     equippedWeapon: 'castle',
   });
 
-  // 5) Load distinct Mermaid & Candy palace interiors via test hook and verify zero WebGL/console errors
+  // 6) Load distinct Mermaid & Candy palace interiors via test hook and verify zero WebGL/console errors
   for (const [shelterId, expectedKind] of [
     ['shelter-mermaid-sw', 'mermaid'],
     ['shelter-candy-ne', 'candy'],

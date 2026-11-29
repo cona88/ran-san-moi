@@ -2646,31 +2646,36 @@ canvas {
   }
 }
 
-/* ---------- Cinematic Region / Wonder / Chapter Discovery Crest ---------- */
+/* ---------- Cinematic Region / Wonder / Chapter Discovery Crest & Knowledge Card ---------- */
 #adventure-crest {
   --crest-accent: #ffd966;
   --crest-glow: rgba(255, 212, 71, 0.55);
   position: fixed;
-  top: 23%;
+  top: max(206px, 24%);
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) translateY(10px) scale(0.95);
   z-index: 25;
   pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 14px 36px 12px;
-  max-width: min(640px, calc(100vw - 48px));
+  gap: 5px;
+  padding: 12px 26px 10px;
+  width: fit-content;
+  max-width: min(500px, calc(100vw - 48px));
   text-align: center;
+  border-radius: 20px;
   background: radial-gradient(
     ellipse at center,
-    rgba(16, 10, 38, 0.72) 0%,
-    rgba(16, 10, 38, 0.36) 58%,
+    rgba(16, 10, 38, 0.74) 0%,
+    rgba(16, 10, 38, 0.38) 58%,
     rgba(16, 10, 38, 0) 100%
   );
   opacity: 0;
   will-change: transform, opacity;
+  transition:
+    opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #adventure-crest.hidden {
@@ -2687,21 +2692,51 @@ canvas {
   --crest-glow: rgba(255, 212, 71, 0.65);
 }
 
+#adventure-crest.crest-wonder {
+  --crest-accent: #ffd95e;
+  --crest-glow: rgba(94, 234, 212, 0.55);
+}
+
 #adventure-crest.crest-chapter {
   --crest-accent: #ffd447;
   --crest-glow: rgba(255, 168, 224, 0.68);
 }
 
+#adventure-crest.crest-knowledge {
+  min-width: min(350px, calc(100vw - 48px));
+  padding: 10px 20px 9px;
+  background: linear-gradient(
+    152deg,
+    rgba(18, 14, 48, 0.9) 0%,
+    rgba(28, 24, 68, 0.86) 52%,
+    rgba(13, 36, 58, 0.9) 100%
+  );
+  border: 1.5px solid color-mix(in srgb, var(--crest-accent) 76%, rgba(255, 255, 255, 0.45));
+  box-shadow:
+    0 12px 30px rgba(8, 6, 26, 0.52),
+    0 0 22px var(--crest-glow),
+    inset 0 1px 1px rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
 #adventure-crest.crest-active {
-  animation: adventure-crest-lifecycle 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
+#adventure-crest.crest-leaving {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-6px) scale(0.98);
 }
 
 .adventure-crest-divider {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  width: min(460px, 78vw);
+  gap: 10px;
+  width: min(410px, 74vw);
+  max-width: 100%;
 }
 
 .adventure-crest-line {
@@ -2713,9 +2748,9 @@ canvas {
 
 .adventure-crest-kicker {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 900;
-  letter-spacing: 2.4px;
+  letter-spacing: 2px;
   text-transform: uppercase;
   color: var(--crest-accent);
   text-shadow:
@@ -2725,25 +2760,122 @@ canvas {
 }
 
 .adventure-crest-title {
-  font-size: clamp(22px, 2.8vw, 31px);
+  font-size: clamp(20px, 2.3vw, 27px);
   font-weight: 900;
-  letter-spacing: 0.5px;
-  line-height: 1.18;
+  letter-spacing: 0.4px;
+  line-height: 1.15;
   color: #fffdf2;
   text-shadow:
     0 2px 10px rgba(10, 6, 28, 0.92),
-    0 0 22px var(--crest-glow),
-    0 0 40px rgba(255, 220, 120, 0.32);
+    0 0 20px var(--crest-glow),
+    0 0 36px rgba(255, 220, 120, 0.28);
+}
+
+.adventure-crest-meta {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 1px;
+}
+
+.adventure-crest-country,
+.adventure-crest-reward {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+  line-height: 1.32;
+  white-space: nowrap;
+}
+
+.adventure-crest-country {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(56, 246, 255, 0.16);
+  border: 1px solid rgba(114, 246, 255, 0.56);
+  color: #dffeff;
+  text-shadow: 0 1px 3px rgba(8, 16, 36, 0.85);
+}
+
+.adventure-crest-reward {
+  flex-shrink: 0;
+  background: rgba(255, 212, 71, 0.18);
+  border: 1px solid rgba(255, 217, 102, 0.62);
+  color: #fff3b8;
+  text-shadow: 0 1px 3px rgba(24, 14, 6, 0.85);
+}
+
+.adventure-crest-speak-btn {
+  pointer-events: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 232, 138, 0.92);
+  background: linear-gradient(135deg, #ff9f43 0%, #ff5ec4 55%, #38d9f5 100%);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  text-shadow: 0 1px 3px rgba(20, 8, 42, 0.72);
+  box-shadow:
+    0 3px 12px rgba(255, 118, 198, 0.42),
+    0 0 12px rgba(255, 224, 102, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.65);
+  transition:
+    transform 0.14s ease,
+    filter 0.16s ease,
+    box-shadow 0.18s ease;
+}
+
+.adventure-crest-speak-btn:hover {
+  transform: scale(1.06);
+  filter: brightness(1.1);
+  box-shadow:
+    0 5px 16px rgba(255, 118, 198, 0.58),
+    0 0 18px rgba(114, 246, 255, 0.65);
+}
+
+.adventure-crest-speak-btn:active,
+.adventure-crest-speak-btn.is-speaking {
+  transform: scale(0.96);
+  filter: brightness(1.16);
+  border-color: #7ef8ff;
 }
 
 .adventure-crest-sub {
   font-size: 13px;
   font-weight: 800;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.3px;
   color: #fff2c6;
   text-shadow:
     0 1px 6px rgba(10, 6, 28, 0.9),
     0 0 12px var(--crest-glow);
+}
+
+.adventure-crest-sub.is-fact {
+  max-width: 452px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.36;
+  letter-spacing: 0.15px;
+  color: #f4f9ff;
+  text-shadow: 0 1px 4px rgba(8, 6, 24, 0.92);
 }
 
 .adventure-crest-diamond {
@@ -2754,22 +2886,114 @@ canvas {
   text-shadow: 0 0 10px var(--crest-glow);
 }
 
-@keyframes adventure-crest-lifecycle {
-  0% {
-    opacity: 0;
-    transform: translateX(-50%) translateY(10px) scale(0.94);
+/* Desktop Left-Vista flank docking for Knowledge Cards so center 3D monuments stay 100% unobstructed */
+@media (min-width: 1024px) {
+  #adventure-crest.crest-knowledge {
+    left: 140px;
+    top: 204px;
+    width: min(330px, calc(100vw - 560px));
+    min-width: 0;
+    max-width: 330px;
+    align-items: flex-start;
+    text-align: left;
+    gap: 5px;
+    padding: 10px 14px 9px;
+    border-radius: 18px;
+    transform-origin: left top;
+    transform: translateY(10px) scale(0.96);
   }
-  14% {
+
+  #adventure-crest.crest-knowledge.crest-active {
     opacity: 1;
-    transform: translateX(-50%) translateY(0) scale(1);
+    transform: translateY(0) scale(1);
   }
-  82% {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0) scale(1);
-  }
-  100% {
+
+  #adventure-crest.crest-knowledge.crest-leaving {
     opacity: 0;
-    transform: translateX(-50%) translateY(-8px) scale(0.98);
+    transform: translateY(-6px) scale(0.98);
+  }
+
+  #adventure-crest.crest-knowledge .adventure-crest-divider {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  #adventure-crest.crest-knowledge .adventure-crest-line.top-lead,
+  #adventure-crest.crest-knowledge .adventure-crest-line.bottom-lead {
+    display: none;
+  }
+
+  #adventure-crest.crest-knowledge .adventure-crest-kicker {
+    font-size: 10px;
+    letter-spacing: 1.4px;
+  }
+
+  #adventure-crest.crest-knowledge .adventure-crest-title {
+    font-size: clamp(18px, 1.7vw, 22px);
+    line-height: 1.18;
+  }
+
+  #adventure-crest.crest-knowledge .adventure-crest-meta {
+    justify-content: space-between;
+  }
+
+  #adventure-crest.crest-knowledge .adventure-crest-speak-btn {
+    margin-left: auto;
+  }
+
+  #adventure-crest.crest-knowledge .adventure-crest-sub.is-fact {
+    max-width: none;
+    width: 100%;
+    font-size: 12px;
+    line-height: 1.38;
+  }
+}
+
+/* Compact vertical HUD tightening for 1280x720 and laptop viewports (zero right-column overlap) */
+@media (max-height: 760px) {
+  #booster-buttons {
+    top: 54%;
+    gap: 7px;
+  }
+  .booster-btn {
+    gap: 2px;
+  }
+  .booster-orb {
+    width: 48px;
+    height: 48px;
+  }
+  .booster-symbol {
+    font-size: 19px;
+  }
+  .booster-level .booster-symbol {
+    font-size: 12px;
+  }
+  .booster-caption {
+    padding: 1px 6px;
+    font-size: 9px;
+  }
+  .booster-hotkey {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+  #crown-radar {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 84px);
+    padding: 6px 12px;
+  }
+  #shelter-radar {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 128px);
+    padding: 5px 11px;
+  }
+}
+
+@media (max-height: 680px) {
+  #adventure-crest:not(.crest-knowledge) {
+    top: 162px;
+    padding: 8px 18px 8px;
+  }
+  #adventure-crest.crest-knowledge {
+    top: 186px;
   }
 }
 
@@ -3356,8 +3580,12 @@ canvas {
   #shelter-radar.urgent {
     animation: none;
   }
+  #adventure-crest,
   #adventure-crest.crest-active {
     animation: none;
+    transition: none;
+  }
+  #adventure-crest.crest-active {
     opacity: 1;
   }
   #enter-castle-btn {
@@ -3453,6 +3681,7 @@ canvas {
 .magic-ui-shell.in-castle-interior #shelter-radar,
 .magic-ui-shell.in-castle-interior #top-hud-stack,
 .magic-ui-shell.in-castle-interior #shelter-alerts-container,
+.magic-ui-shell.in-castle-interior #adventure-crest,
 .magic-ui-shell.in-castle-interior #leaderboard-panel {
   display: none !important;
 }
@@ -3543,6 +3772,44 @@ canvas {
 
 #exit-castle-btn:active {
   transform: scale(0.96);
+}
+
+.castle-title-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.castle-switch-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 224, 140, 0.72);
+  background: rgba(255, 224, 140, 0.16);
+  color: #fff5c8;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background 0.14s ease,
+    transform 0.12s ease;
+}
+
+.castle-switch-btn:hover {
+  background: rgba(255, 224, 140, 0.32);
+  transform: scale(1.08);
+}
+
+.castle-switch-btn:active {
+  transform: scale(0.94);
 }
 
 .castle-header-title {

@@ -134,6 +134,8 @@ export class CastleInteriorUI {
   private readonly headerEl: HTMLElement;
   private readonly collectorBadgeEl: HTMLElement;
   private readonly exitBtnEl: HTMLButtonElement;
+  private readonly prevCastleBtnEl: HTMLButtonElement;
+  private readonly nextCastleBtnEl: HTMLButtonElement;
   private readonly titleEl: HTMLElement;
   private readonly subtitleEl: HTMLElement;
   private readonly zonePromptEl: HTMLElement;
@@ -200,6 +202,37 @@ export class CastleInteriorUI {
       this.exitBtnEl,
     );
     this.titleEl = el('div', { className: 'castle-header-title', text: '' });
+    this.prevCastleBtnEl = el('button', {
+      id: 'prev-castle-btn',
+      className: 'castle-switch-btn',
+      type: 'button',
+      text: '‹',
+      title: 'Tham quan lâu đài trước',
+      ariaLabel: 'Tham quan lâu đài trước',
+    });
+    this.prevCastleBtnEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.callbacks.onSwitchCastle?.(-1);
+    });
+    this.nextCastleBtnEl = el('button', {
+      id: 'next-castle-btn',
+      className: 'castle-switch-btn',
+      type: 'button',
+      text: '›',
+      title: 'Tham quan lâu đài tiếp theo',
+      ariaLabel: 'Tham quan lâu đài tiếp theo',
+    });
+    this.nextCastleBtnEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.callbacks.onSwitchCastle?.(1);
+    });
+    const titleNavRow = el(
+      'div',
+      { className: 'castle-title-nav-row' },
+      this.prevCastleBtnEl,
+      this.titleEl,
+      this.nextCastleBtnEl,
+    );
     this.subtitleEl = el('div', { className: 'castle-header-subtitle', text: '' });
     this.zonePromptEl = el('div', { className: 'castle-zone-prompt', text: '' });
 
@@ -207,7 +240,7 @@ export class CastleInteriorUI {
       'div',
       { id: 'castle-interior-header', className: 'castle-interior-header' },
       topRow,
-      this.titleEl,
+      titleNavRow,
       this.subtitleEl,
       this.zonePromptEl,
     );
@@ -238,6 +271,7 @@ export class CastleInteriorUI {
     const canShowEnter =
       state.phase === 'playing' &&
       interior === null &&
+      state.princessStage === 'princess' &&
       state.inShelter &&
       state.currentShelterId !== null;
 

@@ -26,9 +26,8 @@ export class PrincessButton {
         id: 'princess-btn',
         className: 'princess-transform-btn hidden',
         type: 'button',
-        title:
-          'Hóa Tiên Nữ bay tham quan lâu đài (DualSense: L1+R1, L2+R1 hoặc L2+Touchpad • Phím: T)',
-        ariaLabel: 'Hóa Tiên Nữ bay tham quan lâu đài',
+        title: 'Biến thành Tiên Nữ & tự động vào Lâu Đài tham quan (DualSense: L1+R1 • Phím: T)',
+        ariaLabel: 'Biến thành Tiên Nữ & tự động vào Lâu Đài tham quan',
       },
       this.emojiEl,
       textWrap,
@@ -80,7 +79,7 @@ export class PrincessButton {
         this.labelEl.textContent = 'TIÊN NỮ';
         this.hintEl.textContent = 'L1+R1 • T';
         this.rootEl.title = available
-          ? 'Hóa Tiên Nữ bay tham quan lâu đài (DualSense: L1+R1, L2+R1 hoặc L2+Touchpad • Phím: T)'
+          ? 'Biến thành Tiên Nữ & tự động vào Lâu Đài tham quan (DualSense: L1+R1, L2+R1 hoặc L2+Touchpad • Phím: T)'
           : 'Chưa thể hóa Tiên Nữ lúc này (đang có quái vật, đang bay bướm hoặc đang hồi phép)';
         break;
     }

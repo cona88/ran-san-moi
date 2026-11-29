@@ -80,6 +80,22 @@ function landmarkShortName(kind: LandmarkKind | string, fallbackNameVi: string):
       return 'Đền Ánh Trăng';
     case 'dragon_colosseum':
       return 'Đấu Trường Rồng';
+    case 'eiffel_tower':
+      return 'Tháp Eiffel';
+    case 'great_pyramid':
+      return 'Kim Tự Tháp Giza';
+    case 'great_wall':
+      return 'Vạn Lý Trường Thành';
+    case 'taj_mahal':
+      return 'Đền Taj Mahal';
+    case 'roman_colosseum':
+      return 'Đấu Trường La Mã';
+    case 'statue_of_liberty':
+      return 'Tượng Nữ Thần Tự Do';
+    case 'sydney_opera':
+      return 'Nhà Hát Sydney';
+    case 'ha_long_bay':
+      return 'Vịnh Hạ Long';
     default:
       return fallbackNameVi.replace(/^\S+\s+/u, '').trim() || 'Kỳ Quan';
   }
@@ -1083,7 +1099,7 @@ export class HudBar {
     const isMonsterActive = isWarning || isStrike;
     const isDanger = isMonsterActive && !inShelter;
 
-    // Nearest physical storm shelter (always used when monster calamity is active, or as fallback when all 17 wonders are discovered)
+    // Nearest physical storm shelter (always used when monster calamity is active, or as fallback when all 25 wonders are discovered)
     let nearestShelter: ShelterHouse = shelters[0]!;
     let minShelterDist = Math.hypot(nearestShelter.x - head.x, nearestShelter.z - head.z);
     for (let i = 1; i < shelters.length; i++) {

@@ -32,10 +32,12 @@ export interface GameUICallbacks {
   onCastFairySkill(skill: FairySkillKind): void;
   onButterflyHold?(active: boolean): void;
   onSpeakQuest?(): void;
+  readonly onSpeakLandmark?: (landmarkId: string) => void;
   onTogglePrincess?(): void;
   onToggleVista?(): boolean;
   onEnterCastle?(): void;
   onExitCastle?(): void;
+  onSwitchCastle?(delta: -1 | 1): void;
   onEquipCastleItem?(slot: CastleCosmeticSlot, kind: ShelterKind | null): void;
 }
 
