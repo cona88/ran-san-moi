@@ -36,10 +36,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DEFAULT_LANDMARKS } from '../core/adventure';
 import type { GameState, VisualTheme } from '../core/types';
 
-const PLANET_POS_X = 72;
-const PLANET_POS_Y = 126;
-const PLANET_POS_Z = -664;
-const PLANET_RADIUS = 48;
+const PLANET_POS_X = 172;
+const PLANET_POS_Y = 216;
+const PLANET_POS_Z = -790;
+const PLANET_RADIUS = 44;
 
 const DRAGON_SEGMENT_COUNT = 14;
 const WHALE_RING_COUNT = 4;
@@ -67,7 +67,9 @@ function createSeededRng(seed: number): SeededRng {
 
 interface SpectacleThemeSpec {
   readonly planetSurface: number;
+  readonly planetOpacity: number;
   readonly planetBand: number;
+  readonly planetBandOpacity: number;
   readonly planetHalo: number;
   readonly planetHaloOpacity: number;
   readonly ringInner: number;
@@ -77,95 +79,150 @@ interface SpectacleThemeSpec {
   readonly godRayOpacity: number;
   readonly dragonBody: number;
   readonly dragonEmissive: number;
+  readonly dragonEmissiveIntensity: number;
   readonly dragonFin: number;
+  readonly dragonFinOpacity: number;
   readonly whaleBody: number;
   readonly whaleEmissive: number;
+  readonly whaleEmissiveIntensity: number;
+  readonly whaleOpacity: number;
+  readonly whaleFinOpacity: number;
   readonly whaleRing: number;
+  readonly whaleRingOpacity: number;
   readonly birdTint: number;
+  readonly birdEmissive: number;
+  readonly birdEmissiveIntensity: number;
   readonly cometHead: number;
   readonly cometTail: number;
+  readonly cometOpacity: number;
 }
 
 const SPECTACLE_THEMES: Record<VisualTheme, SpectacleThemeSpec> = {
   honeycomb_arena: {
-    planetSurface: 0xf4c47f,
-    planetBand: 0xd98a4a,
-    planetHalo: 0xffe4a8,
-    planetHaloOpacity: 0.24,
-    ringInner: 0xfff0c2,
-    ringOuter: 0xf6b96d,
-    ringOpacity: 0.44,
-    godRayColor: 0xffe6a6,
-    godRayOpacity: 0.072,
-    dragonBody: 0xffd564,
-    dragonEmissive: 0xff9b26,
-    dragonFin: 0x6ff8ff,
-    whaleBody: 0x8ef2ff,
-    whaleEmissive: 0x3ecfff,
-    whaleRing: 0xffe99c,
-    birdTint: 0xfff7d4,
-    cometHead: 0xfff7cf,
-    cometTail: 0xffcc66,
+    // Radiant golden-hour fairytale sky: luminous golden sunbeams, Celestial Golden Sky Dragon,
+    // Pearlescent Translucent Sky Whale high in the sunlit clouds, Spirit Doves & golden shooting stars!
+    planetSurface: 0xf0f6ff,
+    planetOpacity: 0.26,
+    planetBand: 0xd8e8fa,
+    planetBandOpacity: 0.08,
+    planetHalo: 0xfff4d6,
+    planetHaloOpacity: 0.14,
+    ringInner: 0xfff5d4,
+    ringOuter: 0xffd8b4,
+    ringOpacity: 0.22,
+    godRayColor: 0xffeaa8,
+    godRayOpacity: 0.068,
+    dragonBody: 0xffe47a,
+    dragonEmissive: 0xffb830,
+    dragonEmissiveIntensity: 0.62,
+    dragonFin: 0xfff2bd,
+    dragonFinOpacity: 0.56,
+    whaleBody: 0xebfaff,
+    whaleEmissive: 0x9ce8ff,
+    whaleEmissiveIntensity: 0.44,
+    whaleOpacity: 0.66,
+    whaleFinOpacity: 0.52,
+    whaleRing: 0xfff2be,
+    whaleRingOpacity: 0.36,
+    birdTint: 0xfffef6,
+    birdEmissive: 0xffeead,
+    birdEmissiveIntensity: 0.46,
+    cometHead: 0xfffce2,
+    cometTail: 0xffd978,
+    cometOpacity: 0.54,
   },
   crystal_garden: {
-    planetSurface: 0x8f6bff,
+    planetSurface: 0x9672ff,
+    planetOpacity: 0.9,
     planetBand: 0xff7bd5,
+    planetBandOpacity: 0.36,
     planetHalo: 0x7ef8e6,
     planetHaloOpacity: 0.34,
     ringInner: 0xa6ffef,
     ringOuter: 0xff9ce6,
     ringOpacity: 0.56,
-    godRayColor: 0xb89eff,
-    godRayOpacity: 0.105,
-    dragonBody: 0xffd670,
-    dragonEmissive: 0xff6bd6,
-    dragonFin: 0x6cf7e6,
-    whaleBody: 0x9cf7ff,
-    whaleEmissive: 0x7a5cff,
-    whaleRing: 0xffa6e8,
-    birdTint: 0xf5dcff,
+    godRayColor: 0xc6a6ff,
+    godRayOpacity: 0.058,
+    dragonBody: 0xffdc78,
+    dragonEmissive: 0xff70dc,
+    dragonEmissiveIntensity: 0.72,
+    dragonFin: 0x74ffed,
+    dragonFinOpacity: 0.66,
+    whaleBody: 0xa6f9ff,
+    whaleEmissive: 0x8264ff,
+    whaleEmissiveIntensity: 0.68,
+    whaleOpacity: 0.84,
+    whaleFinOpacity: 0.6,
+    whaleRing: 0xffaef0,
+    whaleRingOpacity: 0.46,
+    birdTint: 0xf8e4ff,
+    birdEmissive: 0xe0b4ff,
+    birdEmissiveIntensity: 0.62,
     cometHead: 0xffffff,
-    cometTail: 0x82ffe8,
+    cometTail: 0x88ffee,
+    cometOpacity: 0.94,
   },
   starlight_galaxy: {
-    planetSurface: 0x4b8bff,
-    planetBand: 0x9b6eff,
-    planetHalo: 0x70e8ff,
-    planetHaloOpacity: 0.42,
-    ringInner: 0x9ef6ff,
-    ringOuter: 0xc299ff,
-    ringOpacity: 0.64,
-    godRayColor: 0x84dfff,
-    godRayOpacity: 0.115,
-    dragonBody: 0xffe078,
-    dragonEmissive: 0x58e2ff,
-    dragonFin: 0x8ef6ff,
-    whaleBody: 0x7ce6ff,
-    whaleEmissive: 0x5c8aff,
-    whaleRing: 0xa8f2ff,
-    birdTint: 0xdff8ff,
+    planetSurface: 0x5292ff,
+    planetOpacity: 0.95,
+    planetBand: 0xa074ff,
+    planetBandOpacity: 0.38,
+    planetHalo: 0x74ecff,
+    planetHaloOpacity: 0.38,
+    ringInner: 0xa4f8ff,
+    ringOuter: 0xc8a0ff,
+    ringOpacity: 0.62,
+    godRayColor: 0x8ee6ff,
+    godRayOpacity: 0.062,
+    dragonBody: 0xffe480,
+    dragonEmissive: 0x5ce8ff,
+    dragonEmissiveIntensity: 0.76,
+    dragonFin: 0x96f8ff,
+    dragonFinOpacity: 0.7,
+    whaleBody: 0x84ecff,
+    whaleEmissive: 0x6292ff,
+    whaleEmissiveIntensity: 0.72,
+    whaleOpacity: 0.86,
+    whaleFinOpacity: 0.62,
+    whaleRing: 0xb0f4ff,
+    whaleRingOpacity: 0.48,
+    birdTint: 0xe6faff,
+    birdEmissive: 0x90ecff,
+    birdEmissiveIntensity: 0.68,
     cometHead: 0xffffff,
-    cometTail: 0x78e8ff,
+    cometTail: 0x80ecff,
+    cometOpacity: 0.98,
   },
   candy_island: {
-    planetSurface: 0xffa8d8,
-    planetBand: 0xffd080,
-    planetHalo: 0xfff0c8,
-    planetHaloOpacity: 0.28,
-    ringInner: 0xfff2c6,
-    ringOuter: 0xff9ee0,
-    ringOpacity: 0.48,
-    godRayColor: 0xffd6ee,
-    godRayOpacity: 0.082,
-    dragonBody: 0xffe27a,
-    dragonEmissive: 0xff7ec8,
-    dragonFin: 0x8cf6ff,
-    whaleBody: 0xa6f4ff,
-    whaleEmissive: 0xff8ce0,
-    whaleRing: 0xffe89e,
-    birdTint: 0xfff4fc,
-    cometHead: 0xfff8de,
-    cometTail: 0xff9ee0,
+    planetSurface: 0xfad2e8,
+    planetOpacity: 0.56,
+    planetBand: 0xfac896,
+    planetBandOpacity: 0.22,
+    planetHalo: 0xfff2da,
+    planetHaloOpacity: 0.22,
+    ringInner: 0xfff5dc,
+    ringOuter: 0xffc0e4,
+    ringOpacity: 0.38,
+    godRayColor: 0xffd8c4,
+    godRayOpacity: 0.072,
+    dragonBody: 0xffd682,
+    dragonEmissive: 0xff8ec2,
+    dragonEmissiveIntensity: 0.52,
+    dragonFin: 0xffe8dc,
+    dragonFinOpacity: 0.54,
+    whaleBody: 0xe4f6ff,
+    whaleEmissive: 0xfface0,
+    whaleEmissiveIntensity: 0.46,
+    whaleOpacity: 0.72,
+    whaleFinOpacity: 0.5,
+    whaleRing: 0xfff0c2,
+    whaleRingOpacity: 0.36,
+    birdTint: 0xfff8fa,
+    birdEmissive: 0xffd8e8,
+    birdEmissiveIntensity: 0.42,
+    cometHead: 0xfffbe4,
+    cometTail: 0xffbee2,
+    cometOpacity: 0.72,
   },
 };
 
@@ -304,7 +361,7 @@ export class SkySpectacle3DView {
   // 12 God-Rays
   private readonly godRayMat: MeshBasicMaterial;
   private readonly godRays: GodRayEntry[] = [];
-  private baseGodRayOpacity = 0.072;
+  private baseGodRayOpacity = 0.085;
 
   // Celestial Sky Dragon
   private readonly dragonRoot = new Group();
@@ -324,13 +381,14 @@ export class SkySpectacle3DView {
   private readonly whaleFinMat: MeshBasicMaterial;
   private readonly whaleRingMat: MeshBasicMaterial;
 
-  // 36 Shimmering Spirit Birds (1 InstancedMesh)
+  // 36 Sunlit Soaring Birds / Spirit Birds (1 InstancedMesh)
   private readonly birdMesh: InstancedMesh;
-  private readonly birdMat: MeshBasicMaterial;
+  private readonly birdMat: MeshStandardMaterial;
   private readonly birds: SpiritBirdData[] = [];
 
   // 6 Pooled Shooting Stars / Comets
   private readonly comets: CometEntry[] = [];
+  private baseCometOpacity = 0.16;
 
   // Reused scratch math objects (zero per-frame allocations!)
   private readonly scratchMat = new Matrix4();
@@ -349,12 +407,15 @@ export class SkySpectacle3DView {
     const colMix = new Color();
 
     // ------------------------------------------------------------------
-    // 1. Colossal Ringed Celestial Planet & Nebula Rim (r ≈ 680)
+    // 1. Distant Atmospheric Crescent Celestial Moon / Ringed Planet (r ≈ 820)
     // ------------------------------------------------------------------
     this.planetMat = this.trackMat(
       new MeshBasicMaterial({
-        color: 0xf4c47f,
+        color: 0xd8e8fa,
         vertexColors: true,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
         fog: false,
       }),
     );
@@ -363,9 +424,9 @@ export class SkySpectacle3DView {
 
     this.planetBandMat = this.trackMat(
       new MeshBasicMaterial({
-        color: 0xd98a4a,
+        color: 0xbcd4ec,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.06,
         fog: false,
         depthWrite: false,
       }),
@@ -458,15 +519,15 @@ export class SkySpectacle3DView {
     );
     const godRayGeo = this.trackGeo(this.createGodRayGeometry());
 
-    // 6 shafts fanning down around Central Royal Castle (0, 0)
+    // 6 shafts fanning softly high across Central Royal Castle (0, 0) from the golden sun direction (zero low-altitude clipping)
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.25;
-      const dist = 7 + (i % 2) * 7;
+      const dist = 10 + (i % 2) * 8;
       const shaft = new Mesh(godRayGeo, this.godRayMat);
-      shaft.position.set(Math.cos(a) * dist, 42, Math.sin(a) * dist);
-      shaft.rotation.set(0.22, a * 0.3, -0.18);
-      const scaleXZ = 0.85 + (i % 3) * 0.22;
-      shaft.scale.set(scaleXZ, 1.0 + (i % 2) * 0.16, scaleXZ);
+      shaft.position.set(Math.cos(a) * dist, 68, Math.sin(a) * dist);
+      shaft.rotation.set(0.2, a * 0.28, -0.18);
+      const scaleXZ = 0.88 + (i % 3) * 0.2;
+      shaft.scale.set(scaleXZ, 1.0 + (i % 2) * 0.14, scaleXZ);
       shaft.frustumCulled = false;
       this.root.add(shaft);
       this.godRays.push({
@@ -477,14 +538,14 @@ export class SkySpectacle3DView {
       });
     }
 
-    // 6 shafts streaming down over each of the 6 Colossal Landmarks
+    // Shafts streaming softly high above Colossal Kingdom Landmarks (faded to zero below y < 24!)
     for (let i = 0; i < DEFAULT_LANDMARKS.length; i++) {
       const lm = DEFAULT_LANDMARKS[i]!;
       const shaft = new Mesh(godRayGeo, this.godRayMat);
-      shaft.position.set(lm.x, 48, lm.z);
-      shaft.rotation.set(0.2, 0.35 * i, -0.16);
-      const scaleXZ = 1.25;
-      shaft.scale.set(scaleXZ, 1.18, scaleXZ);
+      shaft.position.set(lm.x, 74, lm.z);
+      shaft.rotation.set(0.18, 0.35 * i, -0.15);
+      const scaleXZ = 1.15;
+      shaft.scale.set(scaleXZ, 1.1, scaleXZ);
       shaft.frustumCulled = false;
       this.root.add(shaft);
       this.godRays.push({
@@ -576,15 +637,17 @@ export class SkySpectacle3DView {
     this.root.add(this.whaleRoot);
 
     // ------------------------------------------------------------------
-    // 5. Flock of 36 Shimmering Spirit Birds (1 InstancedMesh)
+    // 5. Flock of 36 Sunlit Soaring Birds / Spirit Birds (1 InstancedMesh)
     // ------------------------------------------------------------------
     const birdGeo = this.trackGeo(this.createSpiritBirdGeometry(colA, colB, colMix));
     this.birdMat = this.trackMat(
-      new MeshBasicMaterial({
-        color: 0xfff7d4,
+      new MeshStandardMaterial({
+        color: 0xf8f6f0,
+        emissive: 0xfff5e0,
+        emissiveIntensity: 0.12,
         vertexColors: true,
-        transparent: true,
-        opacity: 0.9,
+        roughness: 0.54,
+        metalness: 0.04,
         side: DoubleSide,
         fog: false,
       }),
@@ -693,13 +756,15 @@ export class SkySpectacle3DView {
   setTheme(theme: VisualTheme): void {
     const spec = SPECTACLE_THEMES[theme];
     this.planetMat.color.setHex(spec.planetSurface);
+    this.planetMat.opacity = spec.planetOpacity;
     this.planetBandMat.color.setHex(spec.planetBand);
+    this.planetBandMat.opacity = spec.planetBandOpacity;
     this.planetHaloMat.color.setHex(spec.planetHalo);
     this.planetHaloMat.opacity = spec.planetHaloOpacity;
     this.ringInnerMat.color.setHex(spec.ringInner);
     this.ringInnerMat.opacity = spec.ringOpacity;
     this.ringOuterMat.color.setHex(spec.ringOuter);
-    this.ringOuterMat.opacity = spec.ringOpacity * 0.68;
+    this.ringOuterMat.opacity = spec.ringOpacity * 0.65;
 
     this.baseGodRayOpacity = spec.godRayOpacity;
     this.godRayMat.color.setHex(spec.godRayColor);
@@ -707,15 +772,27 @@ export class SkySpectacle3DView {
 
     this.dragonBodyMat.color.setHex(spec.dragonBody);
     this.dragonBodyMat.emissive.setHex(spec.dragonEmissive);
+    this.dragonBodyMat.emissiveIntensity = spec.dragonEmissiveIntensity;
+    this.dragonGoldMat.emissiveIntensity = spec.dragonEmissiveIntensity * 1.15;
     this.dragonFinMat.color.setHex(spec.dragonFin);
+    this.dragonFinMat.opacity = spec.dragonFinOpacity;
 
     this.whaleBodyMat.color.setHex(spec.whaleBody);
     this.whaleBodyMat.emissive.setHex(spec.whaleEmissive);
+    this.whaleBodyMat.emissiveIntensity = spec.whaleEmissiveIntensity;
+    this.whaleBodyMat.opacity = spec.whaleOpacity;
     this.whaleFinMat.color.setHex(spec.whaleBody);
+    this.whaleFinMat.opacity = spec.whaleFinOpacity;
     this.whaleRingMat.color.setHex(spec.whaleRing);
+    this.whaleRingMat.opacity = spec.whaleRingOpacity;
+    // Gracefully visible high in the sunlit clouds across all 4 fairytale themes
+    this.whaleRoot.visible = true;
 
     this.birdMat.color.setHex(spec.birdTint);
+    this.birdMat.emissive.setHex(spec.birdEmissive);
+    this.birdMat.emissiveIntensity = spec.birdEmissiveIntensity;
 
+    this.baseCometOpacity = spec.cometOpacity;
     for (let i = 0; i < this.comets.length; i++) {
       const c = this.comets[i]!;
       c.headMat.color.setHex(spec.cometHead);
@@ -746,7 +823,7 @@ export class SkySpectacle3DView {
     // 3. Celestial Sky Dragon soaring on a grand 3D figure-8 sky orbit
     this.updateSkyDragon(elapsed);
 
-    // 4. Starlight Sky Whale gliding across the upper aurora clouds
+    // 4. Pearlescent Translucent Sky Whale gliding gracefully high in the sunlit clouds
     this.updateSkyWhale(elapsed);
 
     // 5. Flock of 36 shimmering Spirit Birds (1 InstancedMesh update)
@@ -784,33 +861,40 @@ export class SkySpectacle3DView {
     const pos = geo.attributes['position']!;
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
+      const nx = pos.getX(i) / radius;
       const ny = pos.getY(i) / radius;
-      // Soft equatorial banding & bright illuminated upper hemisphere
-      const band = 0.88 + 0.12 * Math.sin(ny * 10.5);
-      const lit = 0.72 + 0.28 * Math.max(0, ny * 0.6 + 0.55);
-      const shade = Math.min(1, band * lit);
+      const nz = pos.getZ(i) / radius;
+      // Soft atmospheric crescent-moon phase illumination from upper-left sun (-0.65, 0.55, 0.52)
+      const sunDot = nx * -0.65 + ny * 0.55 + nz * 0.52;
+      const crescent = Math.max(0.24, Math.min(1, sunDot * 0.85 + 0.58));
+      const band = 0.92 + 0.08 * Math.sin(ny * 9.5);
+      const shade = Math.min(1, band * crescent);
       colors[i * 3] = shade;
-      colors[i * 3 + 1] = shade * 0.98;
-      colors[i * 3 + 2] = shade * 0.96;
+      colors[i * 3 + 1] = shade * 0.99;
+      colors[i * 3 + 2] = Math.min(1, shade * 1.02);
     }
     geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
     return geo;
   }
 
   private createGodRayGeometry(): BufferGeometry {
-    const height = 92;
-    const geo = new CylinderGeometry(3.2, 13.5, height, 12, 1, true);
+    const height = 96;
+    // Subdivide height (6 segments) so the low-altitude fade below y < 24 is silky smooth with zero hard edge
+    const geo = new CylinderGeometry(3.4, 14.2, height, 16, 6, true);
     const pos = geo.attributes['position']!;
     const colors = new Float32Array(pos.count * 3);
     const halfH = height * 0.5;
     for (let i = 0; i < pos.count; i++) {
-      const t = (pos.getY(i) + halfH) / height; // 0 = bottom, 1 = top
-      // Smooth bell fade: 0 at ground & sky tip, brightest in mid-upper shaft
-      const fade = Math.sin(Math.max(0, Math.min(1, t)) * Math.PI);
-      const intensity = fade * fade;
+      const t = Math.max(0, Math.min(1, (pos.getY(i) + halfH) / height)); // 0 = bottom (y~20..26), 1 = top
+      // Smoothly zero out lower shaft (t <= 0.16) so rays never slice harshly across low foreground views!
+      const lowT = Math.max(0, Math.min(1, (t - 0.16) / 0.38));
+      const lowFade = lowT * lowT * (3 - 2 * lowT);
+      const highT = Math.max(0, Math.min(1, (1 - t) / 0.32));
+      const highFade = highT * highT * (3 - 2 * highT);
+      const intensity = lowFade * lowFade * highFade;
       colors[i * 3] = intensity;
-      colors[i * 3 + 1] = intensity;
-      colors[i * 3 + 2] = intensity;
+      colors[i * 3 + 1] = intensity * 0.96;
+      colors[i * 3 + 2] = intensity * 0.88;
     }
     geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
     return geo;
@@ -818,10 +902,10 @@ export class SkySpectacle3DView {
 
   private createSpiritBirdGeometry(colA: Color, colB: Color, colMix: Color): BufferGeometry {
     const parts: BufferGeometry[] = [
-      // Sleek body pointing along +Z
+      // Sleek radiant golden-white Spirit Dove body pointing along +Z
       bakeColoredPart(
-        new ConeGeometry(0.28, 1.35, 5),
-        0xd8f6ff,
+        new ConeGeometry(0.28, 1.38, 5),
+        0xfff2cf,
         0xffffff,
         0,
         0,
@@ -841,12 +925,12 @@ export class SkySpectacle3DView {
         colB,
         colMix,
       ),
-      // Left swept V-wing
+      // Left swept V-wing (luminous golden-pearl undersides -> snow-white sunlit tips)
       bakeColoredPart(
-        new PlaneGeometry(1.55, 0.52),
-        0xb8f0ff,
+        new PlaneGeometry(1.62, 0.54),
+        0xffebc2,
         0xffffff,
-        -0.72,
+        -0.74,
         0.24,
         -0.12,
         Math.PI * 0.5,
@@ -866,10 +950,10 @@ export class SkySpectacle3DView {
       ),
       // Right swept V-wing
       bakeColoredPart(
-        new PlaneGeometry(1.55, 0.52),
-        0xb8f0ff,
+        new PlaneGeometry(1.62, 0.54),
+        0xffebc2,
         0xffffff,
-        0.72,
+        0.74,
         0.24,
         -0.12,
         Math.PI * 0.5,
@@ -887,14 +971,14 @@ export class SkySpectacle3DView {
         colB,
         colMix,
       ),
-      // Luminous tail chevron
+      // Tapered golden-white tail feathers
       bakeColoredPart(
-        new ConeGeometry(0.32, 0.72, 4),
-        0xffe99c,
+        new ConeGeometry(0.34, 0.78, 4),
+        0xffe4a8,
         0xffffff,
         0,
         0.04,
-        -0.85,
+        -0.86,
         -Math.PI * 0.5,
         0,
         0,
@@ -1053,9 +1137,10 @@ export class SkySpectacle3DView {
   }
 
   private evalDragonCurve(t: number, out: Vector3): void {
-    const x = 152 * Math.sin(t);
-    const z = 104 * Math.sin(2 * t) - 28;
-    const y = 58 + 11 * Math.sin(3 * t + 0.6);
+    // High atmospheric sunlit-cloud orbit (y = 78..114) — poetic & grand without cluttering close-up monuments
+    const x = 198 * Math.sin(t);
+    const z = 134 * Math.sin(2 * t) - 52;
+    const y = 96 + 18 * Math.sin(3 * t + 0.6);
     out.set(x, y, z);
   }
 
@@ -1095,9 +1180,10 @@ export class SkySpectacle3DView {
   }
 
   private evalWhaleCurve(t: number, out: Vector3): void {
-    const x = 186 * Math.cos(t);
-    const z = 142 * Math.sin(t) - 35;
-    const y = 62 + 9.5 * Math.sin(t * 2.0 + 1.1);
+    // Serene pearlescent high-cloud orbit (y = 76..102) soaring gracefully above the kingdom horizon
+    const x = 224 * Math.cos(t);
+    const z = 166 * Math.sin(t) - 48;
+    const y = 89 + 13 * Math.sin(t * 2.0 + 1.1);
     out.set(x, y, z);
   }
 
@@ -1189,8 +1275,8 @@ export class SkySpectacle3DView {
       const envelope = Math.sin(p * Math.PI);
       const s = 0.55 + envelope * 0.85;
       c.group.scale.set(s, s, 0.5 + envelope * 1.1);
-      c.headMat.opacity = 0.95 * envelope;
-      c.tailMat.opacity = 0.6 * envelope;
+      c.headMat.opacity = 0.95 * envelope * this.baseCometOpacity;
+      c.tailMat.opacity = 0.6 * envelope * this.baseCometOpacity;
     }
   }
 }
