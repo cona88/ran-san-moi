@@ -1,4 +1,8 @@
-import type { BrainQuest, GameEvent, GameState } from '../core/types';
+import { findLandmarkById, getLandmarkNarrationVi } from '../core/adventure';
+import type { AgeProfile, BrainQuest, GameEvent, GameState, WorldLandmark } from '../core/types';
+
+const SAME_WONDER_DISCOVERY_GUARD_MS = 2000;
+const SAME_WONDER_VISIT_COOLDOWN_MS = 6000;
 
 /**
  * Offline Vietnamese voice helper using the browser-native
@@ -15,12 +19,15 @@ export class VoiceHelper {
   private lastChapterVoiceMs = -Infinity;
   private lastCastleVoiceMs = -Infinity;
   private lastDressUpVoiceMs = -Infinity;
+  private readonly lastLandmarkSpokenAtMs = new Map<string, number>();
 
   /** Feature-check: is speech synthesis available at all? */
   private get supported(): boolean {
     return (
       typeof window !== 'undefined' &&
       'speechSynthesis' in window &&
+      window.speechSynthesis != null &&
+      typeof window.speechSynthesis.speak === 'function' &&
       typeof SpeechSynthesisUtterance !== 'undefined'
     );
   }
@@ -32,14 +39,50 @@ export class VoiceHelper {
     }
   }
 
-  speak(text: string): void {
+  /** Pick the best available Vietnamese (`vi-VN` / `vi`) voice without throwing. */
+  private selectVietnameseVoice(): SpeechSynthesisVoice | null {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth || typeof synth.getVoices !== 'function') return null;
+      const voices = synth.getVoices();
+      if (!Array.isArray(voices) || voices.length === 0) return null;
+
+      let exactMatch: SpeechSynthesisVoice | null = null;
+      let prefixMatch: SpeechSynthesisVoice | null = null;
+      for (const voice of voices) {
+        if (!voice || typeof voice.lang !== 'string') continue;
+        const normalized = voice.lang.toLowerCase().replace('_', '-');
+        if (normalized === 'vi-vn') {
+          if (!exactMatch || voice.localService || voice.default) {
+            exactMatch = voice;
+            if (voice.localService) break;
+          }
+        } else if (normalized === 'vi' || normalized.startsWith('vi-')) {
+          if (!prefixMatch || voice.localService || voice.default) {
+            prefixMatch = voice;
+          }
+        }
+      }
+      return exactMatch ?? prefixMatch;
+    } catch {
+      return null;
+    }
+  }
+
+  speak(text: string, interrupt = true): void {
     if (!this.enabled || !this.supported || !text.trim()) return;
     try {
-      window.speechSynthesis.cancel();
+      if (interrupt && typeof window.speechSynthesis.cancel === 'function') {
+        window.speechSynthesis.cancel();
+      }
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'vi-VN';
-      utterance.rate = 1.0;
-      utterance.pitch = 1.1;
+      const viVoice = this.selectVietnameseVoice();
+      if (viVoice) {
+        utterance.voice = viVoice;
+      }
+      utterance.rate = 0.96;
+      utterance.pitch = 1.08;
       window.speechSynthesis.speak(utterance);
     } catch {
       // Silently ignore — never block or throw
@@ -49,7 +92,9 @@ export class VoiceHelper {
   cancel(): void {
     if (!this.supported) return;
     try {
-      window.speechSynthesis.cancel();
+      if (typeof window.speechSynthesis.cancel === 'function') {
+        window.speechSynthesis.cancel();
+      }
     } catch {
       // Silently ignore
     }
@@ -111,20 +156,41 @@ export class VoiceHelper {
       }
       case 'landmark_discovered': {
         const nowMs = Date.now();
-        if (nowMs - this.lastLandmarkVoiceMs > 3500 && nowMs - this.lastChapterVoiceMs > 2500) {
-          this.lastLandmarkVoiceMs = nowMs;
-          this.speak('Tuyệt vời! Khám phá kỳ quan khổng lồ!');
+        const landmark = findLandmarkById(event.landmarkId, state.landmarks);
+        const key = landmark?.id ?? event.landmarkId ?? '__landmark__';
+        const prevMs = this.lastLandmarkSpokenAtMs.get(key) ?? -Infinity;
+        if (nowMs - prevMs < SAME_WONDER_DISCOVERY_GUARD_MS) {
+          break;
         }
+        this.lastLandmarkSpokenAtMs.set(key, nowMs);
+        this.lastLandmarkVoiceMs = nowMs;
+        const narration = landmark
+          ? getLandmarkNarrationVi(landmark, state.ageProfile)
+          : 'Tuyệt vời! Khám phá kỳ quan khổng lồ!';
+        this.speak(narration);
+        break;
+      }
+      case 'landmark_visit': {
+        const landmark = findLandmarkById(event.landmarkId, state.landmarks);
+        if (!landmark) break;
+        const nowMs = Date.now();
+        const prevMs = this.lastLandmarkSpokenAtMs.get(landmark.id) ?? -Infinity;
+        if (nowMs - prevMs < SAME_WONDER_VISIT_COOLDOWN_MS) {
+          break;
+        }
+        this.lastLandmarkSpokenAtMs.set(landmark.id, nowMs);
+        this.lastLandmarkVoiceMs = nowMs;
+        this.speak(getLandmarkNarrationVi(landmark, state.ageProfile));
         break;
       }
       case 'chapter_complete': {
         const nowMs = Date.now();
         if (nowMs - this.lastChapterVoiceMs > 2000) {
           this.lastChapterVoiceMs = nowMs;
-          this.lastLandmarkVoiceMs = nowMs;
           this.lastRegionVoiceMs = nowMs;
           const ch = event.chapter ?? state.adventureChapter ?? 1;
-          this.speak(`Hoan hô! Hoàn thành chương ${ch} phiêu lưu!`);
+          const justNarratedWonder = nowMs - this.lastLandmarkVoiceMs < 1500;
+          this.speak(`Hoan hô! Hoàn thành chương ${ch} phiêu lưu!`, !justNarratedWonder);
         }
         break;
       }
@@ -179,5 +245,14 @@ export class VoiceHelper {
   speakQuest(quest: BrainQuest | null): void {
     if (!quest) return;
     this.speak(quest.speechVi ?? quest.promptVi);
+  }
+
+  /** Speak a World Wonder's Vietnamese educational knowledge immediately on demand (🔊 replay button). */
+  speakLandmark(landmark: WorldLandmark | null, ageProfile: AgeProfile): void {
+    if (!landmark) return;
+    const nowMs = Date.now();
+    this.lastLandmarkVoiceMs = nowMs;
+    this.lastLandmarkSpokenAtMs.set(landmark.id, nowMs);
+    this.speak(getLandmarkNarrationVi(landmark, ageProfile));
   }
 }

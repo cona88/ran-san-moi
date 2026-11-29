@@ -1,4 +1,12 @@
-import type { BotMagicKind, GameEvent, GameEventKind, GameState, SnakeForm } from '../core/types';
+import { findLandmarkById } from '../core/adventure';
+import type {
+  BotMagicKind,
+  GameEvent,
+  GameEventKind,
+  GameState,
+  LandmarkKind,
+  SnakeForm,
+} from '../core/types';
 
 export type AudioContextCtor = typeof AudioContext;
 
@@ -106,6 +114,7 @@ export class Sfx {
   private lastPursuitRoarTick = -999;
   private lastDeflectTick = -999;
   private lastRoamingMonsterStepTick = -999;
+  private lastLandmarkVisitAt = -Infinity;
   private prevBlockedByShelter = false;
 
   constructor(enabled = true) {
@@ -120,6 +129,7 @@ export class Sfx {
     }
     if (this.context !== context) {
       this.noiseBuffer = null;
+      this.lastLandmarkVisitAt = -Infinity;
     }
     this.context = context;
     this.destination = destination;
@@ -307,9 +317,29 @@ export class Sfx {
       case 'region_discovered':
         this.playRegionDiscovered(baseOffset);
         return;
-      case 'landmark_discovered':
-        this.playLandmarkDiscovered(baseOffset);
+      case 'landmark_discovered': {
+        const landmark = findLandmarkById(event.landmarkId, state.landmarks);
+        if (landmark) {
+          this.playWonderTheme(landmark.kind, true, baseOffset);
+        } else {
+          this.playLandmarkDiscovered(baseOffset);
+        }
         return;
+      }
+      case 'landmark_visit': {
+        const now = ctx.currentTime;
+        if (now >= this.lastLandmarkVisitAt && now - this.lastLandmarkVisitAt < 2.5) {
+          return;
+        }
+        this.lastLandmarkVisitAt = now + baseOffset;
+        const landmark = findLandmarkById(event.landmarkId, state.landmarks);
+        if (landmark) {
+          this.playWonderTheme(landmark.kind, false, baseOffset);
+        } else {
+          this.playFantasyLandmarkVisit(baseOffset);
+        }
+        return;
+      }
       case 'chapter_complete':
         this.playChapterComplete(baseOffset);
         return;
@@ -1340,6 +1370,830 @@ export class Sfx {
     ]);
   }
 
+  /**
+   * Play a signature cultural Web Audio musical motif for any Real-World Wonder
+   * (or the magical kingdom fanfare/shimmer for the 6 fantasy landmarks).
+   *
+   * 100% Web Audio API synthesis — zero external files, zero network requests.
+   */
+  playWonderTheme(kind: LandmarkKind, isFirstDiscovery: boolean, offset = 0): void {
+    if (this.disposed || !this.enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state === 'closed') return;
+
+    switch (kind) {
+      case 'eiffel_tower':
+        this.playEiffelTowerTheme(isFirstDiscovery, offset);
+        return;
+      case 'great_pyramid':
+        this.playGreatPyramidTheme(isFirstDiscovery, offset);
+        return;
+      case 'great_wall':
+        this.playGreatWallTheme(isFirstDiscovery, offset);
+        return;
+      case 'taj_mahal':
+        this.playTajMahalTheme(isFirstDiscovery, offset);
+        return;
+      case 'roman_colosseum':
+        this.playRomanColosseumTheme(isFirstDiscovery, offset);
+        return;
+      case 'statue_of_liberty':
+        this.playStatueOfLibertyTheme(isFirstDiscovery, offset);
+        return;
+      case 'sydney_opera':
+        this.playSydneyOperaTheme(isFirstDiscovery, offset);
+        return;
+      case 'ha_long_bay':
+        this.playHaLongBayTheme(isFirstDiscovery, offset);
+        return;
+      case 'world_tree':
+      case 'rainbow_arch':
+      case 'crystal_falls':
+      case 'astral_observatory':
+      case 'moon_shrine':
+      case 'dragon_colosseum':
+        if (isFirstDiscovery) {
+          this.playLandmarkDiscovered(offset);
+        } else {
+          this.playFantasyLandmarkVisit(offset);
+        }
+        return;
+      default: {
+        const exhaustive: never = kind;
+        return exhaustive;
+      }
+    }
+  }
+
+  /** Gentler crystalline harp shimmer when revisiting one of the 6 fantasy kingdom landmarks. */
+  private playFantasyLandmarkVisit(offset = 0): void {
+    this.scheduleNoiseBurst(offset, 0.24, 2800, 7200, 0.032, 'highpass', 0.012, 1.2, 0.44, 0);
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1567.98];
+    this.scheduleTones(offset, [
+      {
+        delay: 0,
+        startHz: 261.63,
+        duration: 0.44,
+        attack: 0.02,
+        gain: 0.075,
+        type: 'triangle',
+        filterHz: 1400,
+        shimmer: 0.3,
+      },
+      ...notes.map((hz, i) => ({
+        delay: i * 0.052,
+        startHz: hz,
+        duration: i === notes.length - 1 ? 0.56 : 0.32,
+        attack: 0.004,
+        gain: 0.092,
+        type: 'sine' as const,
+        overtoneRatio: 2,
+        overtoneGain: 0.16,
+        pan: -0.26 + (i / (notes.length - 1)) * 0.52,
+        shimmer: 0.48,
+      })),
+    ]);
+  }
+
+  /** Eiffel Tower (France): Romantic Parisian waltz bell & musette accordion major-7th arpeggio. */
+  private playEiffelTowerTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.74;
+    this.scheduleNoiseBurst(
+      offset,
+      isFirstDiscovery ? 0.32 : 0.2,
+      2800,
+      7800,
+      0.034 * scale,
+      'highpass',
+      0.015,
+      1.2,
+      0.48,
+      0,
+    );
+
+    // Classic 3/4 Parisian waltz bass + dual-detuned musette accordion chord (Fmaj7 -> Cmaj9)
+    const tones: ToneSpec[] = [
+      {
+        delay: 0,
+        startHz: 174.61, // F3 waltz beat 1
+        duration: 0.42,
+        attack: 0.014,
+        gain: 0.11 * scale,
+        type: 'triangle',
+        filterHz: 920,
+        pan: -0.18,
+        shimmer: 0.22,
+      },
+      {
+        delay: 0.16,
+        startHz: 440.0, // A4 musette reed A
+        duration: 0.46,
+        attack: 0.025,
+        gain: 0.072 * scale,
+        type: 'triangle',
+        filterHz: 2100,
+        detuneCents: -7,
+        pan: -0.22,
+        shimmer: 0.36,
+      },
+      {
+        delay: 0.16,
+        startHz: 440.0, // A4 musette reed B (+7 cents French chorus)
+        duration: 0.46,
+        attack: 0.025,
+        gain: 0.072 * scale,
+        type: 'triangle',
+        filterHz: 2100,
+        detuneCents: 7,
+        pan: 0.22,
+        shimmer: 0.36,
+      },
+      {
+        delay: 0.32,
+        startHz: 523.25, // C5 musette shimmer
+        duration: 0.46,
+        attack: 0.02,
+        gain: 0.068 * scale,
+        type: 'triangle',
+        filterHz: 2300,
+        detuneCents: 6,
+        pan: 0.12,
+        shimmer: 0.4,
+      },
+    ];
+
+    // Sparkling Parisian waltz bell arpeggio (C5-E5-A5-G5-B5-C6-[E6])
+    const waltzBells = isFirstDiscovery
+      ? [523.25, 659.25, 880.0, 783.99, 987.77, 1046.5, 1318.51]
+      : [523.25, 659.25, 880.0, 987.77, 1046.5];
+    for (let i = 0; i < waltzBells.length; i++) {
+      const hz = waltzBells[i]!;
+      tones.push({
+        delay: 0.04 + i * 0.082,
+        startHz: hz,
+        duration: i >= waltzBells.length - 1 ? 0.64 : 0.34,
+        attack: 0.004,
+        gain: (i >= waltzBells.length - 1 ? 0.125 : 0.105) * scale,
+        type: 'sine',
+        overtoneRatio: 2,
+        overtoneGain: 0.2,
+        pan: -0.3 + (i / Math.max(1, waltzBells.length - 1)) * 0.6,
+        shimmer: 0.5,
+      });
+    }
+
+    this.scheduleTones(offset, tones);
+  }
+
+  /** Great Pyramid of Giza (Egypt): Mystical Egyptian D Hijaz plucked oud-harp + warm desert shimmer. */
+  private playGreatPyramidTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.74;
+    // Warm golden desert breeze shimmer
+    this.scheduleNoiseBurst(
+      offset,
+      isFirstDiscovery ? 0.44 : 0.28,
+      620,
+      1550,
+      0.044 * scale,
+      'bandpass',
+      0.045,
+      1.6,
+      0.38,
+      0,
+    );
+
+    const tones: ToneSpec[] = [
+      // Ancient temple drone: D3 + A3 perfect fifth
+      {
+        delay: 0,
+        startHz: 146.83, // D3
+        duration: isFirstDiscovery ? 0.96 : 0.66,
+        attack: 0.05,
+        gain: 0.12 * scale,
+        type: 'triangle',
+        filterHz: 780,
+        endFilterHz: 1350,
+        pan: -0.2,
+        shimmer: 0.28,
+      },
+      {
+        delay: 0.03,
+        startHz: 220.0, // A3
+        duration: isFirstDiscovery ? 0.9 : 0.62,
+        attack: 0.06,
+        gain: 0.088 * scale,
+        type: 'triangle',
+        filterHz: 960,
+        endFilterHz: 1500,
+        pan: 0.2,
+        shimmer: 0.32,
+      },
+    ];
+
+    // D Hijaz scale oud-harp plucks: D5 -> Eb5 -> F#5 -> G5 -> A5 -> F#5 -> D6
+    const hijazNotes = isFirstDiscovery
+      ? [587.33, 622.25, 739.99, 783.99, 880.0, 739.99, 1174.66]
+      : [587.33, 622.25, 739.99, 880.0, 1174.66];
+    for (let i = 0; i < hijazNotes.length; i++) {
+      const hz = hijazNotes[i]!;
+      const isLast = i === hijazNotes.length - 1;
+      tones.push({
+        delay: 0.04 + i * 0.085,
+        startHz: hz,
+        duration: isLast ? 0.66 : 0.3,
+        attack: 0.003,
+        gain: (isLast ? 0.125 : 0.115) * scale,
+        type: 'triangle',
+        filterHz: 2700,
+        endFilterHz: 850,
+        overtoneRatio: 2,
+        overtoneGain: 0.14,
+        pan: (i % 2 === 0 ? -1 : 1) * 0.24,
+        shimmer: 0.42,
+      });
+    }
+
+    if (isFirstDiscovery) {
+      // Golden capstone desert chime sparkle
+      tones.push({
+        delay: 0.56,
+        startHz: 1760.0, // A6
+        duration: 0.54,
+        attack: 0.006,
+        gain: 0.072 * scale,
+        type: 'sine',
+        overtoneRatio: 1.5,
+        overtoneGain: 0.14,
+        pan: 0.18,
+        shimmer: 0.54,
+      });
+    }
+
+    this.scheduleTones(offset, tones);
+  }
+
+  /** Great Wall (China): Majestic East Asian D-pentatonic guzheng sweep + deep resonant temple gong. */
+  private playGreatWallTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.74;
+    // Bronze gong air bloom
+    this.scheduleNoiseBurst(
+      offset,
+      isFirstDiscovery ? 0.52 : 0.3,
+      240,
+      780,
+      0.056 * scale,
+      'bandpass',
+      0.012,
+      1.3,
+      0.34,
+      0,
+    );
+
+    const tones: ToneSpec[] = [
+      // Deep resonant temple gong fundamental + bronze shimmer partials
+      {
+        delay: 0,
+        startHz: 73.42, // D2 deep gong body
+        endHz: 72.5,
+        duration: isFirstDiscovery ? 1.15 : 0.76,
+        attack: 0.015,
+        gain: 0.155 * scale,
+        type: 'sine',
+        filterHz: 320,
+        shimmer: 0.14,
+      },
+      {
+        delay: 0.008,
+        startHz: 110.0, // A2 warm bronze fifth
+        duration: isFirstDiscovery ? 1.0 : 0.68,
+        attack: 0.02,
+        gain: 0.1 * scale,
+        type: 'triangle',
+        filterHz: 680,
+        endFilterHz: 260,
+        detuneCents: 9,
+        pan: -0.16,
+        shimmer: 0.28,
+      },
+      {
+        delay: 0.014,
+        startHz: 207.65, // Inharmonic gong shimmer partial
+        duration: isFirstDiscovery ? 0.85 : 0.55,
+        attack: 0.022,
+        gain: 0.055 * scale,
+        type: 'sine',
+        detuneCents: -11,
+        pan: 0.22,
+        shimmer: 0.4,
+      },
+    ];
+
+    // Sweeping pentatonic guzheng glissando (D4-E4-F#4-A4-B4-D5-E5-F#5-A5-D6)
+    const guzheng = isFirstDiscovery
+      ? [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99, 880.0, 1174.66]
+      : [440.0, 493.88, 587.33, 739.99, 880.0, 1174.66];
+    for (let i = 0; i < guzheng.length; i++) {
+      const hz = guzheng[i]!;
+      const isLast = i === guzheng.length - 1;
+      tones.push({
+        delay: 0.05 + i * 0.044,
+        startHz: hz,
+        duration: isLast ? 0.72 : 0.34,
+        attack: 0.003,
+        gain: (isLast ? 0.125 : 0.1) * scale,
+        type: 'triangle',
+        filterHz: 3200,
+        endFilterHz: 1050,
+        overtoneRatio: 2,
+        overtoneGain: 0.16,
+        pan: -0.36 + (i / Math.max(1, guzheng.length - 1)) * 0.72,
+        shimmer: 0.46,
+      });
+    }
+
+    this.scheduleTones(offset, tones);
+  }
+
+  /** Taj Mahal (India): Ethereal sitar-like modal Kalyan drone + gliding meend + crystalline temple bells. */
+  private playTajMahalTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.74;
+    this.scheduleNoiseBurst(
+      offset,
+      isFirstDiscovery ? 0.36 : 0.22,
+      3200,
+      8600,
+      0.028 * scale,
+      'highpass',
+      0.02,
+      1.3,
+      0.5,
+      0,
+    );
+
+    const tones: ToneSpec[] = [
+      // Ethereal tanpura / sitar modal drone (C3 + G3 + C4 with sympathetic shimmer)
+      {
+        delay: 0,
+        startHz: 130.81, // Sa (C3)
+        duration: isFirstDiscovery ? 1.05 : 0.72,
+        attack: 0.06,
+        gain: 0.105 * scale,
+        type: 'triangle',
+        filterHz: 950,
+        pan: -0.22,
+        shimmer: 0.32,
+      },
+      {
+        delay: 0.02,
+        startHz: 196.0, // Pa (G3)
+        duration: isFirstDiscovery ? 1.0 : 0.68,
+        attack: 0.07,
+        gain: 0.075 * scale,
+        type: 'sawtooth',
+        filterHz: 1200,
+        endFilterHz: 680,
+        detuneCents: 6,
+        pan: 0.22,
+        shimmer: 0.38,
+      },
+      {
+        delay: 0.04,
+        startHz: 261.63, // Upper Sa (C4)
+        duration: isFirstDiscovery ? 0.94 : 0.64,
+        attack: 0.06,
+        gain: 0.068 * scale,
+        type: 'triangle',
+        filterHz: 1550,
+        detuneCents: -6,
+        shimmer: 0.4,
+      },
+      // Sitar-like gliding meend melody (Raga Kalyan: G4->A4, B4->C5, F#5->G5, B5->C6)
+      {
+        delay: 0.06,
+        startHz: 392.0,
+        endHz: 440.0,
+        duration: 0.26,
+        attack: 0.006,
+        gain: 0.1 * scale,
+        type: 'sawtooth',
+        filterHz: 2100,
+        endFilterHz: 950,
+        pan: -0.24,
+        shimmer: 0.44,
+      },
+      {
+        delay: 0.18,
+        startHz: 493.88,
+        endHz: 523.25,
+        duration: 0.28,
+        attack: 0.006,
+        gain: 0.105 * scale,
+        type: 'sawtooth',
+        filterHz: 2250,
+        endFilterHz: 1050,
+        pan: 0.18,
+        shimmer: 0.46,
+      },
+      {
+        delay: 0.31,
+        startHz: 739.99, // Tivra Ma (F#5 -> G5)
+        endHz: 783.99,
+        duration: 0.36,
+        attack: 0.006,
+        gain: 0.11 * scale,
+        type: 'triangle',
+        filterHz: 2600,
+        overtoneRatio: 2,
+        overtoneGain: 0.16,
+        pan: -0.14,
+        shimmer: 0.5,
+      },
+      // Crystalline Indian temple bells (manjira / ghanta)
+      {
+        delay: 0.42,
+        startHz: 1567.98, // G6
+        duration: 0.62,
+        attack: 0.003,
+        gain: 0.095 * scale,
+        type: 'sine',
+        overtoneRatio: 2.75,
+        overtoneGain: 0.18,
+        pan: -0.28,
+        shimmer: 0.56,
+      },
+      {
+        delay: 0.5,
+        startHz: 2093.0, // C7
+        duration: 0.68,
+        attack: 0.003,
+        gain: 0.088 * scale,
+        type: 'sine',
+        overtoneRatio: 2.75,
+        overtoneGain: 0.15,
+        pan: 0.28,
+        shimmer: 0.58,
+      },
+    ];
+
+    if (isFirstDiscovery) {
+      tones.push({
+        delay: 0.44,
+        startHz: 987.77,
+        endHz: 1046.5,
+        duration: 0.52,
+        attack: 0.008,
+        gain: 0.095 * scale,
+        type: 'sine',
+        overtoneRatio: 2,
+        overtoneGain: 0.18,
+        shimmer: 0.54,
+      });
+    }
+
+    this.scheduleTones(offset, tones);
+  }
+
+  /** Roman Colosseum (Italy): Noble Roman brass fifths & triumphant classical fanfare chord. */
+  private playRomanColosseumTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.72;
+    const tones: ToneSpec[] = [
+      // Noble brass fifth pedal (C3 + G3)
+      {
+        delay: 0,
+        startHz: 130.81,
+        duration: isFirstDiscovery ? 0.98 : 0.68,
+        attack: 0.04,
+        gain: 0.125 * scale,
+        type: 'triangle',
+        filterHz: 1050,
+        endFilterHz: 2100,
+        pan: -0.24,
+        shimmer: 0.26,
+      },
+      {
+        delay: 0.015,
+        startHz: 196.0,
+        duration: isFirstDiscovery ? 0.94 : 0.65,
+        attack: 0.04,
+        gain: 0.105 * scale,
+        type: 'triangle',
+        filterHz: 1200,
+        endFilterHz: 2300,
+        pan: 0.24,
+        shimmer: 0.28,
+      },
+      // Triumphant Roman trumpet phrase: G4 -> C5 -> E5 -> heroic C-G-C chord
+      {
+        delay: 0,
+        startHz: 392.0, // G4
+        duration: 0.14,
+        attack: 0.01,
+        gain: 0.115 * scale,
+        type: 'sawtooth',
+        filterHz: 1450,
+        endFilterHz: 2200,
+        pan: -0.18,
+        shimmer: 0.3,
+      },
+      {
+        delay: 0.12,
+        startHz: 523.25, // C5
+        duration: 0.16,
+        attack: 0.01,
+        gain: 0.125 * scale,
+        type: 'sawtooth',
+        filterHz: 1650,
+        endFilterHz: 2500,
+        pan: 0.16,
+        shimmer: 0.34,
+      },
+      {
+        delay: 0.25,
+        startHz: 659.25, // E5
+        duration: 0.17,
+        attack: 0.01,
+        gain: 0.125 * scale,
+        type: 'triangle',
+        filterHz: 2600,
+        overtoneRatio: 2,
+        overtoneGain: 0.15,
+        pan: -0.12,
+        shimmer: 0.36,
+      },
+      // Triumphant classical brass chord cadence
+      {
+        delay: 0.38,
+        startHz: 783.99, // G5
+        duration: isFirstDiscovery ? 0.68 : 0.46,
+        attack: 0.016,
+        gain: 0.12 * scale,
+        type: 'triangle',
+        filterHz: 2800,
+        overtoneRatio: 2,
+        overtoneGain: 0.16,
+        pan: -0.22,
+        shimmer: 0.42,
+      },
+      {
+        delay: 0.39,
+        startHz: 1046.5, // C6
+        duration: isFirstDiscovery ? 0.72 : 0.48,
+        attack: 0.016,
+        gain: 0.115 * scale,
+        type: 'sine',
+        overtoneRatio: 1.5,
+        overtoneGain: 0.14,
+        pan: 0.22,
+        shimmer: 0.46,
+      },
+    ];
+
+    if (isFirstDiscovery) {
+      // Ceremonial timpani roll punch on cadence
+      tones.push({
+        delay: 0.37,
+        startHz: 130.81,
+        endHz: 65.41,
+        duration: 0.24,
+        attack: 0.005,
+        gain: 0.16,
+        type: 'sine',
+        shimmer: 0,
+      });
+    }
+
+    this.scheduleTones(offset, tones);
+  }
+
+  /** Statue of Liberty (USA): Uplifting Eb-major orchestral brass swell + bright New York harbor bell chimes. */
+  private playStatueOfLibertyTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.74;
+    this.scheduleNoiseBurst(
+      offset,
+      isFirstDiscovery ? 0.38 : 0.22,
+      2000,
+      6800,
+      0.036 * scale,
+      'highpass',
+      0.02,
+      1.2,
+      0.44,
+      0,
+    );
+
+    const brassSwell = [155.56, 233.08, 311.13, 392.0]; // Eb3-Bb3-Eb4-G4 warm uplifting anthem pad
+    const harborBells = isFirstDiscovery
+      ? [932.33, 1244.51, 1567.98, 1864.66] // Bb5-Eb6-G6-Bb6
+      : [932.33, 1244.51, 1567.98];
+
+    const tones: ToneSpec[] = [
+      ...brassSwell.map((hz, i) => ({
+        delay: i * 0.022,
+        startHz: hz,
+        duration: isFirstDiscovery ? 0.94 : 0.64,
+        attack: 0.085,
+        gain: (i < 2 ? 0.11 : 0.088) * scale,
+        type: 'triangle' as const,
+        filterHz: 880 + i * 240,
+        endFilterHz: 2400 + i * 320,
+        detuneCents: (i % 2 === 0 ? -1 : 1) * 5,
+        pan: (i % 2 === 0 ? -1 : 1) * 0.26,
+        shimmer: 0.36,
+      })),
+      // Bright New York harbor bell chimes
+      ...harborBells.map((hz, i) => ({
+        delay: 0.14 + i * 0.105,
+        startHz: hz,
+        duration: i === harborBells.length - 1 ? 0.68 : 0.38,
+        attack: 0.004,
+        gain: (i === harborBells.length - 1 ? 0.125 : 0.108) * scale,
+        type: 'sine' as const,
+        overtoneRatio: 2.5,
+        overtoneGain: 0.16,
+        pan: -0.28 + (i / Math.max(1, harborBells.length - 1)) * 0.56,
+        shimmer: 0.52,
+      })),
+    ];
+
+    this.scheduleTones(offset, tones);
+  }
+
+  /** Sydney Opera House (Australia): Sweeping oceanic A-major symphony arpeggio + shimmering harbor chime. */
+  private playSydneyOperaTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.74;
+    // Ocean harbor breeze sweep
+    this.scheduleNoiseBurst(
+      offset,
+      isFirstDiscovery ? 0.44 : 0.26,
+      540,
+      2200,
+      0.044 * scale,
+      'bandpass',
+      0.04,
+      1.4,
+      0.42,
+      0,
+    );
+
+    const strings = [220.0, 329.63, 440.0]; // A3-E4-A4 luminous symphonic strings
+    const arpeggio = isFirstDiscovery
+      ? [440.0, 554.37, 659.25, 880.0, 987.77, 1108.73, 1318.51, 1760.0]
+      : [440.0, 659.25, 880.0, 1108.73, 1318.51];
+
+    const tones: ToneSpec[] = [
+      ...strings.map((hz, i) => ({
+        delay: i * 0.018,
+        startHz: hz,
+        duration: isFirstDiscovery ? 0.92 : 0.62,
+        attack: 0.07,
+        gain: 0.092 * scale,
+        type: 'triangle' as const,
+        filterHz: 1100 + i * 280,
+        endFilterHz: 2500,
+        detuneCents: (i % 2 === 0 ? -1 : 1) * 4,
+        pan: (i - 1) * 0.24,
+        shimmer: 0.38,
+      })),
+      // Sweeping oceanic symphony harp/strings arpeggio
+      ...arpeggio.map((hz, i) => ({
+        delay: 0.04 + i * 0.056,
+        startHz: hz,
+        duration: i >= arpeggio.length - 1 ? 0.72 : 0.36,
+        attack: 0.005,
+        gain: (i >= arpeggio.length - 1 ? 0.12 : 0.105) * scale,
+        type: (i >= arpeggio.length - 2 ? 'sine' : 'triangle') as OscillatorType,
+        filterHz: i >= arpeggio.length - 2 ? undefined : 2800,
+        overtoneRatio: 2,
+        overtoneGain: 0.18,
+        pan: -0.34 + (i / Math.max(1, arpeggio.length - 1)) * 0.68,
+        shimmer: 0.5,
+      })),
+      // Sparkling Sydney Harbour apex chime
+      {
+        delay: 0.06 + arpeggio.length * 0.056,
+        startHz: 1318.51,
+        duration: 0.58,
+        attack: 0.005,
+        gain: 0.095 * scale,
+        type: 'sine',
+        overtoneRatio: 1.5,
+        overtoneGain: 0.16,
+        pan: 0.22,
+        shimmer: 0.56,
+      },
+    ];
+
+    this.scheduleTones(offset, tones);
+  }
+
+  /** Ha Long Bay (Vietnam): Poetic Vietnamese pentatonic đàn tranh & đàn bầu bending chime + emerald water sparkle. */
+  private playHaLongBayTheme(isFirstDiscovery: boolean, offset = 0): void {
+    const scale = isFirstDiscovery ? 1.0 : 0.76;
+    // Gentle emerald bay water ripple shimmer
+    this.scheduleNoiseBurst(
+      offset,
+      isFirstDiscovery ? 0.42 : 0.26,
+      900,
+      2750,
+      0.038 * scale,
+      'bandpass',
+      0.03,
+      1.5,
+      0.46,
+      0,
+    );
+
+    // Vietnamese pentatonic (G-A-C-D-E-G-C) đàn tranh zither cascade
+    const danTranh = isFirstDiscovery
+      ? [392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 1046.5]
+      : [523.25, 587.33, 659.25, 783.99, 1046.5];
+
+    const tones: ToneSpec[] = [
+      // Calm emerald water drone (G3 + D4)
+      {
+        delay: 0,
+        startHz: 196.0,
+        duration: isFirstDiscovery ? 0.96 : 0.66,
+        attack: 0.05,
+        gain: 0.095 * scale,
+        type: 'sine',
+        pan: -0.2,
+        shimmer: 0.3,
+      },
+      ...danTranh.map((hz, i) => ({
+        delay: 0.03 + i * 0.058,
+        startHz: hz,
+        duration: i === danTranh.length - 1 ? 0.62 : 0.34,
+        attack: 0.003,
+        gain: 0.11 * scale,
+        type: 'triangle' as const,
+        filterHz: 3000,
+        endFilterHz: 1100,
+        overtoneRatio: 2,
+        overtoneGain: 0.16,
+        pan: -0.32 + (i / Math.max(1, danTranh.length - 1)) * 0.64,
+        shimmer: 0.46,
+      })),
+      // Signature đàn bầu expressive harmonic pitch bend (G5 -> A5, then C6 -> D6)
+      {
+        delay: isFirstDiscovery ? 0.26 : 0.18,
+        startHz: 783.99,
+        endHz: 880.0,
+        duration: 0.44,
+        attack: 0.018,
+        gain: 0.12 * scale,
+        type: 'sine',
+        pitchMode: 'exp',
+        overtoneRatio: 2,
+        overtoneGain: 0.18,
+        pan: -0.14,
+        shimmer: 0.54,
+      },
+      {
+        delay: isFirstDiscovery ? 0.46 : 0.34,
+        startHz: 1046.5,
+        endHz: 1174.66,
+        duration: 0.58,
+        attack: 0.02,
+        gain: 0.115 * scale,
+        type: 'sine',
+        pitchMode: 'exp',
+        overtoneRatio: 2,
+        overtoneGain: 0.16,
+        pan: 0.16,
+        shimmer: 0.56,
+      },
+    ];
+
+    if (isFirstDiscovery) {
+      // Sparkling emerald water droplet harmonics
+      tones.push(
+        {
+          delay: 0.54,
+          startHz: 1318.51, // E6
+          duration: 0.48,
+          attack: 0.004,
+          gain: 0.075 * scale,
+          type: 'sine',
+          pan: -0.24,
+          shimmer: 0.58,
+        },
+        {
+          delay: 0.62,
+          startHz: 1567.98, // G6
+          duration: 0.56,
+          attack: 0.004,
+          gain: 0.072 * scale,
+          type: 'sine',
+          pan: 0.24,
+          shimmer: 0.6,
+        },
+      );
+    }
+
+    this.scheduleTones(offset, tones);
+  }
+
   /** Grand royal orchestral fifth/octave swell + heraldic brass cadence + cascading celesta harp glissando on completing an Adventure Chapter. */
   playChapterComplete(offset = 0): void {
     this.scheduleNoiseBurst(offset, 0.52, 3000, 9600, 0.056, 'highpass', 0.014, 1.25, 0.55, 0);
@@ -1958,6 +2812,7 @@ export class Sfx {
     this.lastPursuitRoarTick = -999;
     this.lastDeflectTick = -999;
     this.lastRoamingMonsterStepTick = -999;
+    this.lastLandmarkVisitAt = -Infinity;
     this.prevBlockedByShelter = false;
     if (this.ownsContext && this.context && this.context.state !== 'closed') {
       void this.context.close().catch(() => {});

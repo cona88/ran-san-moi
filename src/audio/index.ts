@@ -1,4 +1,4 @@
-import type { GameEvent, GameState } from '../core/types';
+import type { GameEvent, GameState, LandmarkKind } from '../core/types';
 import { MagicalMusic } from './music';
 import { Sfx, disconnectAll, getSafeAudioContextConstructor, smoothSetGain } from './sfx';
 
@@ -129,6 +129,18 @@ export class SoundEngine {
   /** Update continuous sound effects and music state. */
   updateState(state: GameState): void {
     this.updateMusicState(state);
+  }
+
+  /** Play a gentle cultural wonder chime (e.g. from the HUD 🔊 Replay Knowledge button). */
+  playWonderChime(kind: LandmarkKind): void {
+    if (this.disposed || !this.soundEnabled || !this.unlocked) return;
+    const ctx = this.ensureGraph();
+    if (!ctx) return;
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    this.sfx.playWonderTheme(kind, false, 0);
   }
 
   /** Play the sound effect associated with a {@link GameEvent}. */
