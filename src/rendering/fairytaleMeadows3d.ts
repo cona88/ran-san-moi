@@ -427,16 +427,7 @@ function buildRoyalAvenueNetwork(
         hubR = inner.radius + 1.2;
       }
     }
-    sampleAvenue(
-      hubX,
-      hubZ,
-      lm.x,
-      lm.z,
-      hubR,
-      lm.radius + 1.2,
-      (i % 2 === 0 ? 1 : -1) * 4.5,
-      true,
-    );
+    sampleAvenue(hubX, hubZ, lm.x, lm.z, hubR, lm.radius + 1.2, (i % 2 === 0 ? 1 : -1) * 4.5, true);
   }
 
   return { roadSegments, avenueSamples };
@@ -650,7 +641,14 @@ function drawFairyBell(
   ctx.translate(cx, cy);
   ctx.rotate(tilt);
 
-  const grad = ctx.createRadialGradient(0, -radius * 0.25, radius * 0.1, 0, radius * 0.1, radius * 1.1);
+  const grad = ctx.createRadialGradient(
+    0,
+    -radius * 0.25,
+    radius * 0.1,
+    0,
+    radius * 0.1,
+    radius * 1.1,
+  );
   grad.addColorStop(0, '#ffffff');
   grad.addColorStop(0.55, isGlowing ? '#f8f8ff' : '#eeecf8');
   grad.addColorStop(1, isGlowing ? '#dfe8ff' : '#d2cee4');
@@ -658,10 +656,24 @@ function drawFairyBell(
 
   ctx.beginPath();
   ctx.moveTo(0, -radius * 0.85);
-  ctx.bezierCurveTo(radius * 0.82, -radius * 0.55, radius * 0.92, radius * 0.42, radius * 0.95, radius * 0.78);
+  ctx.bezierCurveTo(
+    radius * 0.82,
+    -radius * 0.55,
+    radius * 0.92,
+    radius * 0.42,
+    radius * 0.95,
+    radius * 0.78,
+  );
   ctx.quadraticCurveTo(radius * 0.38, radius * 0.52, 0, radius * 0.92);
   ctx.quadraticCurveTo(-radius * 0.38, radius * 0.52, -radius * 0.95, radius * 0.78);
-  ctx.bezierCurveTo(-radius * 0.92, radius * 0.42, -radius * 0.82, -radius * 0.55, 0, -radius * 0.85);
+  ctx.bezierCurveTo(
+    -radius * 0.92,
+    radius * 0.42,
+    -radius * 0.82,
+    -radius * 0.55,
+    0,
+    -radius * 0.85,
+  );
   ctx.closePath();
   ctx.fill();
 
@@ -845,7 +857,17 @@ function paintGlowFlowerTexture(): CanvasTexture | null {
     const bx = 110 + (i / 17) * 292 + (rng.next() - 0.5) * 16;
     const tx = bx + (bx - 256) * 0.56 + (rng.next() - 0.5) * 44;
     const ty = 225 + rng.next() * 145;
-    drawCurvedLeaf(ctx, bx, 510, tx, ty, 11 + rng.next() * 10, (tx - bx) * 0.2, '#147238', '#42c462');
+    drawCurvedLeaf(
+      ctx,
+      bx,
+      510,
+      tx,
+      ty,
+      11 + rng.next() * 10,
+      (tx - bx) * 0.2,
+      '#147238',
+      '#42c462',
+    );
   }
 
   const stems: readonly { bx: number; tx: number; ty: number; bend: number }[] = [
@@ -1244,7 +1266,14 @@ function buildButterflyGeometry(instanceCount: number, rng: SeededRng): BufferGe
 function buildSkyLanternGeometry(): BufferGeometry {
   const parts: BufferGeometry[] = [
     // Tapered glowing parchment lantern body (bright cream-gold belly -> warm amber-honey top)
-    bakeColoredPart(new CylinderGeometry(0.42, 0.3, 0.82, 8, 1, false), 0xfff8d4, 0xffad36, 0, 0.04, 0),
+    bakeColoredPart(
+      new CylinderGeometry(0.42, 0.3, 0.82, 8, 1, false),
+      0xfff8d4,
+      0xffad36,
+      0,
+      0.04,
+      0,
+    ),
     // Softly domed lantern crown
     bakeColoredPart(
       new SphereGeometry(0.42, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.48),
@@ -1261,9 +1290,30 @@ function buildSkyLanternGeometry(): BufferGeometry {
       1.0,
     ),
     // Radiant inner flame pearl peeking warmly at lower rim
-    bakeColoredPart(new OctahedronGeometry(0.16, 0), 0xffffff, 0xfff5a8, 0, -0.34, 0, 0, 0, 0, 1.0, 1.35, 1.0),
+    bakeColoredPart(
+      new OctahedronGeometry(0.16, 0),
+      0xffffff,
+      0xfff5a8,
+      0,
+      -0.34,
+      0,
+      0,
+      0,
+      0,
+      1.0,
+      1.35,
+      1.0,
+    ),
     // Delicate bronze wire base ring
-    bakeColoredPart(new TorusGeometry(0.3, 0.024, 5, 10), 0x7c4a1e, 0xa86c2e, 0, -0.37, 0, Math.PI / 2),
+    bakeColoredPart(
+      new TorusGeometry(0.3, 0.024, 5, 10),
+      0x7c4a1e,
+      0xa86c2e,
+      0,
+      -0.37,
+      0,
+      Math.PI / 2,
+    ),
   ];
   return mergeBakedParts(parts);
 }
@@ -1295,11 +1345,32 @@ function buildPergolaArchGeometries(): {
     frameParts.push(
       bakeColoredPart(new BoxGeometry(0.96, 0.42, 0.96), 0xe8e0dc, 0xfffaf4, cx, 0.21, 0),
       bakeColoredPart(new CylinderGeometry(0.34, 0.42, 0.45, 8), 0xefe8e4, 0xffffff, cx, 0.62, 0),
-      bakeColoredPart(new CylinderGeometry(0.24, 0.3, colH - 0.85, 8), 0xf6f1ee, 0xffffff, cx, 0.82 + (colH - 0.85) * 0.5, 0),
+      bakeColoredPart(
+        new CylinderGeometry(0.24, 0.3, colH - 0.85, 8),
+        0xf6f1ee,
+        0xffffff,
+        cx,
+        0.82 + (colH - 0.85) * 0.5,
+        0,
+      ),
       bakeColoredPart(new BoxGeometry(0.76, 0.28, 0.76), 0xf0c96e, 0xfff4c4, cx, colH + 0.08, 0),
       // Delicate secondary lattice posts framing depth (z = ±0.56)
-      bakeColoredPart(new CylinderGeometry(0.08, 0.1, colH - 0.4, 6), 0xf5efe8, 0xffffff, cx, colH * 0.5, 0.52),
-      bakeColoredPart(new CylinderGeometry(0.08, 0.1, colH - 0.4, 6), 0xf5efe8, 0xffffff, cx, colH * 0.5, -0.52),
+      bakeColoredPart(
+        new CylinderGeometry(0.08, 0.1, colH - 0.4, 6),
+        0xf5efe8,
+        0xffffff,
+        cx,
+        colH * 0.5,
+        0.52,
+      ),
+      bakeColoredPart(
+        new CylinderGeometry(0.08, 0.1, colH - 0.4, 6),
+        0xf5efe8,
+        0xffffff,
+        cx,
+        colH * 0.5,
+        -0.52,
+      ),
     );
 
     // Climbing lush green foliage & rose clusters spiralling up both columns
@@ -1310,7 +1381,20 @@ function buildPergolaArchGeometries(): {
       const vx = cx + Math.cos(ang) * 0.34;
       const vz = Math.sin(ang) * 0.46;
       blossomParts.push(
-        bakeColoredPart(new OctahedronGeometry(0.28, 1), 0x2ea648, 0x7ae262, vx, y, vz, 0, 0, 0, 1.15, 0.85, 1.15),
+        bakeColoredPart(
+          new OctahedronGeometry(0.28, 1),
+          0x2ea648,
+          0x7ae262,
+          vx,
+          y,
+          vz,
+          0,
+          0,
+          0,
+          1.15,
+          0.85,
+          1.15,
+        ),
         bakeColoredPart(
           new OctahedronGeometry(0.2, 1),
           step % 2 === 0 ? 0xff5ca8 : 0xd48cff,
@@ -1358,7 +1442,20 @@ function buildPergolaArchGeometries(): {
       1.0,
     ),
     // Apex golden crown spire
-    bakeColoredPart(new OctahedronGeometry(0.36, 0), 0xffc838, 0xfff8c8, 0, colH + span * 0.74 + 0.46, 0, 0, 0, 0, 0.75, 1.35, 0.75),
+    bakeColoredPart(
+      new OctahedronGeometry(0.36, 0),
+      0xffc838,
+      0xfff8c8,
+      0,
+      colH + span * 0.74 + 0.46,
+      0,
+      0,
+      0,
+      0,
+      0.75,
+      1.35,
+      0.75,
+    ),
   );
 
   // Lattice crossbars, lush overhead rose/wisteria garlands, hanging wisteria tassels & fairy lights!
@@ -1370,7 +1467,19 @@ function buildPergolaArchGeometries(): {
     const ay = colH + Math.sin(a) * (span * 0.73);
 
     if (i % 2 === 0) {
-      frameParts.push(bakeColoredPart(new BoxGeometry(0.12, 0.1, 1.05), 0xf4eee8, 0xffffff, ax, ay, 0, 0, 0, a - Math.PI * 0.5));
+      frameParts.push(
+        bakeColoredPart(
+          new BoxGeometry(0.12, 0.1, 1.05),
+          0xf4eee8,
+          0xffffff,
+          ax,
+          ay,
+          0,
+          0,
+          0,
+          a - Math.PI * 0.5,
+        ),
+      );
     }
 
     // Lush floral canopy cushions draped over the arch
@@ -1427,7 +1536,14 @@ function buildPergolaArchGeometries(): {
     const drop = 0.26 + Math.sin(u * Math.PI * 3) * 0.08;
     lightParts.push(
       bakeColoredPart(new OctahedronGeometry(0.13, 0), 0xffcf40, 0xfffbe0, ax, ay - drop, 0.48),
-      bakeColoredPart(new OctahedronGeometry(0.12, 0), 0xffd858, 0xffffff, ax, ay - drop - 0.06, -0.48),
+      bakeColoredPart(
+        new OctahedronGeometry(0.12, 0),
+        0xffd858,
+        0xffffff,
+        ax,
+        ay - drop - 0.06,
+        -0.48,
+      ),
     );
   }
 
@@ -1450,7 +1566,15 @@ function buildWishingShrineGeometries(): {
     // Fluted shrine pedestal + golden lotus bowl
     bakeColoredPart(new CylinderGeometry(0.36, 0.5, 1.08, 8), 0xf4eff8, 0xffffff, 0, 1.02, 0),
     bakeColoredPart(new CylinderGeometry(0.76, 0.38, 0.34, 8), 0xe8b848, 0xfff4bc, 0, 1.68, 0),
-    bakeColoredPart(new TorusGeometry(0.76, 0.07, 6, 16), 0xffd152, 0xfff8cc, 0, 1.84, 0, Math.PI / 2),
+    bakeColoredPart(
+      new TorusGeometry(0.76, 0.07, 6, 16),
+      0xffd152,
+      0xfff8cc,
+      0,
+      1.84,
+      0,
+      Math.PI / 2,
+    ),
   ];
 
   // Miniature blooming rose ring tucking around the marble base
@@ -1459,7 +1583,20 @@ function buildWishingShrineGeometries(): {
     const rx = Math.cos(a) * 1.05;
     const rz = Math.sin(a) * 1.05;
     baseParts.push(
-      bakeColoredPart(new OctahedronGeometry(0.22, 1), 0x2ca648, 0x72e05e, rx, 0.24, rz, 0, 0, 0, 1.2, 0.65, 1.2),
+      bakeColoredPart(
+        new OctahedronGeometry(0.22, 1),
+        0x2ca648,
+        0x72e05e,
+        rx,
+        0.24,
+        rz,
+        0,
+        0,
+        0,
+        1.2,
+        0.65,
+        1.2,
+      ),
       bakeColoredPart(
         new OctahedronGeometry(0.14, 1),
         i % 2 === 0 ? 0xff62ac : 0xffd24a,
@@ -1491,8 +1628,31 @@ function buildWishingShrineGeometries(): {
 
   // Levitating faceted wishing crystal + delicate golden halo ring (centered at local y = 0!)
   const crystalParts: BufferGeometry[] = [
-    bakeColoredPart(new OctahedronGeometry(0.46, 0), 0xd8f4ff, 0xffffff, 0, 0, 0, 0, 0, 0, 0.72, 1.65, 0.72),
-    bakeColoredPart(new TorusGeometry(0.56, 0.036, 5, 16), 0xffe066, 0xffffff, 0, 0, 0, Math.PI * 0.42, 0.35, 0),
+    bakeColoredPart(
+      new OctahedronGeometry(0.46, 0),
+      0xd8f4ff,
+      0xffffff,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.72,
+      1.65,
+      0.72,
+    ),
+    bakeColoredPart(
+      new TorusGeometry(0.56, 0.036, 5, 16),
+      0xffe066,
+      0xffffff,
+      0,
+      0,
+      0,
+      Math.PI * 0.42,
+      0.35,
+      0,
+    ),
   ];
 
   return {
@@ -1510,33 +1670,197 @@ function buildWishingShrineGeometries(): {
 function buildWhiteSwanGeometry(): BufferGeometry {
   const parts: BufferGeometry[] = [
     // Buoyant sculpted teardrop body
-    bakeColoredPart(new SphereGeometry(0.46, 12, 9), 0xe2eefc, 0xffffff, 0, 0.22, -0.05, 0, 0, 0, 0.92, 0.68, 1.48),
+    bakeColoredPart(
+      new SphereGeometry(0.46, 12, 9),
+      0xe2eefc,
+      0xffffff,
+      0,
+      0.22,
+      -0.05,
+      0,
+      0,
+      0,
+      0.92,
+      0.68,
+      1.48,
+    ),
     // Softly puffed chest breast
-    bakeColoredPart(new SphereGeometry(0.32, 10, 8), 0xecf4ff, 0xffffff, 0, 0.28, 0.44, 0, 0, 0, 0.88, 0.85, 0.95),
+    bakeColoredPart(
+      new SphereGeometry(0.32, 10, 8),
+      0xecf4ff,
+      0xffffff,
+      0,
+      0.28,
+      0.44,
+      0,
+      0,
+      0,
+      0.88,
+      0.85,
+      0.95,
+    ),
     // Twin gracefully arched folded feathered wings (left & right)
-    bakeColoredPart(new SphereGeometry(0.38, 10, 8), 0xebf2fc, 0xffffff, -0.28, 0.42, -0.14, 0.26, -0.18, 0.34, 0.52, 0.68, 1.42),
-    bakeColoredPart(new SphereGeometry(0.38, 10, 8), 0xebf2fc, 0xffffff, 0.28, 0.42, -0.14, 0.26, 0.18, -0.34, 0.52, 0.68, 1.42),
+    bakeColoredPart(
+      new SphereGeometry(0.38, 10, 8),
+      0xebf2fc,
+      0xffffff,
+      -0.28,
+      0.42,
+      -0.14,
+      0.26,
+      -0.18,
+      0.34,
+      0.52,
+      0.68,
+      1.42,
+    ),
+    bakeColoredPart(
+      new SphereGeometry(0.38, 10, 8),
+      0xebf2fc,
+      0xffffff,
+      0.28,
+      0.42,
+      -0.14,
+      0.26,
+      0.18,
+      -0.34,
+      0.52,
+      0.68,
+      1.42,
+    ),
     // Secondary upper angel-wing plumage plumes
-    bakeColoredPart(new ConeGeometry(0.18, 0.58, 6), 0xf2f7ff, 0xffffff, -0.22, 0.58, -0.42, -1.05, -0.16, 0.24),
-    bakeColoredPart(new ConeGeometry(0.18, 0.58, 6), 0xf2f7ff, 0xffffff, 0.22, 0.58, -0.42, -1.05, 0.16, -0.24),
+    bakeColoredPart(
+      new ConeGeometry(0.18, 0.58, 6),
+      0xf2f7ff,
+      0xffffff,
+      -0.22,
+      0.58,
+      -0.42,
+      -1.05,
+      -0.16,
+      0.24,
+    ),
+    bakeColoredPart(
+      new ConeGeometry(0.18, 0.58, 6),
+      0xf2f7ff,
+      0xffffff,
+      0.22,
+      0.58,
+      -0.42,
+      -1.05,
+      0.16,
+      -0.24,
+    ),
     // Upturned delicate tail feathers
-    bakeColoredPart(new ConeGeometry(0.24, 0.52, 6), 0xe8f0fa, 0xffffff, 0, 0.34, -0.78, -1.08, 0, 0, 1.0, 1.0, 0.65),
+    bakeColoredPart(
+      new ConeGeometry(0.24, 0.52, 6),
+      0xe8f0fa,
+      0xffffff,
+      0,
+      0.34,
+      -0.78,
+      -1.08,
+      0,
+      0,
+      1.0,
+      1.0,
+      0.65,
+    ),
     // Graceful S-curved swan neck (5 smoothly stepped segments curving up & forward)
-    bakeColoredPart(new CylinderGeometry(0.11, 0.16, 0.28, 8), 0xf4f8ff, 0xffffff, 0, 0.48, 0.56, 0.34, 0, 0),
-    bakeColoredPart(new CylinderGeometry(0.095, 0.115, 0.3, 8), 0xf8fbff, 0xffffff, 0, 0.72, 0.6, -0.06, 0, 0),
-    bakeColoredPart(new CylinderGeometry(0.085, 0.098, 0.28, 8), 0xffffff, 0xffffff, 0, 0.96, 0.56, -0.22, 0, 0),
-    bakeColoredPart(new CylinderGeometry(0.08, 0.088, 0.22, 8), 0xffffff, 0xffffff, 0, 1.15, 0.59, 0.28, 0, 0),
+    bakeColoredPart(
+      new CylinderGeometry(0.11, 0.16, 0.28, 8),
+      0xf4f8ff,
+      0xffffff,
+      0,
+      0.48,
+      0.56,
+      0.34,
+      0,
+      0,
+    ),
+    bakeColoredPart(
+      new CylinderGeometry(0.095, 0.115, 0.3, 8),
+      0xf8fbff,
+      0xffffff,
+      0,
+      0.72,
+      0.6,
+      -0.06,
+      0,
+      0,
+    ),
+    bakeColoredPart(
+      new CylinderGeometry(0.085, 0.098, 0.28, 8),
+      0xffffff,
+      0xffffff,
+      0,
+      0.96,
+      0.56,
+      -0.22,
+      0,
+      0,
+    ),
+    bakeColoredPart(
+      new CylinderGeometry(0.08, 0.088, 0.22, 8),
+      0xffffff,
+      0xffffff,
+      0,
+      1.15,
+      0.59,
+      0.28,
+      0,
+      0,
+    ),
     // Dainty rounded swan head
-    bakeColoredPart(new SphereGeometry(0.13, 9, 8), 0xf8fbff, 0xffffff, 0, 1.24, 0.68, 0, 0, 0, 0.92, 0.92, 1.16),
+    bakeColoredPart(
+      new SphereGeometry(0.13, 9, 8),
+      0xf8fbff,
+      0xffffff,
+      0,
+      1.24,
+      0.68,
+      0,
+      0,
+      0,
+      0.92,
+      0.92,
+      1.16,
+    ),
     // Warm golden-orange fairytale beak
-    bakeColoredPart(new ConeGeometry(0.068, 0.24, 6), 0xff8224, 0xffb838, 0, 1.2, 0.87, Math.PI * 0.56, 0, 0, 1.0, 1.0, 0.72),
+    bakeColoredPart(
+      new ConeGeometry(0.068, 0.24, 6),
+      0xff8224,
+      0xffb838,
+      0,
+      1.2,
+      0.87,
+      Math.PI * 0.56,
+      0,
+      0,
+      1.0,
+      1.0,
+      0.72,
+    ),
     // Tiny dark obsidian eye accents
     bakeColoredPart(new SphereGeometry(0.024, 5, 5), 0x161824, 0x262836, -0.1, 1.26, 0.74),
     bakeColoredPart(new SphereGeometry(0.024, 5, 5), 0x161824, 0x262836, 0.1, 1.26, 0.74),
     // Tiny royal golden swan crown glint
     bakeColoredPart(new ConeGeometry(0.055, 0.1, 5), 0xffc838, 0xfff4a8, 0, 1.38, 0.67),
     // Subtle shimmering waterline ripple ring beneath the swan
-    bakeColoredPart(new RingGeometry(0.62, 0.76, 18), 0xc8f4ff, 0xffffff, 0, 0.015, -0.04, -Math.PI / 2, 0, 0, 0.92, 1.32, 1.0),
+    bakeColoredPart(
+      new RingGeometry(0.62, 0.76, 18),
+      0xc8f4ff,
+      0xffffff,
+      0,
+      0.015,
+      -0.04,
+      -Math.PI / 2,
+      0,
+      0,
+      0.92,
+      1.32,
+      1.0,
+    ),
   ];
   return mergeBakedParts(parts);
 }
@@ -1553,6 +1877,7 @@ const CLIMATE_MEADOW_PALETTES: Readonly<Record<AdventureRegionId, readonly numbe
   mermaid_lagoon: [0xff5876, 0xffe468, 0xfff2ea, 0x4af4e6, 0xff8c48, 0xff9ec4],
   candy_highlands: [0xffaa64, 0xff7ec4, 0xc992ff, 0xffe246, 0x8af5d2, 0xffc49c],
   starlight_peaks: [0xbe7eff, 0xffda56, 0xe4f0ff, 0x64b8ff, 0xd8a4ff, 0x8ef2ff],
+  fairy_realm: [0xff88e8, 0xd696ff, 0x72f6ff, 0xffe478, 0x7ef8c8, 0xffb8f2],
 };
 
 const CLIMATE_GLOW_PALETTES: Readonly<Record<AdventureRegionId, readonly number[]>> = {
@@ -1563,6 +1888,7 @@ const CLIMATE_GLOW_PALETTES: Readonly<Record<AdventureRegionId, readonly number[
   mermaid_lagoon: [0x44f8eb, 0xff829c, 0xffe872, 0x8efcff],
   candy_highlands: [0xff96d8, 0xffe268, 0x96fce2, 0xd6a0ff],
   starlight_peaks: [0xc682ff, 0xffe062, 0x74d4ff, 0xf0f4ff],
+  fairy_realm: [0xff9cf5, 0xffe87a, 0x7ef8ff, 0xdeb0ff],
 };
 
 const CLIMATE_SHRINE_CRYSTAL_HEX: Readonly<Record<AdventureRegionId, number>> = {
@@ -1573,6 +1899,7 @@ const CLIMATE_SHRINE_CRYSTAL_HEX: Readonly<Record<AdventureRegionId, number>> = 
   mermaid_lagoon: 0x3cf2e6,
   candy_highlands: 0xff9cd4,
   starlight_peaks: 0xc286ff,
+  fairy_realm: 0xff9cf5,
 };
 
 const BUTTERFLY_PALETTE: readonly number[] = [
@@ -1776,7 +2103,10 @@ export class FairytaleMeadows3DView {
         const tz = elapsed * fz + phase * 1.37;
         const px = anchorX + Math.sin(tx) * rx + Math.cos(tx * 0.53 + phase) * (rx * 0.34);
         const pz = anchorZ + Math.cos(tz) * rz + Math.sin(tz * 0.61 - phase) * (rz * 0.34);
-        const py = baseY + Math.sin(elapsed * 2.35 + phase * 1.9) * 0.42 + Math.cos(elapsed * 1.15 + phase) * 0.2;
+        const py =
+          baseY +
+          Math.sin(elapsed * 2.35 + phase * 1.9) * 0.42 +
+          Math.cos(elapsed * 1.15 + phase) * 0.2;
 
         // Analytical horizontal velocity for natural facing yaw + gentle banking
         const vx = Math.cos(tx) * rx * fx - Math.sin(tx * 0.53 + phase) * (rx * 0.34 * fx * 0.53);
@@ -1815,7 +2145,7 @@ export class FairytaleMeadows3DView {
         const baseScale = data[o + 7]!;
 
         const spanY = 44.0; // y = 4..48
-        const relY = ((baseY - 4.0 + elapsed * riseSpeed) % spanY + spanY) % spanY;
+        const relY = (((baseY - 4.0 + elapsed * riseSpeed) % spanY) + spanY) % spanY;
         const py = 4.0 + relY;
 
         // Smooth scale fade at bottom birth (4..7.2) & top zenith fade-out (43.5..48)
@@ -1844,9 +2174,11 @@ export class FairytaleMeadows3DView {
 
     // 3. Softly Twinkle Pergola Arch Fairy-Light Clusters
     if (this.archLightsMat) {
-      const isNight = this.currentTheme === 'crystal_garden' || this.currentTheme === 'starlight_galaxy';
+      const isNight =
+        this.currentTheme === 'crystal_garden' || this.currentTheme === 'starlight_galaxy';
       const baseEm = isNight ? 2.15 : 1.48;
-      this.archLightsMat.emissiveIntensity = baseEm + Math.sin(elapsed * 3.1) * 0.24 + Math.cos(elapsed * 5.4) * 0.1;
+      this.archLightsMat.emissiveIntensity =
+        baseEm + Math.sin(elapsed * 3.1) * 0.24 + Math.cos(elapsed * 5.4) * 0.1;
     }
 
     // 4. Levitate & Spin 28 Wishing-Crystal Garden Shrines
@@ -1865,7 +2197,11 @@ export class FairytaleMeadows3DView {
         const pulseSc = sc * (0.95 + 0.07 * Math.sin(elapsed * 3.4 + phase * 1.7));
 
         POS_SCRATCH.set(sx, bobY, sz);
-        EULER_SCRATCH.set(0.08 * Math.sin(elapsed + phase), elapsed * 0.95 + phase, 0.08 * Math.cos(elapsed * 0.8 + phase));
+        EULER_SCRATCH.set(
+          0.08 * Math.sin(elapsed + phase),
+          elapsed * 0.95 + phase,
+          0.08 * Math.cos(elapsed * 0.8 + phase),
+        );
         QUAT_SCRATCH.setFromEuler(EULER_SCRATCH);
         SCALE_SCRATCH.set(pulseSc, pulseSc, pulseSc);
         M4_SCRATCH.compose(POS_SCRATCH, QUAT_SCRATCH, SCALE_SCRATCH);
@@ -2051,7 +2387,8 @@ export class FairytaleMeadows3DView {
     const uTime = this.timeUniform;
     const uGlow = this.glowIntensityUniform;
 
-    mat.customProgramCacheKey = () => (isGlowFlower ? 'fairytale-glow-flower-v1' : 'fairytale-meadow-flower-v1');
+    mat.customProgramCacheKey = () =>
+      isGlowFlower ? 'fairytale-glow-flower-v1' : 'fairytale-meadow-flower-v1';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms['uTime'] = uTime;
       shader.uniforms['uGlowIntensity'] = uGlow;
@@ -2175,14 +2512,27 @@ attribute float aPhase;`,
     const scale = worldRadius / 280;
     const areaRatio = Math.min(1.25, Math.max(0.12, scale * scale));
     const { riverSegments, riverPoints, lakes } = buildRiverSegmentsAndLakes(worldRadius);
-    const { roadSegments, avenueSamples } = buildRoyalAvenueNetwork(worldRadius, shelters, landmarks);
+    const { roadSegments, avenueSamples } = buildRoyalAvenueNetwork(
+      worldRadius,
+      shelters,
+      landmarks,
+    );
 
-    const isInsideAnyVista = (x: number, z: number, extraShelterVista: number, extraWonderVista: number): boolean => {
+    const isInsideAnyVista = (
+      x: number,
+      z: number,
+      extraShelterVista: number,
+      extraWonderVista: number,
+    ): boolean => {
       for (let i = 0; i < shelters.length; i++) {
         const s = shelters[i]!;
         const dx = x - s.x;
         const dz = z - s.z;
-        if (Math.abs(dx) < s.radius + 9 + extraShelterVista && dz > -2 && dz < s.radius + 32 + extraShelterVista) {
+        if (
+          Math.abs(dx) < s.radius + 9 + extraShelterVista &&
+          dz > -2 &&
+          dz < s.radius + 32 + extraShelterVista
+        ) {
           return true;
         }
       }
@@ -2190,8 +2540,12 @@ attribute float aPhase;`,
         const lm = landmarks[i]!;
         const dx = x - lm.x;
         const dz = z - lm.z;
-        const halfW = lm.isRealWonder ? lm.radius + 14 + extraWonderVista : lm.radius + 9 + extraShelterVista;
-        const depth = lm.isRealWonder ? lm.radius + 48 + extraWonderVista : lm.radius + 30 + extraShelterVista;
+        const halfW = lm.isRealWonder
+          ? lm.radius + 14 + extraWonderVista
+          : lm.radius + 9 + extraShelterVista;
+        const depth = lm.isRealWonder
+          ? lm.radius + 48 + extraWonderVista
+          : lm.radius + 30 + extraShelterVista;
         if (Math.abs(dx) < halfW && dz > -2 && dz < depth) {
           return true;
         }
@@ -2204,6 +2558,13 @@ attribute float aPhase;`,
       if (Math.abs(x) > bound || Math.abs(z) > bound) return false;
       // Outside Central Royal Castle moat & Royal Plaza ring (r < 25.2)
       if (x * x + z * z < 25.2 * 25.2) return false;
+      // Keep Fairy Queen Palace core & Moonstone Fairy Ring clear of generic wildflowers
+      const fx = x - 205 * scale;
+      const fz = z - 205 * scale;
+      if (fx * fx + fz * fz < 24.5 * scale * (24.5 * scale)) return false;
+      const mrx = x - 179 * scale;
+      const mrz = z - 229 * scale;
+      if (mrx * mrx + mrz * mrz < 12.5 * scale * (12.5 * scale)) return false;
 
       // Keep outside lagoon deep water & glacial ice pond interiors
       if (evaluateLagoonWaterMask(x, z, scale) > 0.16) return false;
@@ -2310,8 +2671,24 @@ attribute float aPhase;`,
     const targetGlow = Math.max(90, Math.round(TARGET_GLOW_FLOWERS * areaRatio));
     const totalTarget = targetMeadow + targetGlow;
 
-    const meadowItems: { x: number; z: number; rotY: number; sx: number; sy: number; sz: number; hex: number }[] = [];
-    const glowItems: { x: number; z: number; rotY: number; sx: number; sy: number; sz: number; hex: number }[] = [];
+    const meadowItems: {
+      x: number;
+      z: number;
+      rotY: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      hex: number;
+    }[] = [];
+    const glowItems: {
+      x: number;
+      z: number;
+      rotY: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      hex: number;
+    }[] = [];
 
     // Spatial hash cell grid to avoid clumping flowers identically on top of each other
     const cellSize = 3.2;
@@ -2342,7 +2719,12 @@ attribute float aPhase;`,
       return false;
     };
 
-    const pickPainterlyColor = (regionId: AdventureRegionId, x: number, z: number, isGlow: boolean): number => {
+    const pickPainterlyColor = (
+      regionId: AdventureRegionId,
+      x: number,
+      z: number,
+      isGlow: boolean,
+    ): number => {
       const palette = isGlow ? CLIMATE_GLOW_PALETTES[regionId] : CLIMATE_MEADOW_PALETTES[regionId];
       // Sweeping organic color waves across the meadow!
       const waveA = waveNoise.noise(x * 0.022, z * 0.022);
@@ -2354,7 +2736,12 @@ attribute float aPhase;`,
       return palette[accent]!;
     };
 
-    const tryAddFlower = (x: number, z: number, minGap: number, forceGlowBias?: number): boolean => {
+    const tryAddFlower = (
+      x: number,
+      z: number,
+      minGap: number,
+      forceGlowBias?: number,
+    ): boolean => {
       if (meadowItems.length >= targetMeadow && glowItems.length >= targetGlow) return false;
       if (!isFlowerClear(x, z)) return false;
       if (hasNearbyFlower(x, z, minGap * minGap)) return false;
@@ -2489,7 +2876,15 @@ attribute float aPhase;`,
     this.buildMats.push(meadowMat, glowMat);
 
     const uploadFlowerBatch = (
-      items: readonly { x: number; z: number; rotY: number; sx: number; sy: number; sz: number; hex: number }[],
+      items: readonly {
+        x: number;
+        z: number;
+        rotY: number;
+        sx: number;
+        sy: number;
+        sz: number;
+        hex: number;
+      }[],
       mat: MeshStandardMaterial,
     ): void => {
       if (items.length === 0) return;
@@ -2713,7 +3108,12 @@ attribute float aPhase;`,
     lakes: readonly LakeCircle2D[],
     shelters: readonly ShelterHouse[],
     landmarks: readonly WorldLandmark[],
-    isInsideAnyVista: (x: number, z: number, extraShelterVista: number, extraWonderVista: number) => boolean,
+    isInsideAnyVista: (
+      x: number,
+      z: number,
+      extraShelterVista: number,
+      extraWonderVista: number,
+    ) => boolean,
   ): void {
     const rng = createSeededRng(0x41a7b9d3);
     const minR = 28 * scale;
@@ -2724,6 +3124,8 @@ attribute float aPhase;`,
       if (Math.abs(x) > bound || Math.abs(z) > bound) return false;
       const dist0 = Math.hypot(x, z);
       if (dist0 < minR || dist0 > maxR) return false;
+      // Exclude generic meadow gazebos/pergolas/wells from the custom Fairy Realm (r < 70)
+      if (Math.hypot(x - 205 * scale, z - 205 * scale) < 70 * scale) return false;
       if (isInsideAnyVista(x, z, 2, 4)) return false;
       if (evaluateLagoonWaterMask(x, z, scale) > 0.1) return false;
 
@@ -3169,7 +3571,19 @@ attribute float aPhase;`,
     for (let q = 0; q < 4; q++) {
       const qCenter = q * (Math.PI / 2) + Math.PI / 4;
       setSwan(q * 2, 0, 0, MOAT_WATER_Y, 13.15, 0.32, qCenter, 0.44, 0.16, q * 1.4, 0);
-      setSwan(q * 2 + 1, 0, 0, MOAT_WATER_Y, 13.52, 0.28, qCenter, 0.42, 0.15, q * 1.4 + Math.PI * 0.82, 0);
+      setSwan(
+        q * 2 + 1,
+        0,
+        0,
+        MOAT_WATER_Y,
+        13.52,
+        0.28,
+        qCenter,
+        0.42,
+        0.15,
+        q * 1.4 + Math.PI * 0.82,
+        0,
+      );
     }
 
     // 2 Swans gliding gracefully on the Blossom Sanctuary Lotus Pond ((-120, -180), r ≈ 11.6)

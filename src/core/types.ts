@@ -86,12 +86,13 @@ export interface FrostZone {
 }
 
 export type ShelterKind =
-  'castle' | 'mushroom' | 'crystal' | 'mermaid' | 'candy' | 'blossom' | 'starlight';
+  'castle' | 'fairy' | 'mushroom' | 'crystal' | 'mermaid' | 'candy' | 'blossom' | 'starlight';
 
 export type CastleCosmeticSlot = 'outfit' | 'makeup' | 'weapon';
 
 export type SignatureWeaponKind =
   | 'royal_sword'
+  | 'fairy_queen_wand'
   | 'ocean_trident'
   | 'candy_scepter'
   | 'sakura_staff'
@@ -100,7 +101,45 @@ export type SignatureWeaponKind =
   | 'pixie_wand';
 
 export type CastleInteriorZone =
-  'outfit' | 'makeup' | 'weapon' | 'throne' | 'vanity' | 'banquet' | 'exit';
+  | 'outfit'
+  | 'makeup'
+  | 'weapon'
+  | 'throne'
+  | 'vanity'
+  | 'banquet'
+  | 'wardrobe'
+  | 'harp'
+  | 'chest'
+  | 'swing'
+  | 'spellbook'
+  | 'crystal_ball'
+  | 'flowers'
+  | 'lantern'
+  | 'exit';
+
+export type CastleInteractionKind =
+  | 'sit_throne'
+  | 'makeup'
+  | 'change_outfit'
+  | 'eat_cake'
+  | 'play_harp'
+  | 'open_chest'
+  | 'swing'
+  | 'read_spellbook'
+  | 'gaze_crystal'
+  | 'water_flowers'
+  | 'release_lantern';
+
+export interface CastleActivityState {
+  readonly kind: CastleInteractionKind;
+  readonly ticks: number;
+  readonly approachTicks: number;
+  readonly fromPos: Vec2;
+}
+
+export type FairyTourState =
+  | { readonly status: 'guiding'; readonly nextStop: number }
+  | { readonly status: 'arrived'; readonly fitted?: true };
 
 export interface CastleRoyalSet {
   readonly kind: ShelterKind;
@@ -139,7 +178,10 @@ export interface CastleInteriorState {
   readonly isDashing: boolean;
   readonly nearZone: CastleInteriorZone | null;
   readonly ticksInside: number;
+  readonly fairyTour?: FairyTourState | null;
   readonly walkTicks?: number;
+  readonly activity?: CastleActivityState | null;
+  readonly doneActivities?: readonly CastleInteractionKind[];
 }
 
 export interface RoyalWardrobeState {
@@ -152,6 +194,7 @@ export interface RoyalWardrobeState {
 
 export type AdventureRegionId =
   | 'royal_citadel'
+  | 'fairy_realm'
   | 'mushroom_woods'
   | 'crystal_sanctum'
   | 'mermaid_lagoon'
@@ -168,6 +211,7 @@ export interface AdventureRegion {
 
 export type BiomeClimateId =
   | 'temperate_sunny'
+  | 'enchanted_twilight'
   | 'misty_rainforest'
   | 'spring_blossom'
   | 'alpine_frost'
@@ -504,7 +548,9 @@ export type GameEventKind =
   | 'chapter_complete'
   | 'castle_enter_interior'
   | 'castle_exit_interior'
-  | 'castle_item_equipped';
+  | 'castle_item_equipped'
+  | 'castle_activity_start'
+  | 'castle_activity_complete';
 
 export interface GameEvent {
   readonly id: number;
@@ -521,6 +567,7 @@ export interface GameEvent {
   readonly chapter?: number;
   readonly cosmeticSlot?: CastleCosmeticSlot;
   readonly shelterKind?: ShelterKind;
+  readonly activity?: CastleInteractionKind;
 }
 
 export interface RngState {
@@ -691,4 +738,5 @@ export type GameAction =
       readonly type: 'equip_castle_item';
       readonly slot: CastleCosmeticSlot;
       readonly kind: ShelterKind | null;
-    };
+    }
+  | { readonly type: 'castle_interact'; readonly activity?: CastleInteractionKind };

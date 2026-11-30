@@ -1022,16 +1022,7 @@ function buildRoyalCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   }
 
   // Drifting warm golden & rose-quartz fairytale sparkle orbs orbiting the royal courtyard
-  addCourtyardSparkleOrbs(
-    group,
-    12.4,
-    15.8,
-    12,
-    [0xffe078, 0xffa6da, 0x9ef6ff],
-    1.1,
-    3.6,
-    ctx,
-  );
+  addCourtyardSparkleOrbs(group, 12.4, 15.8, 12, [0xffe078, 0xffa6da, 0x9ef6ff], 1.1, 3.6, ctx);
 
   return ctx.handle;
 }
@@ -1586,12 +1577,7 @@ function buildCrystalTundraPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
     roughness: 0.2,
     metalness: 0.6,
   });
-  const crystalBulbMats = createTwinkleBulbMats(
-    [0x78f8ff, 0xfff0a8, 0xd4a6ff],
-    ctx,
-    1.56,
-    0.28,
-  );
+  const crystalBulbMats = createTwinkleBulbMats([0x78f8ff, 0xfff0a8, 0xd4a6ff], ctx, 1.56, 0.28);
   const crystalGarlandPts: [number, number, number][] = [];
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + 0.26;
@@ -3154,11 +3140,145 @@ function buildStarlightPeakPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   return ctx.handle;
 }
 
+/**
+ * 8. `fairy` (205,205 — Lâu Đài Nữ Hoàng Tiên):
+ * Iridescent rose-quartz royal terrace, 7-hue shimmering rainbow moat & mini-waterfall cascades,
+ * arched crystal-gold entrance bridge at +Z, blooming bell-flower lantern pedestals, and dreamy
+ * pink-gold pixie mist ring.
+ */
+function buildFairyQueenPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
+  const group = new Group();
+  group.name = 'precinct_fairy';
+  const ctx = createMutableHandle('fairy', group);
+  const R = Math.max(16, shelter.radius);
+
+  const quartzMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xffeaf6,
+      emissive: 0xff80d5,
+      emissiveIntensity: 0.08,
+      roughness: 0.36,
+      metalness: 0.18,
+    }),
+    'marble',
+    { bumpScale: 0.1, envMapIntensity: 1.18 },
+  );
+  const roseGoldMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xffcf86,
+      emissive: 0xff9e5e,
+      emissiveIntensity: 0.22,
+      metalness: 0.86,
+      roughness: 0.18,
+    }),
+    'agedMetal',
+    { bumpScale: 0.05, envMapIntensity: 1.32 },
+  );
+
+  // Pearlescent rose-quartz terrace disc
+  const terrace = new Mesh(boxUv(new CylinderGeometry(R - 1.4, R - 0.6, 0.26, 24), 4.5), quartzMat);
+  terrace.position.y = 0.13;
+  group.add(terrace);
+
+  // 7-hue shimmering Rainbow Moat around the Fairy Queen Palace (r = R - 3.6 .. R - 0.8)
+  const rainbowBands = [0xff6ec7, 0xffa65c, 0xffe46b, 0x64f5b8, 0x56e8ff, 0xb988ff] as const;
+  const moatInner = R - 3.8;
+  const bandSpan = 2.8 / rainbowBands.length;
+  for (let i = 0; i < rainbowBands.length; i++) {
+    const r0 = moatInner + i * bandSpan;
+    const r1 = r0 + bandSpan + 0.03;
+    const bandMat = new MeshBasicMaterial({
+      color: rainbowBands[i]!,
+      transparent: true,
+      opacity: 0.52,
+      side: DoubleSide,
+      depthWrite: false,
+    });
+    const band = markGroundOverlay(new Mesh(new RingGeometry(r0, r1, 48), bandMat));
+    band.rotation.x = -Math.PI / 2;
+    band.position.y = 0.28;
+    group.add(band);
+    ctx.shimmerRings.push({
+      mesh: band,
+      baseOpacity: 0.48,
+      speed: 2.2 + i * 0.25,
+      phase: i * 0.7,
+      rotateSpeed: i % 2 === 0 ? 0.08 : -0.08,
+    });
+  }
+
+  // Arched Crystal-Gold Entrance Bridge at +Z (+ 3 auxiliary crystal causeways)
+  const bridgeDeckGeo = boxUv(new BoxGeometry(3.8, 0.22, 4.6), 3.0);
+  const bridgeArchGeo = boxUv(new TorusGeometry(2.1, 0.16, 8, 20, Math.PI), 2.0);
+  for (let i = 0; i < 4; i++) {
+    const yaw = (i * Math.PI) / 2;
+    const dist = R - 2.3;
+    const deck = new Mesh(bridgeDeckGeo, quartzMat);
+    deck.rotation.y = yaw;
+    deck.position.set(Math.sin(yaw) * dist, 0.36, Math.cos(yaw) * dist);
+    group.add(deck);
+    if (i === 0) {
+      for (const side of [-1, 1] as const) {
+        const rail = new Mesh(bridgeArchGeo, roseGoldMat);
+        rail.rotation.y = Math.PI / 2;
+        rail.position.set(side * 1.85, 0.42, dist);
+        group.add(rail);
+      }
+    }
+  }
+
+  // 8 Blooming Bell-Flower Lantern Posts circling the outer moat rim
+  const postGeo = boxUv(new CylinderGeometry(0.18, 0.26, 2.2, 8), 1.8);
+  const bellGeo = new ConeGeometry(0.52, 0.78, 10);
+  const bellColors = [0xff7ac8, 0xc788ff, 0x56f2ff, 0xffe066] as const;
+  for (let i = 0; i < 8; i++) {
+    const a = ((i + 0.5) / 8) * Math.PI * 2;
+    const px = Math.cos(a) * (R - 0.5);
+    const pz = Math.sin(a) * (R - 0.5);
+    const post = new Mesh(postGeo, roseGoldMat);
+    post.position.set(px, 1.1, pz);
+    const bellMat = new MeshStandardMaterial({
+      color: bellColors[i % bellColors.length]!,
+      emissive: bellColors[i % bellColors.length]!,
+      emissiveIntensity: 1.25,
+      roughness: 0.15,
+    });
+    const bell = new Mesh(bellGeo, bellMat);
+    bell.rotation.x = Math.PI;
+    bell.position.set(px, 2.35, pz);
+    group.add(post, bell);
+  }
+
+  // Dreamy pink-lilac pixie mist ring
+  const mistMat = new MeshBasicMaterial({
+    color: 0xffacee,
+    transparent: true,
+    opacity: 0.2,
+    side: DoubleSide,
+    depthWrite: false,
+  });
+  const mist = new Mesh(new RingGeometry(R - 0.8, R + 3.2, 44), mistMat);
+  mist.rotation.x = -Math.PI / 2;
+  mist.position.y = 0.25;
+  group.add(mist);
+  ctx.mistRings.push({
+    mesh: mist,
+    baseY: 0.25,
+    baseOpacity: 0.2,
+    rotateSpeed: 0.09,
+    phase: 0.4,
+  });
+
+  return ctx.handle;
+}
+
 /** Create the signature surrounding courtyard precinct for the given shelter kind. */
 export function createCastlePrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   switch (shelter.kind) {
     case 'castle':
       return buildRoyalCastlePrecinct(shelter);
+    case 'fairy':
+      return buildFairyQueenPrecinct(shelter);
     case 'mushroom':
       return buildMushroomGladePrecinct(shelter);
     case 'crystal':

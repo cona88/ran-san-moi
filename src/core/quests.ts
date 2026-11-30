@@ -27,7 +27,13 @@ import {
   spawnArcaneNova,
 } from './fairyMagic';
 
-import type { AdventureRegionId, BotMagicKind, CastleCosmeticSlot, ShelterKind } from './types';
+import type {
+  AdventureRegionId,
+  BotMagicKind,
+  CastleCosmeticSlot,
+  CastleInteractionKind,
+  ShelterKind,
+} from './types';
 
 export interface EventDraft {
   readonly kind: GameEventKind;
@@ -43,6 +49,7 @@ export interface EventDraft {
   readonly chapter?: number;
   readonly cosmeticSlot?: CastleCosmeticSlot;
   readonly shelterKind?: ShelterKind;
+  readonly activity?: CastleInteractionKind;
 }
 
 const BOOSTER_ORDER: readonly BoosterKind[] = ['level', 'speed', 'magnet'];

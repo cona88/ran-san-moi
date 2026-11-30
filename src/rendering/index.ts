@@ -23,6 +23,7 @@ export {
   type BuiltCosmeticAsset,
 } from './princess3d';
 export { CastleInterior3DView } from './castleInterior3d';
+export { FairyRealm3DView } from './fairyRealm3d';
 export { WorldScenery3DView } from './worldScenery3d';
 export { FairytaleMeadows3DView } from './fairytaleMeadows3d';
 export { SkySpectacle3DView } from './skySpectacle3d';

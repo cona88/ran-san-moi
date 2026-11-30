@@ -91,6 +91,7 @@ import {
 } from './shelter';
 import { createInitialLandmarks, stepAdventure } from './adventure';
 import {
+  castleInteract,
   createInitialWardrobe,
   dashCastleInterior,
   enterCastle,
@@ -1669,5 +1670,8 @@ export function reduce(state: GameState, action: GameAction): GameState {
 
     case 'equip_castle_item':
       return equipCastleItem(state, action.slot, action.kind);
+
+    case 'castle_interact':
+      return castleInteract(state, action.activity);
   }
 }

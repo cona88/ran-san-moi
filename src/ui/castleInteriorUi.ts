@@ -1,6 +1,15 @@
-import { CASTLE_ROYAL_SETS } from '../core';
+import {
+  CASTLE_ACTIVITIES,
+  CASTLE_ACTIVITY_KINDS,
+  CASTLE_ROYAL_SETS,
+  CASTLE_ZONE_ACTIVITY,
+  canTalkToFairyGuide,
+  castleActivityPerformTicks,
+  FAIRY_GUIDE_NAME_VI,
+} from '../core';
 import type {
   CastleCosmeticSlot,
+  CastleInteractionKind,
   CastleInteriorZone,
   GameState,
   RoyalWardrobeState,
@@ -55,22 +64,46 @@ const PALACE_QUICK_TABS: ReadonlyArray<{
   readonly shortVi: string;
 }> = [
   { kind: 'castle', shelterId: 'shelter-castle-center', emoji: '🏰', shortVi: 'Vàng' },
+  { kind: 'fairy', shelterId: 'shelter-fairy-palace', emoji: '🧚‍♀️', shortVi: 'Thần Tiên' },
   { kind: 'mermaid', shelterId: 'shelter-mermaid-sw', emoji: '🧜‍♀️', shortVi: 'Tiên Cá' },
   { kind: 'candy', shelterId: 'shelter-candy-ne', emoji: '🍭', shortVi: 'Kẹo' },
-  { kind: 'blossom', shelterId: 'shelter-blossom-nw', emoji: '🌸', shortVi: 'Anh Đào' },
+  { kind: 'blossom', shelterId: 'shelter-blossom-nw', emoji: '🌸', shortVi: 'Đào' },
   { kind: 'crystal', shelterId: 'shelter-crystal-east', emoji: '💎', shortVi: 'Pha Lê' },
-  { kind: 'starlight', shelterId: 'shelter-starlight-se', emoji: '⭐', shortVi: 'Tinh Tú' },
-  { kind: 'mushroom', shelterId: 'shelter-mushroom-north', emoji: '🍄', shortVi: 'Rừng Nấm' },
+  { kind: 'starlight', shelterId: 'shelter-starlight-se', emoji: '⭐', shortVi: 'Sao' },
+  { kind: 'mushroom', shelterId: 'shelter-mushroom-north', emoji: '🍄', shortVi: 'Nấm' },
 ];
+
+const FAIRY_TOUR_LINES = [
+  'Đi cùng mình qua Vườn Tiên nhé!',
+  'Nhìn kìa, các bạn tiên đang khiêu vũ!',
+  'Mình đi men theo Suối Cầu Vồng nào.',
+  'Tủ Váy Hoa ở ngay phía trước rồi!',
+] as const;
 
 function zonePromptVi(zone: CastleInteriorZone | null): string {
   switch (zone) {
     case 'vanity':
-      return '🪞 Gương Hoàng Gia • Ngắm trang phục lung linh!';
+      return '🪞 Bàn Trang Điểm • Bấm để trang điểm!';
     case 'throne':
-      return '👑 Ngai Vàng Hoàng Gia!';
+      return '👑 Ngai Vàng Hoàng Gia • Bấm để ngồi!';
     case 'banquet':
-      return '🍰 Bàn Đại Tiệc Hoàng Gia!';
+      return '🎂 Tiệc Sinh Nhật • Bấm để ăn bánh!';
+    case 'wardrobe':
+      return '👗 Tủ Quần Áo Thần Kỳ • Bấm để thay váy!';
+    case 'harp':
+      return '🎵 Đàn Hạc Vàng • Bấm để đánh đàn!';
+    case 'chest':
+      return '💎 Rương Báu • Bấm để mở!';
+    case 'swing':
+      return '🌸 Xích Đu Hoa • Bấm để chơi đu!';
+    case 'spellbook':
+      return '📖 Sách Phép • Lật trang để gọi những chữ phép!';
+    case 'crystal_ball':
+      return '🔮 Quả Cầu Pha Lê • Đánh thức những vì sao!';
+    case 'flowers':
+      return '🌷 Chậu Hoa • Tưới nước cho hoa nở!';
+    case 'lantern':
+      return '🏮 Đèn Lồng Ước Nguyện • Gửi điều ước lên cao!';
     case 'outfit':
       return '👗 Bục Lễ Phục Hoàng Gia • Chạm để mặc thử ngay!';
     case 'makeup':
@@ -80,7 +113,7 @@ function zonePromptVi(zone: CastleInteriorZone | null): string {
     case 'exit':
       return '🚪 Cổng Ánh Sáng • Bước qua hoặc bấm R / ○ để ra Vương Quốc!';
     default:
-      return '✨ Bấm 7 lâu đài phía trên (hoặc △ / E) để đổi cung điện • □ mặc cả bộ!';
+      return '✨ Chạm biểu tượng đồ vật để chơi • △ / E đổi cung điện • □ mặc cả bộ';
   }
 }
 
@@ -158,6 +191,12 @@ export class CastleInteriorUI {
   private readonly titleEl: HTMLElement;
   private readonly subtitleEl: HTMLElement;
   private readonly zonePromptEl: HTMLElement;
+  private readonly interactBtnEl: HTMLButtonElement;
+  private readonly interactLabelEl: HTMLElement;
+  private readonly activityChips: ReadonlyArray<{
+    readonly kind: CastleInteractionKind;
+    readonly btnEl: HTMLButtonElement;
+  }>;
   private readonly boutiqueBarEl: HTMLElement;
   private readonly slotCards: readonly SlotCardRefs[];
 
@@ -199,13 +238,13 @@ export class CastleInteriorUI {
     // 2. Palace Interior HUD (#castle-interior-hud)
     this.collectorBadgeEl = el('span', {
       className: 'castle-collector-badge',
-      text: '🏛️ Đã thăm 1/11 Lâu Đài',
+      text: '🏛️ Đã thăm 1/12 Lâu Đài',
     });
     this.exitBtnEl = el('button', {
       id: 'exit-castle-btn',
       className: 'exit-castle-btn',
       type: 'button',
-      text: '🚪 RA VƯƠNG QUỐC (R / ○)',
+      text: '🚪 Ra Vương Quốc',
       title: 'Rời đại sảnh lâu đài quay ra Vương Quốc (Phím R hoặc nút ○)',
       ariaLabel: 'Rời lâu đài quay ra Vương Quốc',
     });
@@ -240,7 +279,7 @@ export class CastleInteriorUI {
       {
         id: 'castle-palace-tabs',
         className: 'castle-palace-tabs',
-        ariaLabel: 'Chọn nhanh 7 Lâu Đài Hoàng Gia',
+        ariaLabel: 'Chọn nhanh 8 Lâu Đài Hoàng Gia',
       },
       ...this.palaceTabBtns.map((t) => t.btnEl),
     );
@@ -280,6 +319,52 @@ export class CastleInteriorUI {
     );
     this.subtitleEl = el('div', { className: 'castle-header-subtitle', text: '' });
     this.zonePromptEl = el('div', { className: 'castle-zone-prompt', text: '' });
+    this.zonePromptEl.setAttribute('role', 'status');
+
+    this.interactLabelEl = el('span', { className: 'castle-interact-label', text: '' });
+    this.interactBtnEl = el(
+      'button',
+      {
+        id: 'castle-interact-btn',
+        className: 'castle-interact-btn hidden',
+        type: 'button',
+      },
+      this.interactLabelEl,
+    );
+    this.interactBtnEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (this.interactBtnEl.getAttribute('aria-disabled') !== 'true') {
+        this.callbacks.onCastleInteract?.();
+      }
+    });
+
+    this.activityChips = CASTLE_ACTIVITY_KINDS.map((kind) => {
+      const spec = CASTLE_ACTIVITIES[kind];
+      const btnEl = el('button', {
+        className: 'castle-activity-chip',
+        type: 'button',
+        text: spec.emoji,
+        title: spec.labelVi,
+        ariaLabel: spec.labelVi,
+      });
+      btnEl.dataset['activity'] = kind;
+      btnEl.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (btnEl.getAttribute('aria-disabled') !== 'true') {
+          this.callbacks.onCastleInteract?.(kind);
+        }
+      });
+      return { kind, btnEl };
+    });
+    const activityRowEl = el(
+      'div',
+      {
+        id: 'castle-activity-row',
+        className: 'castle-activity-row',
+        ariaLabel: 'Hoạt động vui chơi trong lâu đài',
+      },
+      ...this.activityChips.map((c) => c.btnEl),
+    );
 
     this.headerEl = el(
       'div',
@@ -289,6 +374,8 @@ export class CastleInteriorUI {
       titleNavRow,
       this.subtitleEl,
       this.zonePromptEl,
+      this.interactBtnEl,
+      activityRowEl,
     );
 
     const slots: readonly CastleCosmeticSlot[] = ['outfit', 'makeup', 'weapon'];
@@ -345,7 +432,7 @@ export class CastleInteriorUI {
     const wardrobe = state.wardrobe;
     const unlockedKey = wardrobe.unlockedKinds.join(',');
     const visitedCount = wardrobe.visitedInteriorIds.length;
-    const totalShelters = state.shelters.length || 11;
+    const totalShelters = state.shelters.length;
 
     // When entering a palace, focus all 3 boutique cards on this palace's signature Royal Set.
     if (this.activeShelterId !== interior.shelterId) {
@@ -356,10 +443,45 @@ export class CastleInteriorUI {
       this.lastInteriorKey = '';
     }
 
+    const activity = interior.activity ?? null;
+    const actSpec = activity ? CASTLE_ACTIVITIES[activity.kind] : null;
+    const isHold = actSpec !== null && actSpec.durationTicks === 0;
+    const isApproaching = activity !== null && castleActivityPerformTicks(activity) < 0;
+    let progress = 0;
+    if (activity && actSpec && actSpec.durationTicks > 0) {
+      progress = Math.min(1, activity.ticks / (activity.approachTicks + actSpec.durationTicks));
+    }
+    const progressStep = Math.floor(progress * 20);
+    const doneActivities = interior.doneActivities ?? [];
+    const doneKey = doneActivities.join(',');
+    const tour = interior.fairyTour;
+    const guiding = tour?.status === 'guiding';
+    let guidePrompt = '';
+    let guideAction = '';
+    if (guiding) {
+      guidePrompt = FAIRY_TOUR_LINES[tour.nextStop] ?? '';
+      guideAction = 'Dừng đi theo';
+    } else if (tour?.status === 'arrived') {
+      guidePrompt = tour.fitted
+        ? 'Hẹn gặp lại ở Vườn Tiên nhé!'
+        : 'Tủ Váy Hoa đây rồi. Thử váy cầu vồng nhé!';
+      if (!tour.fitted) guideAction = '👗 Thử váy cầu vồng';
+    } else if (!activity && canTalkToFairyGuide(interior)) {
+      guidePrompt = 'Mình dẫn bạn đi ngắm vườn và thử váy nhé?';
+      guideAction = `🧚 Đi cùng ${FAIRY_GUIDE_NAME_VI}`;
+    }
+
     const interiorKey = [
       interior.shelterId,
       interior.shelterKind,
       interior.nearZone ?? 'none',
+      activity?.kind ?? 'none',
+      progressStep,
+      isApproaching ? 1 : 0,
+      isHold ? 1 : 0,
+      guidePrompt,
+      guideAction,
+      doneKey,
       visitedCount,
       totalShelters,
       unlockedKey,
@@ -374,12 +496,56 @@ export class CastleInteriorUI {
 
     this.hudRootEl.classList.remove('hidden');
     this.hudRootEl.style.setProperty('--palace-accent', hexToCss(interior.accentHex));
+    this.hudRootEl.dataset.palaceKind = interior.shelterKind;
 
     const royalSet = CASTLE_ROYAL_SETS[interior.shelterKind];
     this.titleEl.textContent = interior.shelterNameVi || royalSet.themeTitleVi;
     this.subtitleEl.textContent = royalSet.interiorSubtitleVi;
-    this.zonePromptEl.textContent = zonePromptVi(interior.nearZone);
+    let prompt = zonePromptVi(actSpec?.zone ?? interior.nearZone);
+    if (guidePrompt) {
+      prompt = `${FAIRY_GUIDE_NAME_VI} · ${guidePrompt}`;
+    } else if (interior.shelterKind === 'fairy' && interior.nearZone === null) {
+      prompt = `🧚 ${FAIRY_GUIDE_NAME_VI} đang đợi ở lối vào.`;
+    }
+    if (this.zonePromptEl.textContent !== prompt) this.zonePromptEl.textContent = prompt;
+    this.zonePromptEl.classList.toggle('has-fairy-guide', Boolean(guidePrompt));
     this.collectorBadgeEl.textContent = `🏛️ Đã thăm ${visitedCount}/${totalShelters} Lâu Đài`;
+
+    let actionLabel = '';
+    const busy = Boolean(activity && !isHold);
+    if (activity && actSpec) {
+      actionLabel = isHold ? '🙋 Đứng Dậy' : `${actSpec.emoji} ${actSpec.busyVi}…`;
+      if (isApproaching && !isHold) actionLabel = `${actSpec.emoji} Đang di chuyển…`;
+    } else if (guideAction) {
+      actionLabel = guideAction;
+    } else {
+      const zoneActKind = interior.nearZone ? CASTLE_ZONE_ACTIVITY[interior.nearZone] : undefined;
+      if (zoneActKind) {
+        const zoneSpec = CASTLE_ACTIVITIES[zoneActKind];
+        actionLabel = `${zoneSpec.emoji} ${zoneSpec.labelVi}`;
+      }
+    }
+    const actionText = actionLabel && !busy ? `${actionLabel} • Space / ✕` : actionLabel;
+    if (this.interactLabelEl.textContent !== actionText)
+      this.interactLabelEl.textContent = actionText;
+    this.interactBtnEl.classList.toggle('hidden', !actionLabel);
+    this.interactBtnEl.classList.toggle('has-fairy-guide', Boolean(guideAction && !activity));
+    this.interactBtnEl.classList.toggle('is-busy', busy);
+    this.interactBtnEl.setAttribute('aria-disabled', String(busy));
+    if (busy) {
+      this.interactBtnEl.style.setProperty('--progress', `${Math.round(progress * 100)}%`);
+    } else {
+      this.interactBtnEl.style.removeProperty('--progress');
+    }
+
+    for (const chip of this.activityChips) {
+      const isAct = activity?.kind === chip.kind;
+      const isDone = doneActivities.includes(chip.kind);
+      chip.btnEl.classList.toggle('is-active', isAct);
+      chip.btnEl.classList.toggle('is-done', isDone);
+      chip.btnEl.setAttribute('aria-pressed', String(isAct));
+      chip.btnEl.setAttribute('aria-disabled', String(busy));
+    }
 
     for (const tab of this.palaceTabBtns) {
       const isActive = tab.kind === interior.shelterKind;

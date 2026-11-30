@@ -1,6 +1,7 @@
 import { findLandmarkById } from '../core/adventure';
 import type {
   BotMagicKind,
+  CastleInteractionKind,
   GameEvent,
   GameEventKind,
   GameState,
@@ -82,6 +83,13 @@ const COMBO_PENTATONIC_SEMITONES: readonly number[] = [0, 2, 4, 7, 9, 12, 14, 16
 const CHOMP_PENTATONIC_SEMITONES: readonly number[] = [
   0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31,
 ];
+
+const CASTLE_MAGIC_START_NOTES = {
+  read_spellbook: [293.66, 440, 587.33, 698.46],
+  gaze_crystal: [659.25, 783.99, 987.77, 1318.51],
+  water_flowers: [523.25, 783.99, 659.25, 1046.5],
+  release_lantern: [392, 523.25, 659.25, 1046.5],
+} as const;
 
 const MORPH_CHORDS: Record<SnakeForm, readonly number[]> = {
   dragon: [349.23, 440.0, 523.25, 659.25, 783.99], // Fmaj9 warm soaring
@@ -350,7 +358,15 @@ export class Sfx {
         this.playCastleExitInterior(baseOffset);
         return;
       case 'castle_item_equipped':
-        this.playCastleItemEquipped(baseOffset);
+        if (!state.events.some((e) => e.kind === 'castle_activity_complete')) {
+          this.playCastleItemEquipped(baseOffset);
+        }
+        return;
+      case 'castle_activity_start':
+        if (event.activity) this.playCastleActivityStart(event.activity, baseOffset);
+        return;
+      case 'castle_activity_complete':
+        if (event.activity) this.playCastleActivityComplete(event.activity, baseOffset);
         return;
       default: {
         const exhaustive: never = kind;
@@ -1291,6 +1307,262 @@ export class Sfx {
         shimmer: 0.52,
       })),
     ]);
+  }
+
+  /** Playful interactive castle activity sounds (Happy Birthday music box, harp, chest creak, etc.). */
+  playCastleActivityStart(kind: CastleInteractionKind, offset = 0): void {
+    switch (kind) {
+      case 'eat_cake': {
+        const beat = 0.26;
+        const notes: ReadonlyArray<readonly [number, number]> = [
+          [392.0, 0.75],
+          [392.0, 0.25],
+          [440.0, 1.0],
+          [392.0, 1.0],
+          [523.25, 1.0],
+          [493.88, 2.0],
+          [392.0, 0.75],
+          [392.0, 0.25],
+          [440.0, 1.0],
+          [392.0, 1.0],
+          [587.33, 1.0],
+          [523.25, 2.0],
+        ];
+        let delay = 0.35;
+        const specs = notes.map(([hz, beats], i) => {
+          const spec = {
+            delay,
+            startHz: hz,
+            duration: beats * beat * 0.92,
+            attack: 0.005,
+            gain: 0.1,
+            type: 'sine' as const,
+            overtoneRatio: 2,
+            overtoneGain: 0.22,
+            pan: (i % 2 === 0 ? -1 : 1) * 0.16,
+            shimmer: 0.36,
+          };
+          delay += beats * beat;
+          return spec;
+        });
+        this.scheduleTones(offset, [
+          {
+            delay: 0.35,
+            startHz: 130.81,
+            duration: 1.4,
+            attack: 0.02,
+            gain: 0.075,
+            type: 'sine',
+          },
+          {
+            delay: 1.9,
+            startHz: 196.0,
+            duration: 1.4,
+            attack: 0.02,
+            gain: 0.075,
+            type: 'sine',
+          },
+          ...specs,
+        ]);
+        break;
+      }
+      case 'play_harp': {
+        const arp = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99, 1046.5, 783.99];
+        const specs = [];
+        for (let i = 0; i < 32; i++) {
+          const hz = arp[i % arp.length]!;
+          specs.push({
+            delay: i * 0.12,
+            startHz: hz,
+            duration: 0.42,
+            attack: 0.008,
+            gain: 0.085,
+            type: 'triangle' as const,
+            overtoneRatio: 2,
+            overtoneGain: 0.14,
+            pan: ((i % 7) - 3) * 0.12,
+            shimmer: 0.44,
+          });
+        }
+        this.scheduleTones(offset, specs);
+        break;
+      }
+      case 'open_chest': {
+        this.scheduleNoiseBurst(offset + 0.1, 0.5, 420, 620, 0.055, 'lowpass', 0.04, 1.8, 0.1, 0);
+        this.scheduleTones(offset + 0.12, [
+          {
+            delay: 0,
+            startHz: 185,
+            endHz: 245,
+            duration: 0.45,
+            attack: 0.03,
+            gain: 0.07,
+            type: 'triangle',
+          },
+        ]);
+        break;
+      }
+      case 'makeup': {
+        this.scheduleNoiseBurst(
+          offset + 0.1,
+          0.28,
+          2200,
+          5200,
+          0.035,
+          'bandpass',
+          0.02,
+          1.4,
+          0.35,
+          0,
+        );
+        this.scheduleTones(offset + 0.15, [
+          {
+            delay: 0,
+            startHz: 880,
+            duration: 0.25,
+            attack: 0.005,
+            gain: 0.09,
+            type: 'sine',
+            shimmer: 0.4,
+          },
+          {
+            delay: 0.08,
+            startHz: 1174.66,
+            duration: 0.35,
+            attack: 0.005,
+            gain: 0.09,
+            type: 'sine',
+            shimmer: 0.4,
+          },
+        ]);
+        break;
+      }
+      case 'change_outfit': {
+        this.scheduleNoiseBurst(
+          offset + 0.08,
+          0.34,
+          1400,
+          6800,
+          0.042,
+          'highpass',
+          0.015,
+          1.2,
+          0.45,
+          0,
+        );
+        const gliss = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+        this.scheduleTones(
+          offset + 0.12,
+          gliss.map((hz, i) => ({
+            delay: i * 0.06,
+            startHz: hz,
+            duration: 0.32,
+            attack: 0.005,
+            gain: 0.09,
+            type: 'sine' as const,
+            shimmer: 0.45,
+          })),
+        );
+        break;
+      }
+      case 'sit_throne': {
+        const notes = [392.0, 493.88, 587.33, 783.99];
+        this.scheduleTones(
+          offset + 0.08,
+          notes.map((hz, i) => ({
+            delay: i * 0.075,
+            startHz: hz,
+            duration: i === notes.length - 1 ? 0.55 : 0.24,
+            attack: 0.008,
+            gain: 0.1,
+            type: 'triangle' as const,
+            overtoneRatio: 2,
+            overtoneGain: 0.2,
+          })),
+        );
+        break;
+      }
+      case 'swing': {
+        this.scheduleNoiseBurst(
+          offset + 0.1,
+          0.42,
+          600,
+          1800,
+          0.032,
+          'bandpass',
+          0.05,
+          1.1,
+          0.3,
+          0,
+        );
+        break;
+      }
+      case 'read_spellbook':
+      case 'gaze_crystal':
+      case 'water_flowers':
+      case 'release_lantern': {
+        this.scheduleTones(
+          offset,
+          CASTLE_MAGIC_START_NOTES[kind].map((hz, i) => ({
+            delay: i * 0.085,
+            startHz: hz,
+            duration: 0.36,
+            attack: 0.01,
+            gain: 0.08,
+            type: 'sine',
+            shimmer: 0.42,
+          })),
+        );
+        break;
+      }
+    }
+  }
+
+  /** Joyful completion chime / coin jingle / birthday popper for castle activities. */
+  playCastleActivityComplete(kind: CastleInteractionKind, offset = 0): void {
+    switch (kind) {
+      case 'open_chest': {
+        const coins = [1318.51, 1567.98, 2093.0, 2637.02];
+        this.scheduleTones(
+          offset,
+          coins.map((hz, i) => ({
+            delay: i * 0.045,
+            startHz: hz,
+            duration: i === coins.length - 1 ? 0.55 : 0.26,
+            attack: 0.003,
+            gain: 0.11,
+            type: 'sine' as const,
+            overtoneRatio: 2,
+            overtoneGain: 0.3,
+            pan: (i % 2 === 0 ? -1 : 1) * 0.25,
+            shimmer: 0.55,
+          })),
+        );
+        break;
+      }
+      case 'eat_cake': {
+        this.scheduleNoiseBurst(offset, 0.22, 2600, 9000, 0.052, 'highpass', 0.004, 1.3, 0.5, 0);
+        const cheer = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+        this.scheduleTones(
+          offset + 0.04,
+          cheer.map((hz, i) => ({
+            delay: i * 0.04,
+            startHz: hz,
+            duration: i >= cheer.length - 2 ? 0.58 : 0.3,
+            attack: 0.004,
+            gain: 0.115,
+            type: 'sine' as const,
+            overtoneRatio: 2,
+            overtoneGain: 0.25,
+            shimmer: 0.5,
+          })),
+        );
+        break;
+      }
+      default:
+        this.playCastleItemEquipped(offset);
+        break;
+    }
   }
 
   /** Warm shimmering harp & chime flourish when entering an unvisited kingdom region. */

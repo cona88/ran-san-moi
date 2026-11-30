@@ -305,6 +305,23 @@ const CLIMATE_WEATHER_PROFILES: Readonly<Record<AdventureRegionId, ClimateWeathe
     blinkAmp: 0.54,
     mistScaleMult: 1.22,
   },
+  fairy_realm: {
+    // Iridescent pink-lilac-gold-aqua pixie dust & dreamy rose-petal twilight mist
+    colors: [0xff9cf5, 0xffe47a, 0x7ef8ff, 0xd8a8ff],
+    sparkleColors: [0xffb8fa, 0xfff2a6, 0x96faff],
+    mistColors: [0xffc4f2, 0xe4b8ff],
+    mistOpacity: 0.088,
+    weatherOpacity: 0.94,
+    vx: 0.72,
+    vy: 0.34,
+    vz: -0.48,
+    swayAmp: 1.45,
+    swaySpeed: 1.75,
+    scaleXYZ: [1.05, 0.92, 1.05],
+    spinMult: 1.35,
+    blinkAmp: 0.58,
+    mistScaleMult: 1.12,
+  },
 };
 
 /**

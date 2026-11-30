@@ -2,6 +2,7 @@ import type {
   AgeProfile,
   BoosterKind,
   CastleCosmeticSlot,
+  CastleInteractionKind,
   Difficulty,
   FairySkillKind,
   GameMode,
@@ -40,6 +41,7 @@ export interface GameUICallbacks {
   onSwitchCastle?(delta: -1 | 1): void;
   onSelectCastle?(shelterId: string): void;
   onEquipCastleItem?(slot: CastleCosmeticSlot, kind: ShelterKind | null): void;
+  onCastleInteract?(activity?: CastleInteractionKind): void;
 }
 
 /** Initial user preferences passed into {@link GameUI}. */

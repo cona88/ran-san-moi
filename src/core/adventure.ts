@@ -24,12 +24,22 @@ export const LANDMARK_DISCOVERY_XP = 12;
 export const LANDMARK_BUTTERFLY_CHARGE_BONUS = 25;
 export const CHAPTER_XP_REWARD = 15;
 
+export const FAIRY_REALM_CENTER: Vec2 = { x: 205, z: 205 };
+export const FAIRY_REALM_RADIUS = 70;
+export const FAIRY_PALACE_SHELTER_ID = 'shelter-fairy-palace';
+
 export const ADVENTURE_REGIONS: Readonly<Record<AdventureRegionId, AdventureRegion>> = {
   royal_citadel: {
     id: 'royal_citadel',
     nameVi: '🏰 Hoàng Thành Ánh Vàng',
     icon: '🏰',
     colorHex: 0xffd700,
+  },
+  fairy_realm: {
+    id: 'fairy_realm',
+    nameVi: '🧚‍♀️ Vương Quốc Thần Tiên',
+    icon: '🧚‍♀️',
+    colorHex: 0xff9cf5,
   },
   mushroom_woods: {
     id: 'mushroom_woods',
@@ -78,6 +88,15 @@ export const REGION_CLIMATES: Readonly<Record<AdventureRegionId, RegionClimate>>
     icon: '☀️',
     temperatureC: 24,
     accentHex: 0xffd54f,
+  },
+  fairy_realm: {
+    id: 'enchanted_twilight',
+    regionId: 'fairy_realm',
+    nameVi: 'Hoàng Hôn Lấp Lánh',
+    weatherVi: 'Vương Quốc Thần Tiên • Hoàng Hôn Lấp Lánh • 22°C',
+    icon: '🧚‍♀️',
+    temperatureC: 22,
+    accentHex: 0xff9cf5,
   },
   mushroom_woods: {
     id: 'misty_rainforest',
@@ -411,6 +430,7 @@ const CHAPTER_THRESHOLDS: readonly ChapterThreshold[] = [
 
 const SHELTER_KIND_ICONS: Readonly<Record<ShelterKind, string>> = {
   castle: '🏰',
+  fairy: '🧚‍♀️',
   mushroom: '🍄',
   crystal: '💎',
   mermaid: '🧜‍♀️',
@@ -464,11 +484,14 @@ export function getLandmarkNarrationVi(landmark: WorldLandmark, ageProfile: AgeP
   );
 }
 
-/** Deterministically map any world coordinate `(x, z)` to one of the 7 kingdom regions. */
+/** Deterministically map any world coordinate `(x, z)` to one of the 8 kingdom regions. */
 export function getRegionAt(pos: Vec2): AdventureRegion {
   const { x, z } = pos;
   if (Math.hypot(x, z) < 62) {
     return ADVENTURE_REGIONS.royal_citadel;
+  }
+  if (Math.hypot(x - FAIRY_REALM_CENTER.x, z - FAIRY_REALM_CENTER.z) < FAIRY_REALM_RADIUS) {
+    return ADVENTURE_REGIONS.fairy_realm;
   }
   if (z <= -62 && Math.abs(x) <= 85) {
     return ADVENTURE_REGIONS.mushroom_woods;
@@ -655,7 +678,10 @@ export function stepAdventure(state: GameState): GameState {
       kind: 'region_discovered',
       regionId: nextRegionId,
       cell: head,
-      messageVi: `🗺️ Khám phá vùng đất mới: ${region.nameVi}! ✨`,
+      messageVi:
+        nextRegionId === 'fairy_realm'
+          ? '🧚‍♀️ Chào mừng bé đến Vương Quốc Thần Tiên! Các chị tiên đang chờ bé đó ✨'
+          : `🗺️ Khám phá vùng đất mới: ${region.nameVi}! ✨`,
     };
     const appended = appendEvents(events, eventSeq, [regionEv]);
     events = appended.events;

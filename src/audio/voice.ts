@@ -19,6 +19,7 @@ export class VoiceHelper {
   private lastChapterVoiceMs = -Infinity;
   private lastCastleVoiceMs = -Infinity;
   private lastDressUpVoiceMs = -Infinity;
+  private lastActivityVoiceMs = -Infinity;
   private readonly lastLandmarkSpokenAtMs = new Map<string, number>();
 
   /** Feature-check: is speech synthesis available at all? */
@@ -148,7 +149,15 @@ export class VoiceHelper {
         break;
       case 'region_discovered': {
         const nowMs = Date.now();
-        if (nowMs - this.lastRegionVoiceMs > 7500 && nowMs - this.lastChapterVoiceMs > 3000) {
+        if (event.regionId === 'fairy_realm') {
+          if (nowMs - this.lastRegionVoiceMs > 2500) {
+            this.lastRegionVoiceMs = nowMs;
+            this.speak('Chào mừng bé đến Vương Quốc Thần Tiên! Các chị tiên đang chờ bé đó!');
+          }
+        } else if (
+          nowMs - this.lastRegionVoiceMs > 7500 &&
+          nowMs - this.lastChapterVoiceMs > 3000
+        ) {
           this.lastRegionVoiceMs = nowMs;
           this.speak('Khám phá vùng đất mới! Đẹp quá!');
         }
@@ -198,7 +207,11 @@ export class VoiceHelper {
         const nowMs = Date.now();
         if (nowMs - this.lastCastleVoiceMs > 3000) {
           this.lastCastleVoiceMs = nowMs;
-          this.speak('Chào mừng bé vào đại sảnh lâu đài hoàng gia!');
+          this.speak(
+            event.shelterKind === 'fairy'
+              ? 'Chào mừng bé vào Cung Điện Nữ Hoàng Tiên lung linh!'
+              : 'Chào mừng bé vào đại sảnh lâu đài hoàng gia!',
+          );
         }
         break;
       }
@@ -211,10 +224,32 @@ export class VoiceHelper {
         break;
       }
       case 'castle_item_equipped': {
+        if (state.events.some((e) => e.kind === 'castle_activity_complete')) break;
         const nowMs = Date.now();
         if (nowMs - this.lastDressUpVoiceMs > 2400) {
           this.lastDressUpVoiceMs = nowMs;
           this.speak('Xinh lung linh quá!');
+        }
+        break;
+      }
+      case 'castle_activity_complete': {
+        const nowMs = Date.now();
+        if (nowMs - this.lastActivityVoiceMs > 2500 && event.activity) {
+          this.lastActivityVoiceMs = nowMs;
+          const lineMap: Record<typeof event.activity, string> = {
+            eat_cake: 'Chúc mừng sinh nhật bé! Bánh ngon quá!',
+            makeup: 'Bé trang điểm xinh quá!',
+            change_outfit: 'Váy mới đẹp lung linh!',
+            sit_throne: 'Bé là nữ hoàng nhỏ xinh!',
+            play_harp: 'Bản nhạc thật hay!',
+            open_chest: 'Oa! Nhiều châu báu quá!',
+            swing: 'Đu cao nào! Vui quá!',
+            read_spellbook: 'Chữ phép bay ra khỏi sách kìa!',
+            gaze_crystal: 'Những ngôi sao trong quả cầu đẹp quá!',
+            water_flowers: 'Những nụ hoa đã nở rồi!',
+            release_lantern: 'Đèn lồng mang điều ước của bé bay lên cao!',
+          };
+          this.speak(lineMap[event.activity]);
         }
         break;
       }

@@ -1,0 +1,296 @@
+import {
+  BufferAttribute,
+  Color,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  Shape,
+  ShapeGeometry,
+  SphereGeometry,
+  type MeshStandardMaterial,
+} from 'three';
+
+const FACE_WIDTH = 0.227;
+const FACE_HEIGHT = 0.299;
+const FACE_DEPTH = 0.236;
+const EYE_X = 0.091;
+const EYE_Y = 0.023;
+const BROW_Y = 0.088;
+const IRIS_TEAL = 0x519d96;
+const CHEEK_ROSE = 0xe48c8d;
+const LIP_ROSE = 0xca737e;
+
+function bell(t: number): number {
+  return Math.exp(-t * t);
+}
+
+function jawWidth(y: number): number {
+  return 1 - 0.22 * Math.max(0, -y) ** 1.35 - 0.045 * Math.max(0, y);
+}
+
+function shapeFaceHeight(y: number): number {
+  return y + 0.04 * (Math.min(0, y) / FACE_HEIGHT) ** 2;
+}
+
+function sculptFront(x: number, y: number): number {
+  const side = Math.abs(x);
+  const socket = -0.011 * bell((side - EYE_X) / 0.064) * bell((y - EYE_Y) / 0.046);
+  const cheekbone = 0.014 * bell((side - 0.132) / 0.054) * bell((y + 0.047) / 0.052);
+  const bridge = 0.029 * bell(x / 0.025) * bell((y + 0.023) / 0.084);
+  const noseTip = 0.031 * bell(x / 0.023) * bell((y + 0.079) / 0.026);
+  const nostrilWing = 0.009 * bell((side - 0.025) / 0.011) * bell((y + 0.086) / 0.02);
+  const mouthVolume = 0.011 * bell(x / 0.077) * bell((y + 0.13) / 0.049);
+  const chin = 0.008 * bell(x / 0.076) * bell((y + 0.218) / 0.043);
+  return socket + cheekbone + bridge + noseTip + nostrilWing + mouthVolume + chin;
+}
+
+function faceSurface(x: number, y: number): number {
+  const ny = y / FACE_HEIGHT;
+  const nx = x / (FACE_WIDTH * jawWidth(ny));
+  const depth = FACE_DEPTH * Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+  return depth + sculptFront(x, y) * Math.min(1, depth / 0.076);
+}
+
+function blinkAt(phase: number, start: number): number {
+  const t = (phase - start) / 0.19;
+  if (t <= 0 || t >= 1) return 0;
+  const scan = t < 0.4 ? t / 0.4 : (1 - t) / 0.6;
+  return scan * scan * (3 - 2 * scan);
+}
+
+function blinkAtTime(elapsed: number): number {
+  const phase = (elapsed + 0.45) % 12.8;
+  return Math.max(
+    blinkAt(phase, 2.15),
+    blinkAt(phase, 5.7),
+    blinkAt(phase, 6.02),
+    blinkAt(phase, 10.6),
+  );
+}
+
+export class PrincessFace3D {
+  readonly group = new Group();
+  private readonly eyes = [new Group(), new Group()];
+  private readonly pupils = [new Group(), new Group()];
+  private readonly brows = [new Group(), new Group()];
+  private readonly smile = new Group();
+  private readonly mouth: Mesh;
+  private readonly irisMat = new MeshBasicMaterial({ color: IRIS_TEAL, vertexColors: true });
+  private readonly headMat: MeshStandardMaterial;
+  private readonly cheekTint = new Color();
+  private readonly cheekWeights: Float32Array;
+  private readonly skinShadows: Float32Array;
+  private readonly faceColors: BufferAttribute;
+  private readonly lipsMat = new MeshBasicMaterial();
+
+  constructor(skinMat: MeshStandardMaterial) {
+    this.headMat = skinMat.clone();
+    this.headMat.vertexColors = true;
+    const headGeo = new SphereGeometry(1, 112, 72);
+    const headPos = headGeo.getAttribute('position');
+    this.cheekWeights = new Float32Array(headPos.count);
+    this.skinShadows = new Float32Array(headPos.count);
+    this.faceColors = new BufferAttribute(new Float32Array(headPos.count * 3), 3);
+    for (let i = 0; i < headPos.count; i++) {
+      const ny = headPos.getY(i);
+      const x = headPos.getX(i) * FACE_WIDTH * jawWidth(ny);
+      const y = ny * FACE_HEIGHT;
+      const rawDepth = headPos.getZ(i) * FACE_DEPTH;
+      const z = rawDepth > 0 ? faceSurface(x, y) : rawDepth;
+      headPos.setXYZ(i, x, shapeFaceHeight(y), z);
+      if (z <= 0) continue;
+      const side = Math.abs(x);
+      this.cheekWeights[i] =
+        0.42 * bell((side - 0.141) / 0.052) * bell((y + 0.073 - (side - 0.141) * 0.31) / 0.041);
+      const eyelid = 0.15 * bell((side - EYE_X) / 0.049) * bell((y - 0.06) / 0.02);
+      const nose = 0.2 * bell((side - 0.016) / 0.01) * bell((y + 0.099) / 0.012);
+      const contour = 0.1 * bell((side - 0.123) / 0.079) * bell((y + 0.156) / 0.047);
+      this.skinShadows[i] = eyelid + nose + contour;
+    }
+    headGeo.computeVertexNormals();
+    headGeo.setAttribute('color', this.faceColors);
+    this.setMakeup();
+    this.group.add(new Mesh(headGeo, this.headMat));
+
+    const scleraMat = new MeshBasicMaterial({ color: 0xfff3eb, vertexColors: true });
+    const pupilMat = new MeshBasicMaterial({ color: 0x272b36 });
+    const catchlightMat = new MeshBasicMaterial({ color: 0xfffaf3 });
+    const lashMat = new MeshBasicMaterial({ color: 0x422b34 });
+    const browMat = new MeshBasicMaterial({ color: 0x895236 });
+    const earInnerMat = new MeshBasicMaterial({ color: 0xd78272 });
+    const earringMat = new MeshBasicMaterial({ color: 0xf6cf78 });
+
+    const eyeGeo = new SphereGeometry(1, 26, 16);
+    const eyePos = eyeGeo.getAttribute('position');
+    const scleraColors = new Float32Array(eyePos.count * 3);
+    for (let i = 0; i < eyePos.count; i++) {
+      const x = eyePos.getX(i);
+      const y = eyePos.getY(i);
+      const shade = 1 - Math.max(0, y) * 0.11 - Math.abs(x) ** 4 * 0.16;
+      eyePos.setXYZ(i, x * 0.054, y * (1 - x * x * 0.59) * 0.029, eyePos.getZ(i) * 0.016);
+      scleraColors.set([shade, shade * 0.98, shade * 0.97], i * 3);
+    }
+    eyeGeo.setAttribute('color', new BufferAttribute(scleraColors, 3));
+
+    // The shaded iris rim and faint radial detail also pick up the royal makeup color.
+    const irisGeo = new SphereGeometry(1, 28, 18);
+    const irisPos = irisGeo.getAttribute('position');
+    const irisColors = new Float32Array(irisPos.count * 3);
+    for (let i = 0; i < irisPos.count; i++) {
+      const x = irisPos.getX(i);
+      const y = irisPos.getY(i);
+      const z = irisPos.getZ(i);
+      const glow = 0.9 - y * 0.22 + 0.1 * Math.cos(Math.atan2(y, x) * 14);
+      const shade = glow * (0.33 + 0.67 * Math.min(1, Math.abs(z) * 3.2));
+      const amber = 0.16 * bell((Math.abs(z) - 0.79) / 0.16);
+      irisColors.set([shade * (0.83 + amber), shade, shade * (0.97 - amber)], i * 3);
+    }
+    irisGeo.setAttribute('color', new BufferAttribute(irisColors, 3));
+
+    const earGeo = new SphereGeometry(1, 16, 12);
+    const earPos = earGeo.getAttribute('position');
+    for (let i = 0; i < earPos.count; i++) {
+      const taper = 0.94 - earPos.getY(i) * 0.55;
+      earPos.setX(i, earPos.getX(i) * taper);
+      earPos.setZ(i, earPos.getZ(i) * taper);
+    }
+    earGeo.computeVertexNormals();
+    const detailGeo = new SphereGeometry(1, 12, 10);
+
+    for (const [index, side] of [-1, 1].entries()) {
+      const eye = this.eyes[index]!;
+      const pupilRig = this.pupils[index]!;
+      const brow = this.brows[index]!;
+      const eyeX = side * EYE_X;
+      eye.position.set(eyeX, EYE_Y, faceSurface(eyeX, EYE_Y) - 0.003);
+      eye.rotation.y = side * 0.36;
+      eye.rotation.z = side * 0.072;
+
+      const iris = new Mesh(irisGeo, this.irisMat);
+      iris.scale.set(0.027, 0.025, 0.0065);
+      iris.position.z = 0.014;
+      const pupil = new Mesh(detailGeo, pupilMat);
+      pupil.scale.set(0.0115, 0.014, 0.003);
+      pupil.position.z = 0.0205;
+      const glint = new Mesh(detailGeo, catchlightMat);
+      glint.scale.set(0.0048, 0.0057, 0.0017);
+      glint.position.set(-0.008, 0.009, 0.023);
+      const smallGlint = new Mesh(detailGeo, catchlightMat);
+      smallGlint.scale.set(0.0026, 0.003, 0.0013);
+      smallGlint.position.set(0.008, -0.009, 0.023);
+      pupilRig.add(iris, pupil, glint, smallGlint);
+
+      const lashOutline = new Shape();
+      lashOutline.moveTo(-side * 0.052, -0.004);
+      lashOutline.bezierCurveTo(-side * 0.036, 0.03, side * 0.02, 0.04, side * 0.052, 0.009);
+      lashOutline.quadraticCurveTo(side * 0.059, 0.013, side * 0.064, 0.019);
+      lashOutline.quadraticCurveTo(side * 0.062, 0.006, side * 0.052, 0.002);
+      lashOutline.bezierCurveTo(side * 0.024, 0.031, -side * 0.031, 0.025, -side * 0.052, -0.004);
+      const lashGeo = new ShapeGeometry(lashOutline, 12);
+      const lashPos = lashGeo.getAttribute('position');
+      for (let i = 0; i < lashPos.count; i++) {
+        lashPos.setZ(i, 0.012 - (lashPos.getX(i) / 0.064) ** 2 * 0.009);
+      }
+      const lash = new Mesh(lashGeo, lashMat);
+      eye.add(new Mesh(eyeGeo, scleraMat), pupilRig, lash);
+      this.group.add(eye);
+
+      const browOutline = new Shape();
+      browOutline.moveTo(-side * 0.051, -0.005);
+      browOutline.quadraticCurveTo(side * 0.003, 0.027, side * 0.051, -0.007);
+      browOutline.quadraticCurveTo(side * 0.004, 0.012, -side * 0.048, -0.014);
+      browOutline.quadraticCurveTo(-side * 0.057, -0.016, -side * 0.051, -0.005);
+      const eyebrow = new Mesh(new ShapeGeometry(browOutline, 12), browMat);
+      brow.position.set(eyeX, BROW_Y, faceSurface(eyeX, BROW_Y) + 0.004);
+      brow.rotation.y = side * 0.42;
+      brow.rotation.x = -0.32;
+      brow.add(eyebrow);
+      this.group.add(brow);
+
+      const ear = new Group();
+      ear.position.set(side * 0.215, -0.012, -0.004);
+      ear.rotation.z = -side * 1.12;
+      ear.rotation.y = side * 0.28;
+      const outerEar = new Mesh(earGeo, skinMat);
+      outerEar.scale.set(0.042, 0.085, 0.029);
+      const innerEar = new Mesh(earGeo, earInnerMat);
+      innerEar.scale.set(0.022, 0.052, 0.009);
+      innerEar.position.set(0, 0.016, 0.026);
+      const stud = new Mesh(detailGeo, earringMat);
+      stud.scale.set(0.01, 0.012, 0.009);
+      stud.position.set(side * 0.023, -0.023, 0.03);
+      ear.add(outerEar, innerEar, stud);
+      this.group.add(ear);
+    }
+
+    const lips = new Shape();
+    lips.moveTo(-0.052, 0.008);
+    lips.bezierCurveTo(-0.023, -0.006, -0.016, 0.006, 0, 0.001);
+    lips.bezierCurveTo(0.017, 0.008, 0.027, -0.002, 0.052, 0.011);
+    lips.bezierCurveTo(0.024, -0.024, -0.019, -0.028, -0.052, 0.008);
+    this.smile.add(new Mesh(new ShapeGeometry(lips, 12), this.lipsMat));
+
+    const mouthShape = new Shape();
+    mouthShape.moveTo(-0.033, 0.009);
+    mouthShape.quadraticCurveTo(0, -0.004, 0.034, 0.01);
+    mouthShape.bezierCurveTo(0.016, -0.026, -0.015, -0.028, -0.033, 0.009);
+    this.mouth = new Mesh(
+      new ShapeGeometry(mouthShape, 12),
+      new MeshBasicMaterial({ color: 0x702c48 }),
+    );
+    this.mouth.position.z = 0.002;
+    const lipY = -0.129;
+    this.smile.position.set(0, shapeFaceHeight(lipY), faceSurface(0, lipY) + 0.003);
+    this.smile.rotation.x = 0.39;
+    this.smile.add(this.mouth);
+    this.group.add(this.smile);
+  }
+
+  setMakeup(style?: {
+    readonly irisHex: number;
+    readonly blushHex: number;
+    readonly lipHex: number;
+  }): void {
+    this.irisMat.color.setHex(style?.irisHex ?? IRIS_TEAL);
+    this.setCheekColor(style?.blushHex ?? CHEEK_ROSE);
+    this.lipsMat.color.setHex(style?.lipHex ?? LIP_ROSE);
+  }
+
+  setEmissiveIntensity(intensity: number): void {
+    this.headMat.emissiveIntensity = intensity;
+  }
+
+  private setCheekColor(hex: number): void {
+    const { r, g, b } = this.cheekTint.setHex(hex);
+    for (let i = 0; i < this.cheekWeights.length; i++) {
+      const tint = this.cheekWeights[i]!;
+      const light = 1 - this.skinShadows[i]!;
+      this.faceColors.setXYZ(
+        i,
+        light * (1 + (r - 1) * tint),
+        light * (1 + (g - 1) * tint),
+        light * (1 + (b - 1) * tint),
+      );
+    }
+    this.faceColors.needsUpdate = true;
+  }
+
+  animate(elapsed: number, happy: number, mouthOpen: number, glance: number, lookUp: number): void {
+    const squint = Math.min(1, happy);
+    const gazeX =
+      Math.max(-0.008, Math.min(0.008, glance * 0.018)) + Math.sin(elapsed * 1.9) * 0.0015;
+    const gazeY = 0.001 + lookUp * 0.003;
+    for (let i = 0; i < this.eyes.length; i++) {
+      const blink = blinkAtTime(elapsed - i * 0.012);
+      const open = (1 - squint * 0.85) * (1 - blink * 0.94);
+      this.eyes[i]!.scale.y = open;
+      this.pupils[i]!.position.set(gazeX, gazeY, 0);
+      this.pupils[i]!.visible = open > 0.18;
+      const lift = Math.sin(elapsed * 1.45 + i * 0.9) * 0.003 + mouthOpen * 0.006;
+      this.brows[i]!.position.y = BROW_Y + lift;
+    }
+    this.smile.scale.set(1 + squint * 0.08 - mouthOpen * 0.1, 1 + mouthOpen * 0.85, 1);
+    this.mouth.scale.set(1, Math.max(0.02, mouthOpen), 1);
+    this.mouth.visible = mouthOpen > 0.025;
+  }
+}

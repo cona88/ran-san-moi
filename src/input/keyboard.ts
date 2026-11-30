@@ -114,6 +114,14 @@ export function attachKeyboard(handlers: ControlHandlers): () => void {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
 
     const { code } = event;
+    if (
+      (code === 'Enter' || code === 'Space') &&
+      event.target instanceof HTMLButtonElement &&
+      event.target.closest('#castle-interior-hud')
+    ) {
+      if (event.repeat) event.preventDefault();
+      return;
+    }
 
     if (DIRECTION_CODES.has(code)) {
       event.preventDefault();
@@ -152,7 +160,7 @@ export function attachKeyboard(handlers: ControlHandlers): () => void {
 
     if (code === 'Space') {
       event.preventDefault();
-      if (!event.repeat) startSpray();
+      if (!event.repeat && !handlers.castleInteract?.()) startSpray();
       return;
     }
 

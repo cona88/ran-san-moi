@@ -2350,7 +2350,7 @@ test('🏡⚡ Snake Shelters & Sky Monster Calamity: renders shelter houses, ale
   await expect(overlay(page)).toHaveClass(/hidden/);
   await page.waitForTimeout(80);
 
-  // 1) Verify game state initializes with 11 shelters across 560x560 arena
+  // 1) Verify game state initializes with 12 shelters across the 560×560 arena
   // and player snake head starts at (0, 0) inside central castle
   const startState = await page.evaluate(() => {
     type Bridge = {
@@ -2385,7 +2385,7 @@ test('🏡⚡ Snake Shelters & Sky Monster Calamity: renders shelter houses, ale
   });
 
   expect(startState).not.toBeNull();
-  expect(startState!.shelterCount).toBe(11);
+  expect(startState!.shelterCount).toBe(12);
   expect(startState!.hasMermaid).toBe(true);
   expect(startState!.hasCandy).toBe(true);
   expect(startState!.hasBlossom).toBe(true);
@@ -2566,7 +2566,7 @@ test('🏡⚡ Snake Shelters & Sky Monster Calamity: renders shelter houses, ale
   await expect(safeIndicator).toContainText('🧜‍♀️ ĐÃ TRÚ ẨN AN TOÀN TRONG CUNG ĐIỆN TIÊN CÁ ✨');
   await expect(shelterRadar).toHaveClass(/safe/);
   await expect(page.locator('#shelter-radar .shelter-radar-progress')).toContainText(
-    '11 Lâu Đài Đã Khám Phá',
+    '12 Lâu Đài Đã Khám Phá',
   );
 
   // 5d) Test entering Candy Castle, Blossom Sanctuary, Starlight Palace
@@ -3112,7 +3112,7 @@ test('🛡️ Thử Thách Sinh Tồn (age9 + Khó): 10 hearts, badge, hostile m
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /25 wonders compass, World Tree landmark teleport & region discovery, 4-theme scenery cycle, and zero HUD overlap at 1280x800', async ({
+test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /26 wonders compass, World Tree landmark teleport & region discovery, 4-theme scenery cycle, and zero HUD overlap at 1280x800', async ({
   page,
 }) => {
   const { errors, apiRequests, externalRequests } = attachErrorWatchers(page);
@@ -3127,10 +3127,10 @@ test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /25 wonders comp
   await page.keyboard.press('Enter');
   await expect(overlay(page)).toHaveClass(/hidden/);
 
-  // 1) Verify Adventure Compass (#shelter-radar) is visible and displays /25 wonders counter
+  // 1) Verify the Adventure Compass shows the /26 wonders counter
   const shelterRadar = page.locator('#shelter-radar');
   await expect(shelterRadar).toBeVisible();
-  await expect(shelterRadar).toContainText('/25');
+  await expect(shelterRadar).toContainText('/26');
 
   // 2) Teleport to Colossal World Tree ('landmark-world-tree') and verify landmark & outer region discovery
   const teleported = await page.evaluate(() => {
@@ -3167,7 +3167,7 @@ test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /25 wonders comp
     )
     .toMatchObject({ hasWorldTree: true, notCitadel: true });
 
-  await expect(shelterRadar).toContainText('/25');
+  await expect(shelterRadar).toContainText('/26');
 
   // 3) Toggle Panoramic Vista Mode via HUD button (.hud-vista-btn) & keyboard (KeyO)
   const vistaBtn = page.locator('#hud-top .hud-vista-btn');
@@ -3283,7 +3283,7 @@ test('🌍🗼 Kỳ Quan Thế Giới: Knowledge Card (country, fact, 🔊 repla
 
   const shelterRadar = page.locator('#shelter-radar');
   await expect(shelterRadar).toBeVisible();
-  await expect(shelterRadar).toContainText('/25');
+  await expect(shelterRadar).toContainText('/26');
 
   // 1) Teleport to Eiffel Tower ('landmark-eiffel-tower') and verify discovery + Knowledge Card
   const teleportedEiffel = await page.evaluate(() => {
@@ -3508,9 +3508,9 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: auto-enter castle on
     equippedWeapon: 'castle',
   });
 
-  // 3) Verify 7-Palace Quick-Picker Bar (#castle-palace-tabs), zero overlap inside Castle Interior HUD, click Mermaid tab, press KeyE for Candy, then return to Castle tab
+  // 3) Verify 8-Palace Quick-Picker Bar (#castle-palace-tabs), zero overlap inside Castle Interior HUD, click Mermaid tab, press KeyE for Candy, then return to Castle tab
   const palaceTabs = page.locator('#castle-palace-tabs .castle-palace-tab');
-  await expect(palaceTabs).toHaveCount(7);
+  await expect(palaceTabs).toHaveCount(8);
 
   const interiorLayout = await page.evaluate(() => {
     type Box = { name: string; left: number; top: number; right: number; bottom: number };
@@ -3721,6 +3721,145 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: auto-enter castle on
     await expect(interiorHud).toBeHidden();
   }
 
+  expect(apiRequests).toEqual([]);
+  expect(externalRequests).toEqual([]);
+  expect(errors, errors.join('\n')).toEqual([]);
+});
+
+test('🧚‍♀️ Vương Quốc Thần Tiên: Fairy Queen Palace interior, 8-tab active state, Nữ Hoàng Tiên 3-slot dress-up, exit into fairy_realm, and zero HUD overlap at 1280x800', async ({
+  page,
+}) => {
+  const { errors, apiRequests, externalRequests } = attachErrorWatchers(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  await page.getByRole('button', { name: /Phiêu Lưu Thông Minh/ }).click();
+  await page.getByRole('button', { name: /Dễ \(Làm quen\)/ }).click();
+  await page.keyboard.press('Enter');
+  await expect(overlay(page)).toHaveClass(/hidden/);
+
+  // 1) Enter Fairy Queen Palace ('shelter-fairy-palace') & verify 8-tab picker active state + Boutique HUD
+  const entered = await page.evaluate(() => {
+    type Bridge = { enterCastleForTest?: (shelterId?: string) => boolean };
+    return (
+      (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.enterCastleForTest?.(
+        'shelter-fairy-palace',
+      ) ?? false
+    );
+  });
+  expect(entered).toBe(true);
+
+  const interiorHud = page.locator('#castle-interior-hud');
+  const boutiqueBar = page.locator('#castle-boutique-bar');
+  const fairyTab = page.locator('#castle-palace-tabs [data-palace-kind="fairy"]');
+  await expect(interiorHud).toBeVisible();
+  await expect(boutiqueBar).toBeVisible();
+  await expect(page.locator('#castle-palace-tabs .castle-palace-tab')).toHaveCount(8);
+  await expect(fairyTab).toHaveClass(/is-active/);
+
+  // 2) Follow Tiên Ánh Mai, then try on the fairy gown with the keyboard.
+  const interactBtn = page.locator('#castle-interact-btn');
+  await expect(interactBtn).toContainText('Đi cùng Tiên Ánh Mai');
+  await interactBtn.click();
+  await expect(interactBtn).toContainText('Dừng đi theo');
+  await expect(interactBtn).toContainText('Thử váy cầu vồng', { timeout: 8000 });
+  await page.keyboard.press('Space');
+  const wardrobeChip = page.locator('.castle-activity-chip[data-activity="change_outfit"]');
+  await expect(wardrobeChip).toHaveClass(/is-active/);
+  await expect(wardrobeChip).toHaveClass(/is-done/, { timeout: 8000 });
+  await expect(wardrobeChip).not.toHaveClass(/is-active/);
+  await expect(boutiqueBar.locator('[data-slot="outfit"] .boutique-equip-btn')).toContainText(
+    'Đang Mặc',
+  );
+
+  for (const slot of ['makeup', 'weapon'] as const) {
+    const equipBtn = page.locator(
+      `#castle-boutique-bar .boutique-card[data-slot="${slot}"] .boutique-equip-btn`,
+    );
+    await expect(equipBtn).toBeVisible();
+    await equipBtn.click();
+    await expect(equipBtn).toContainText('Đang Mặc');
+  }
+
+  const wardrobeInside = await page.evaluate(() => {
+    type Bridge = {
+      getState: () => {
+        wardrobe: {
+          equippedOutfit: string | null;
+          equippedMakeup: string | null;
+          equippedWeapon: string | null;
+        };
+      };
+    };
+    return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState().wardrobe;
+  });
+  expect(wardrobeInside).toMatchObject({
+    equippedOutfit: 'fairy',
+    equippedMakeup: 'fairy',
+    equippedWeapon: 'fairy',
+  });
+
+  // 3) Exit via #exit-castle-btn -> poll currentRegionId === 'fairy_realm' & verify zero HUD overlap at 1280x800
+  await page.locator('#exit-castle-btn').click();
+  await expect(interiorHud).toBeHidden();
+
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          type Bridge = { getState: () => { currentRegionId: string } };
+          return (window as unknown as { __snakeGame?: Bridge }).__snakeGame?.getState()
+            .currentRegionId;
+        }),
+      { timeout: 5000, intervals: [100] },
+    )
+    .toBe('fairy_realm');
+
+  const layout = await page.evaluate(() => {
+    type Box = { name: string; left: number; top: number; right: number; bottom: number };
+    const readBox = (selector: string): Box | null => {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (!el || el.classList.contains('hidden')) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return { name: selector, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    };
+    const overlap = (a: Box, b: Box): boolean =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+
+    const boxes = [
+      '#hud-top .hud-left-col',
+      '#hud-top .hud-right-col',
+      '#shelter-alerts-container',
+      '#top-hud-stack',
+      '#booster-buttons',
+      '#crown-radar',
+      '#shelter-radar',
+      '#magic-bar',
+      '#fairy-skills',
+      '#princess-btn',
+      '#enter-castle-btn',
+    ]
+      .map(readBox)
+      .filter((b): b is Box => b !== null);
+
+    const overlaps: string[] = [];
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        if (overlap(a, b)) overlaps.push(`${a.name} <-> ${b.name}`);
+      }
+    }
+    const outOfBounds = boxes
+      .filter((b) => b.left < 0 || b.top < 0 || b.right > 1280.5 || b.bottom > 800.5)
+      .map((b) => b.name);
+    return { overlaps, outOfBounds };
+  });
+
+  expect(layout.overlaps).toEqual([]);
+  expect(layout.outOfBounds).toEqual([]);
   expect(apiRequests).toEqual([]);
   expect(externalRequests).toEqual([]);
   expect(errors, errors.join('\n')).toEqual([]);

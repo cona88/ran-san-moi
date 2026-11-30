@@ -34,6 +34,8 @@ export interface ControlHandlers {
   toggleVista?(): void;
   /** Enter the current shelter palace interior, or exit back to the open kingdom (KeyR / L1+Pad). */
   toggleCastleInterior?(): void;
+  /** Consume the input inside a palace and interact with nearby furniture or the current activity. */
+  castleInteract?(): boolean;
   /** Smooth 3D camera look offset (-1..1 on X/Y from Right Stick). */
   cameraLook(nx: number, ny: number): void;
 }

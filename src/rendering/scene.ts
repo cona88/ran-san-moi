@@ -165,6 +165,18 @@ const CLIMATE_LIGHTING: Readonly<Record<AdventureRegionId, ClimateLightingSpec>>
     fogFarMult: 0.94,
     tintStrength: 0.74,
   },
+  fairy_realm: {
+    // Enchanted twilight-sunset glow with rosy-lilac sky bounce & pearlescent pink fairy mist
+    dirTint: 0xffe0f2,
+    dirIntensityMult: 1.04,
+    hemiSky: 0xffb8f6,
+    hemiGround: 0x8ad4a4,
+    hemiIntensity: 0.48,
+    fogTint: 0xf7b8eb,
+    fogNearMult: 1.06,
+    fogFarMult: 1.08,
+    tintStrength: 0.72,
+  },
 };
 
 interface SkyEnvPalette {

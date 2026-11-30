@@ -1,7 +1,7 @@
 /**
  * "Thế Giới Nội Thất Lâu Đài Xa Hoa" — Interactive Castle Interior World & Royal Wardrobe.
  *
- * Pure, deterministic, zero-RNG palace hall exploration, 7 signature royal luxury sets
+ * Pure, deterministic, zero-RNG palace hall exploration, 8 signature royal luxury sets
  * (outfits, makeup & crowns, signature weapons), pedestal auto-try-on, and exit portal.
  */
 import { computeLeaderboard } from './bots';
@@ -9,7 +9,9 @@ import { buildStraightSpine, targetPlayerLength } from './movement';
 import { appendEvents, applyXpAndScore, type EventDraft } from './quests';
 import { angleDiff, angleToDirection, clamp, normalizeAngle } from './systems/arena';
 import type {
+  CastleActivityState,
   CastleCosmeticSlot,
+  CastleInteractionKind,
   CastleInteriorState,
   CastleInteriorZone,
   CastleRoyalSet,
@@ -28,11 +30,13 @@ export const INTERIOR_TURN_RATE = 0.24;
 export const PEDESTAL_AUTO_EQUIP_RADIUS = 2.8;
 export const EXIT_GATE_RADIUS = 2.6;
 export const FURNITURE_ZONE_RADIUS = 4.2;
+export const ACTIVITY_ZONE_RADIUS = 3.0;
 
 export const INTERIOR_BOUNDS = { halfW: 20, halfD: 23 } as const;
 
 export const SIGNATURE_PALACE_KINDS: readonly ShelterKind[] = [
   'castle',
+  'fairy',
   'mermaid',
   'candy',
   'blossom',
@@ -43,6 +47,7 @@ export const SIGNATURE_PALACE_KINDS: readonly ShelterKind[] = [
 
 export const SIGNATURE_PALACE_SHELTER_IDS: readonly string[] = [
   'shelter-castle-center',
+  'shelter-fairy-palace',
   'shelter-mermaid-sw',
   'shelter-candy-ne',
   'shelter-blossom-nw',
@@ -59,7 +64,238 @@ export const INTERIOR_SPOTS = {
   throne: { x: 0, z: -19.5 },
   vanity: { x: -13.5, z: -5.5 },
   banquet: { x: 13.5, z: -5.5 },
+  wardrobe: { x: -15.4, z: 3 },
+  harp: { x: -13, z: 10.6 },
+  chest: { x: 12.8, z: 11.2 },
+  swing: { x: 15.6, z: 3 },
+  spellbook: { x: -6.8, z: 9.8 },
+  crystalBall: { x: 7.4, z: 10 },
+  flowers: { x: -9.1, z: 15.2 },
+  lantern: { x: 8.6, z: 15.2 },
 } as const;
+
+export const FAIRY_GUIDE_NAME_VI = 'Tiên Ánh Mai';
+export const FAIRY_TOUR_WELCOME = { x: -4.5, z: 12.55 } as const;
+export const FAIRY_TOUR_STOPS: readonly Vec2[] = [
+  { x: 0, z: 11 },
+  { x: -3.5, z: 8 },
+  { x: -8, z: 6 },
+  { x: -13.4, z: 4 },
+];
+export const FAIRY_TOUR_ARRIVAL = { x: -11, z: 2 } as const;
+const FAIRY_GUIDE_RADIUS = 6;
+const FAIRY_TOUR_SPEED = 0.29;
+
+export function canTalkToFairyGuide(interior: CastleInteriorState): boolean {
+  return (
+    interior.shelterKind === 'fairy' &&
+    interior.nearZone === null &&
+    Math.hypot(interior.pos.x - FAIRY_TOUR_WELCOME.x, interior.pos.z - FAIRY_TOUR_WELCOME.z) <=
+      FAIRY_GUIDE_RADIUS
+  );
+}
+
+export interface CastleActivitySpec {
+  readonly kind: CastleInteractionKind;
+  readonly zone: CastleInteriorZone;
+  readonly anchor: Vec2;
+  readonly facing: number;
+  /** Performance ticks after approach; `0` = hold pose until she walks away or interacts again. */
+  readonly durationTicks: number;
+  /** Performance tick when reward / cosmetic / heart effect fires. */
+  readonly effectTick: number;
+  readonly points: number;
+  readonly emoji: string;
+  readonly labelVi: string;
+  readonly busyVi: string;
+  readonly startMessageVi: string;
+  readonly completeMessageVi: string;
+}
+
+export const CASTLE_ACTIVITY_KINDS: readonly CastleInteractionKind[] = [
+  'sit_throne',
+  'makeup',
+  'change_outfit',
+  'eat_cake',
+  'play_harp',
+  'open_chest',
+  'swing',
+  'read_spellbook',
+  'gaze_crystal',
+  'water_flowers',
+  'release_lantern',
+] as const;
+
+export const CASTLE_ZONE_ACTIVITY: Partial<Record<CastleInteriorZone, CastleInteractionKind>> = {
+  throne: 'sit_throne',
+  vanity: 'makeup',
+  wardrobe: 'change_outfit',
+  banquet: 'eat_cake',
+  harp: 'play_harp',
+  chest: 'open_chest',
+  swing: 'swing',
+  spellbook: 'read_spellbook',
+  crystal_ball: 'gaze_crystal',
+  flowers: 'water_flowers',
+  lantern: 'release_lantern',
+};
+
+export const CASTLE_ACTIVITIES: Readonly<Record<CastleInteractionKind, CastleActivitySpec>> = {
+  sit_throne: {
+    kind: 'sit_throne',
+    zone: 'throne',
+    anchor: { x: 0, z: -19.6 },
+    facing: Math.PI / 2,
+    durationTicks: 0,
+    effectTick: 20,
+    points: 40,
+    emoji: '👑',
+    labelVi: 'Ngồi Ngai Vàng',
+    busyVi: 'Đang ngồi ngai vàng',
+    startMessageVi: '👑 Bé ngồi lên Ngai Vàng Hoàng Gia!',
+    completeMessageVi: '👑 Bé là Nữ Hoàng nhỏ xinh nhất vương quốc!',
+  },
+  makeup: {
+    kind: 'makeup',
+    zone: 'vanity',
+    anchor: { x: -12.1, z: -3.7 },
+    facing: Math.PI / 2 + 0.35,
+    durationTicks: 70,
+    effectTick: 56,
+    points: 40,
+    emoji: '💄',
+    labelVi: 'Trang Điểm',
+    busyVi: 'Đang trang điểm',
+    startMessageVi: '💄 Bé ngồi trước Gương Thần trang điểm…',
+    completeMessageVi: '💄 Trang điểm xong rồi — xinh lung linh!',
+  },
+  change_outfit: {
+    kind: 'change_outfit',
+    zone: 'wardrobe',
+    anchor: { x: -15, z: 3 },
+    facing: Math.PI / 2,
+    durationTicks: 54,
+    effectTick: 26,
+    points: 40,
+    emoji: '👗',
+    labelVi: 'Thay Váy Mới',
+    busyVi: 'Đang thay váy',
+    startMessageVi: '👗 Bé mở Tủ Quần Áo Thần Kỳ…',
+    completeMessageVi: '👗 Váy mới thật lộng lẫy!',
+  },
+  eat_cake: {
+    kind: 'eat_cake',
+    zone: 'banquet',
+    anchor: { x: 13.5, z: -11.5 },
+    facing: Math.PI / 2,
+    durationTicks: 140,
+    effectTick: 130,
+    points: 60,
+    emoji: '🎂',
+    labelVi: 'Ăn Bánh Sinh Nhật',
+    busyVi: 'Tiệc sinh nhật',
+    startMessageVi: '🎂 Tiệc sinh nhật bắt đầu! Cùng hát mừng sinh nhật nào!',
+    completeMessageVi: '🎂 Chúc mừng sinh nhật {name}! Bánh ngon quá — đầy tim rồi! 💖',
+  },
+  play_harp: {
+    kind: 'play_harp',
+    zone: 'harp',
+    anchor: { x: -11.6, z: 10.0 },
+    facing: Math.PI / 2 + 0.8,
+    durationTicks: 90,
+    effectTick: 86,
+    points: 40,
+    emoji: '🎵',
+    labelVi: 'Đánh Đàn Hạc',
+    busyVi: 'Đang đánh đàn',
+    startMessageVi: '🎵 Bé ngồi đánh Đàn Hạc Vàng…',
+    completeMessageVi: '🎵 Bản nhạc thật du dương!',
+  },
+  open_chest: {
+    kind: 'open_chest',
+    zone: 'chest',
+    anchor: { x: 11.6, z: 11.8 },
+    facing: -0.32,
+    durationTicks: 56,
+    effectTick: 24,
+    points: 120,
+    emoji: '💎',
+    labelVi: 'Mở Rương Báu',
+    busyVi: 'Đang mở rương',
+    startMessageVi: '💎 Bé mở Rương Báu Hoàng Gia…',
+    completeMessageVi: '💎 Rương báu đầy châu báu lấp lánh!',
+  },
+  swing: {
+    kind: 'swing',
+    zone: 'swing',
+    anchor: { x: 15.6, z: 3 },
+    facing: Math.PI / 2,
+    durationTicks: 0,
+    effectTick: 30,
+    points: 30,
+    emoji: '🌸',
+    labelVi: 'Chơi Xích Đu',
+    busyVi: 'Đang chơi xích đu',
+    startMessageVi: '🌸 Bé ngồi Xích Đu Hoa đung đưa!',
+    completeMessageVi: '🌸 Đu cao thật vui!',
+  },
+  read_spellbook: {
+    kind: 'read_spellbook',
+    zone: 'spellbook',
+    anchor: { x: INTERIOR_SPOTS.spellbook.x + 2.2, z: INTERIOR_SPOTS.spellbook.z },
+    facing: Math.PI,
+    durationTicks: 72,
+    effectTick: 64,
+    points: 35,
+    emoji: '📖',
+    labelVi: 'Đọc Sách Phép',
+    busyVi: 'Đang đọc sách phép',
+    startMessageVi: '📖 Bé mở cuốn sách phép…',
+    completeMessageVi: '📖 Trang sách vừa thả những chữ phép lấp lánh!',
+  },
+  gaze_crystal: {
+    kind: 'gaze_crystal',
+    zone: 'crystal_ball',
+    anchor: { x: INTERIOR_SPOTS.crystalBall.x - 2.2, z: INTERIOR_SPOTS.crystalBall.z },
+    facing: 0,
+    durationTicks: 72,
+    effectTick: 64,
+    points: 35,
+    emoji: '🔮',
+    labelVi: 'Ngắm Quả Cầu Pha Lê',
+    busyVi: 'Đang ngắm quả cầu pha lê',
+    startMessageVi: '🔮 Bé đặt tay gần quả cầu pha lê…',
+    completeMessageVi: '🔮 Những vì sao đã thức dậy trong quả cầu!',
+  },
+  water_flowers: {
+    kind: 'water_flowers',
+    zone: 'flowers',
+    anchor: { x: INTERIOR_SPOTS.flowers.x + 2.2, z: INTERIOR_SPOTS.flowers.z },
+    facing: Math.PI,
+    durationTicks: 76,
+    effectTick: 68,
+    points: 35,
+    emoji: '🌷',
+    labelVi: 'Tưới Hoa',
+    busyVi: 'Đang tưới hoa',
+    startMessageVi: '🌷 Bé tưới nước cho những nụ hoa…',
+    completeMessageVi: '🌷 Những nụ hoa đã nở rồi!',
+  },
+  release_lantern: {
+    kind: 'release_lantern',
+    zone: 'lantern',
+    anchor: { x: INTERIOR_SPOTS.lantern.x - 2.2, z: INTERIOR_SPOTS.lantern.z },
+    facing: 0,
+    durationTicks: 82,
+    effectTick: 74,
+    points: 35,
+    emoji: '🏮',
+    labelVi: 'Thả Đèn Lồng',
+    busyVi: 'Đang thả đèn lồng',
+    startMessageVi: '🏮 Bé nâng chiếc đèn lồng…',
+    completeMessageVi: '🏮 Đèn lồng mang điều ước của bé bay lên cao!',
+  },
+};
 
 export const CASTLE_ROYAL_SETS: Readonly<Record<ShelterKind, CastleRoyalSet>> = {
   castle: {
@@ -85,6 +321,30 @@ export const CASTLE_ROYAL_SETS: Readonly<Record<ShelterKind, CastleRoyalSet>> = 
     weaponEmoji: '⚔️',
     weaponPrimaryHex: 0xffd700,
     weaponAccentHex: 0xff4d6d,
+  },
+  fairy: {
+    kind: 'fairy',
+    themeTitleVi: '🧚‍♀️ Cung Điện Nữ Hoàng Tiên',
+    interiorSubtitleVi: 'Vườn Tiên • Suối Cầu Vồng • Tủ Váy Hoa',
+    outfitNameVi: 'Váy Nữ Hoàng Tiên Cầu Vồng',
+    outfitEmoji: '🧚‍♀️',
+    gownPrimaryHex: 0xff9cf5,
+    gownSecondaryHex: 0xc8a2ff,
+    gownGoldHex: 0xffe680,
+    makeupNameVi: 'Nhũ Tiên Lấp Lánh & Vương Miện Hoa Tiên',
+    makeupEmoji: '👑',
+    hairHex: 0xffb3ec,
+    hairHighlightHex: 0xfff5d6,
+    irisHex: 0xd946ef,
+    blushHex: 0xff85c0,
+    lipHex: 0xf43f8e,
+    crownHex: 0xffe066,
+    crownGemHex: 0xff7ae6,
+    weaponKind: 'fairy_queen_wand',
+    weaponNameVi: 'Quyền Trượng Nữ Hoàng Tiên',
+    weaponEmoji: '🪄',
+    weaponPrimaryHex: 0xff9cf5,
+    weaponAccentHex: 0xffe066,
   },
   mermaid: {
     kind: 'mermaid',
@@ -243,49 +503,29 @@ export function createInitialWardrobe(): RoyalWardrobeState {
   };
 }
 
+const INTERIOR_STATIONS = [
+  ['outfit', INTERIOR_SPOTS.outfitPedestal, PEDESTAL_AUTO_EQUIP_RADIUS],
+  ['makeup', INTERIOR_SPOTS.makeupPedestal, PEDESTAL_AUTO_EQUIP_RADIUS],
+  ['weapon', INTERIOR_SPOTS.weaponPedestal, PEDESTAL_AUTO_EQUIP_RADIUS],
+  ['exit', INTERIOR_SPOTS.exitGate, EXIT_GATE_RADIUS],
+  ['throne', INTERIOR_SPOTS.throne, FURNITURE_ZONE_RADIUS],
+  ['vanity', INTERIOR_SPOTS.vanity, FURNITURE_ZONE_RADIUS],
+  ['banquet', INTERIOR_SPOTS.banquet, FURNITURE_ZONE_RADIUS],
+  ['banquet', CASTLE_ACTIVITIES.eat_cake.anchor, ACTIVITY_ZONE_RADIUS],
+  ['wardrobe', INTERIOR_SPOTS.wardrobe, ACTIVITY_ZONE_RADIUS],
+  ['harp', INTERIOR_SPOTS.harp, ACTIVITY_ZONE_RADIUS],
+  ['chest', INTERIOR_SPOTS.chest, ACTIVITY_ZONE_RADIUS],
+  ['swing', INTERIOR_SPOTS.swing, ACTIVITY_ZONE_RADIUS],
+  ['spellbook', INTERIOR_SPOTS.spellbook, ACTIVITY_ZONE_RADIUS],
+  ['crystal_ball', INTERIOR_SPOTS.crystalBall, ACTIVITY_ZONE_RADIUS],
+  ['flowers', INTERIOR_SPOTS.flowers, ACTIVITY_ZONE_RADIUS],
+  ['lantern', INTERIOR_SPOTS.lantern, ACTIVITY_ZONE_RADIUS],
+] as const satisfies readonly (readonly [CastleInteriorZone, Vec2, number])[];
+
 /** Determine which interactive palace pedestal, furnishing, or portal `pos` is standing near. */
 export function detectInteriorZone(pos: Vec2): CastleInteriorZone | null {
-  if (
-    Math.hypot(pos.x - INTERIOR_SPOTS.outfitPedestal.x, pos.z - INTERIOR_SPOTS.outfitPedestal.z) <=
-    PEDESTAL_AUTO_EQUIP_RADIUS
-  ) {
-    return 'outfit';
-  }
-  if (
-    Math.hypot(pos.x - INTERIOR_SPOTS.makeupPedestal.x, pos.z - INTERIOR_SPOTS.makeupPedestal.z) <=
-    PEDESTAL_AUTO_EQUIP_RADIUS
-  ) {
-    return 'makeup';
-  }
-  if (
-    Math.hypot(pos.x - INTERIOR_SPOTS.weaponPedestal.x, pos.z - INTERIOR_SPOTS.weaponPedestal.z) <=
-    PEDESTAL_AUTO_EQUIP_RADIUS
-  ) {
-    return 'weapon';
-  }
-  if (
-    Math.hypot(pos.x - INTERIOR_SPOTS.exitGate.x, pos.z - INTERIOR_SPOTS.exitGate.z) <=
-    EXIT_GATE_RADIUS
-  ) {
-    return 'exit';
-  }
-  if (
-    Math.hypot(pos.x - INTERIOR_SPOTS.throne.x, pos.z - INTERIOR_SPOTS.throne.z) <=
-    FURNITURE_ZONE_RADIUS
-  ) {
-    return 'throne';
-  }
-  if (
-    Math.hypot(pos.x - INTERIOR_SPOTS.vanity.x, pos.z - INTERIOR_SPOTS.vanity.z) <=
-    FURNITURE_ZONE_RADIUS
-  ) {
-    return 'vanity';
-  }
-  if (
-    Math.hypot(pos.x - INTERIOR_SPOTS.banquet.x, pos.z - INTERIOR_SPOTS.banquet.z) <=
-    FURNITURE_ZONE_RADIUS
-  ) {
-    return 'banquet';
+  for (const [zone, spot, radius] of INTERIOR_STATIONS) {
+    if (Math.hypot(pos.x - spot.x, pos.z - spot.z) <= radius) return zone;
   }
   return null;
 }
@@ -630,6 +870,120 @@ export function equipCastleItem(
   };
 }
 
+/** Interpolated performance ticks since the fairy reached the activity anchor (negative during approach). */
+export function castleActivityPerformTicks(activity: CastleActivityState, alpha = 0): number {
+  return activity.ticks + alpha - activity.approachTicks;
+}
+
+/** Normalized [0..1] approach glide progress toward the activity anchor. */
+export function castleActivityApproachT(activity: CastleActivityState, alpha = 0): number {
+  if (activity.approachTicks === 0) return 1;
+  return clamp((activity.ticks + alpha) / activity.approachTicks, 0, 1);
+}
+
+function nextCosmeticKindForSlot(
+  wardrobe: RoyalWardrobeState,
+  slot: 'outfit' | 'makeup',
+  palaceKind: ShelterKind,
+): ShelterKind {
+  const candidates: ShelterKind[] = [palaceKind];
+  for (const k of wardrobe.unlockedKinds) {
+    if (k !== palaceKind && !candidates.includes(k)) {
+      candidates.push(k);
+    }
+  }
+  const current = getWardrobeSlot(wardrobe, slot);
+  const idx = current !== null ? candidates.indexOf(current) : -1;
+  if (idx < 0) return palaceKind;
+  return candidates[(idx + 1) % candidates.length] ?? palaceKind;
+}
+
+/** Start or toggle an interactive palace activity (`sit_throne`, `makeup`, `eat_cake`, etc.). */
+export function castleInteract(state: GameState, activity?: CastleInteractionKind): GameState {
+  if (state.phase !== 'playing') return state;
+  const ci = state.castleInterior;
+  if (ci === null) return state;
+
+  const active = ci.activity ?? null;
+  if (active !== null) {
+    if (CASTLE_ACTIVITIES[active.kind].durationTicks > 0) return state;
+    if (activity === undefined || activity === active.kind) {
+      return {
+        ...state,
+        castleInterior: { ...ci, activity: null },
+        events: [],
+      };
+    }
+  }
+
+  if (activity === undefined && ci.fairyTour?.status === 'guiding') {
+    return { ...state, castleInterior: { ...ci, fairyTour: null }, events: [] };
+  }
+  if (activity === undefined && !ci.fairyTour && canTalkToFairyGuide(ci)) {
+    return {
+      ...state,
+      castleInterior: {
+        ...ci,
+        targetHeading: null,
+        walkTicks: 0,
+        isDashing: false,
+        fairyTour: { status: 'guiding', nextStop: 0 },
+      },
+      events: [],
+    };
+  }
+
+  const waitingForFitting = ci.fairyTour?.status === 'arrived' && !ci.fairyTour.fitted;
+  let targetKind = activity ?? (waitingForFitting ? 'change_outfit' : undefined);
+  if (targetKind === undefined) {
+    const zone = ci.nearZone;
+    if (zone === null) return state;
+    if (zone === 'outfit' || zone === 'makeup' || zone === 'weapon') {
+      return equipCastleItem(state, zone, ci.shelterKind);
+    }
+    if (zone === 'exit') {
+      return exitCastle(state);
+    }
+    targetKind = CASTLE_ZONE_ACTIVITY[zone];
+    if (targetKind === undefined) return state;
+  }
+
+  const spec = CASTLE_ACTIVITIES[targetKind];
+  const dist = Math.hypot(spec.anchor.x - ci.pos.x, spec.anchor.z - ci.pos.z);
+  const approachTicks = dist < 0.05 ? 0 : clamp(Math.ceil(dist / 0.5), 3, 40);
+  const nextActivity: CastleActivityState = {
+    kind: targetKind,
+    ticks: 0,
+    approachTicks,
+    fromPos: ci.pos,
+  };
+
+  const ev = appendEvents([], state.eventSeq, [
+    {
+      kind: 'castle_activity_start',
+      activity: targetKind,
+      shelterKind: ci.shelterKind,
+      cell: state.snake[0],
+      messageVi: spec.startMessageVi,
+    },
+  ]);
+  const keepsFittingGuide = ci.fairyTour?.status === 'arrived' && targetKind === 'change_outfit';
+
+  return {
+    ...state,
+    castleInterior: {
+      ...ci,
+      targetHeading: null,
+      walkTicks: 0,
+      isDashing: false,
+      activity: nextActivity,
+      ...(ci.fairyTour && !keepsFittingGuide ? { fairyTour: null } : {}),
+    },
+    events: ev.events,
+    eventSeq: ev.eventSeq,
+  };
+}
+
 /** Update smooth 360° steering while strolling inside a Castle Interior. */
 export function steerCastleInterior(state: GameState, angle: number | null): GameState {
   const ci = state.castleInterior;
@@ -646,7 +1000,13 @@ export function steerCastleInterior(state: GameState, angle: number | null): Gam
   const norm = normalizeAngle(angle);
   return {
     ...state,
-    castleInterior: { ...ci, targetHeading: norm, walkTicks: 0 },
+    castleInterior: {
+      ...ci,
+      targetHeading: norm,
+      walkTicks: 0,
+      activity: null,
+      ...(ci.fairyTour ? { fairyTour: null } : {}),
+    },
     events: [],
   };
 }
@@ -657,7 +1017,13 @@ export function turnCastleInterior(state: GameState, angle: number): GameState {
   if (!ci) return state;
   return {
     ...state,
-    castleInterior: { ...ci, targetHeading: normalizeAngle(angle), walkTicks: 8 },
+    castleInterior: {
+      ...ci,
+      targetHeading: normalizeAngle(angle),
+      walkTicks: 8,
+      activity: null,
+      ...(ci.fairyTour ? { fairyTour: null } : {}),
+    },
     events: [],
   };
 }
@@ -674,6 +1040,172 @@ export function dashCastleInterior(state: GameState, active: boolean): GameState
   };
 }
 
+function stepCastleActivity(
+  state: GameState,
+  ci: CastleInteriorState,
+  activity: CastleActivityState,
+): GameState {
+  const spec = CASTLE_ACTIVITIES[activity.kind];
+  const ticks = activity.ticks + 1;
+  const ticksInside = ci.ticksInside + 1;
+  const prevPos = ci.pos;
+
+  let nextPos = spec.anchor;
+  let nextHeading = spec.facing;
+  if (ticks < activity.approachTicks) {
+    const u = ticks / activity.approachTicks;
+    const smooth = u * u * (3 - 2 * u);
+    nextPos = {
+      x: activity.fromPos.x + (spec.anchor.x - activity.fromPos.x) * smooth,
+      z: activity.fromPos.z + (spec.anchor.z - activity.fromPos.z) * smooth,
+    };
+    const dx = spec.anchor.x - activity.fromPos.x;
+    const dz = spec.anchor.z - activity.fromPos.z;
+    if (Math.hypot(dx, dz) > 1e-4) {
+      nextHeading = Math.atan2(dz, dx);
+    }
+  }
+
+  let wardrobe = state.wardrobe ?? createInitialWardrobe();
+  let hearts = state.hearts;
+  let score = state.score;
+  let best = state.best;
+  let level = state.level;
+  let xp = state.xp;
+  let leaderboard = state.leaderboard;
+  let playerRank = state.playerRank;
+  let crownTarget = state.crownTarget;
+  let doneActivities = ci.doneActivities ?? [];
+  let fairyTour = ci.fairyTour;
+  const drafts: EventDraft[] = [];
+
+  if (ticksInside % 20 === 0 && hearts < state.maxHearts) {
+    hearts += 1;
+    drafts.push({
+      kind: 'heart_gained',
+      cell: state.snake[0],
+    });
+  }
+
+  const p = ticks - activity.approachTicks;
+  let events = state.events;
+  let eventSeq = state.eventSeq;
+  let preAppended = false;
+
+  if (p === spec.effectTick) {
+    const firstDone = !doneActivities.includes(activity.kind);
+    if (firstDone) {
+      doneActivities = [...doneActivities, activity.kind];
+      const baseEv = appendEvents([], eventSeq, drafts);
+      drafts.length = 0;
+      const xpRes = applyXpAndScore({
+        score,
+        best,
+        level,
+        xp,
+        gainXp: 3,
+        points: spec.points,
+        events: baseEv.events,
+        eventSeq: baseEv.eventSeq,
+        cell: state.snake[0],
+      });
+      score = xpRes.score;
+      best = xpRes.best;
+      level = xpRes.level;
+      xp = xpRes.xp;
+      events = xpRes.events;
+      eventSeq = xpRes.eventSeq;
+      preAppended = true;
+
+      if (level !== state.level) {
+        const board = computeLeaderboard({
+          playerName: state.playerName,
+          playerLevel: level,
+          bots: state.bots,
+          activeBossId: state.activeBossId,
+        });
+        leaderboard = board.leaderboard;
+        playerRank = board.playerRank;
+        crownTarget = board.crownTarget;
+      }
+    }
+
+    if (activity.kind === 'makeup' || activity.kind === 'change_outfit') {
+      const slot: 'makeup' | 'outfit' = activity.kind === 'makeup' ? 'makeup' : 'outfit';
+      const guidedFitting =
+        slot === 'outfit' && fairyTour?.status === 'arrived' && !fairyTour.fitted;
+      const nextKind = guidedFitting
+        ? 'fairy'
+        : nextCosmeticKindForSlot(wardrobe, slot, ci.shelterKind);
+      if (guidedFitting) fairyTour = { status: 'arrived', fitted: true };
+      const unlockedKinds = wardrobe.unlockedKinds.includes(nextKind)
+        ? wardrobe.unlockedKinds
+        : [...wardrobe.unlockedKinds, nextKind];
+      wardrobe = setWardrobeSlot({ ...wardrobe, unlockedKinds }, slot, nextKind);
+      const label = itemLabelForSlot(slot, CASTLE_ROYAL_SETS[nextKind]);
+      drafts.push({
+        kind: 'castle_item_equipped',
+        cosmeticSlot: slot,
+        shelterKind: nextKind,
+        cell: state.snake[0],
+        messageVi: `✨ Đã trang bị: ${label}! 💖`,
+      });
+    } else if (activity.kind === 'eat_cake') {
+      if (hearts < state.maxHearts) {
+        hearts = state.maxHearts;
+        drafts.push({
+          kind: 'heart_gained',
+          cell: state.snake[0],
+        });
+      }
+    }
+
+    const playerName = state.playerName.trim().length > 0 ? state.playerName.trim() : 'bé';
+    const rawComplete = spec.completeMessageVi.replace('{name}', playerName);
+    const completeMsg = firstDone ? `${rawComplete} (+${spec.points}đ)` : rawComplete;
+    drafts.push({
+      kind: 'castle_activity_complete',
+      activity: activity.kind,
+      shelterKind: ci.shelterKind,
+      ...(firstDone ? { points: spec.points } : {}),
+      cell: state.snake[0],
+      messageVi: completeMsg,
+    });
+  }
+
+  const finalEv = appendEvents(preAppended ? events : [], eventSeq, drafts);
+  const nextActivity: CastleActivityState | null =
+    spec.durationTicks > 0 && p >= spec.durationTicks ? null : { ...activity, ticks };
+
+  return {
+    ...state,
+    hearts,
+    wardrobe,
+    score,
+    best,
+    level,
+    xp,
+    leaderboard,
+    playerRank,
+    crownTarget,
+    castleInterior: {
+      ...ci,
+      pos: nextPos,
+      prevPos,
+      heading: nextHeading,
+      targetHeading: null,
+      walkTicks: 0,
+      nearZone: detectInteriorZone(nextPos),
+      ticksInside,
+      activity: nextActivity,
+      doneActivities,
+      fairyTour,
+    },
+    events: finalEv.events,
+    eventSeq: finalEv.eventSeq,
+  };
+}
+
 /**
  * Advance ONLY the Castle Interior world by 1 tick while keeping outer-world timers,
  * bots, hostile projectiles, and monster events completely frozen (zero RNG usage).
@@ -681,6 +1213,7 @@ export function dashCastleInterior(state: GameState, active: boolean): GameState
 export function stepCastleInterior(state: GameState): GameState {
   const ci = state.castleInterior;
   if (ci === null) return state;
+  if (ci.activity) return stepCastleActivity(state, ci, ci.activity);
 
   const ticksInside = ci.ticksInside + 1;
   let nextHeading = ci.heading;
@@ -688,8 +1221,26 @@ export function stepCastleInterior(state: GameState): GameState {
   const prevPos = ci.pos;
   let nextTargetHeading = ci.targetHeading;
   let nextWalkTicks = ci.walkTicks ?? 0;
+  let fairyTour = ci.fairyTour;
 
-  if (nextTargetHeading !== null) {
+  if (fairyTour?.status === 'guiding') {
+    const stop = FAIRY_TOUR_STOPS[fairyTour.nextStop]!;
+    const dx = stop.x - ci.pos.x;
+    const dz = stop.z - ci.pos.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance > 0) nextHeading = Math.atan2(dz, dx);
+    if (distance <= FAIRY_TOUR_SPEED) {
+      nextPos = stop;
+      const nextStop = fairyTour.nextStop + 1;
+      fairyTour =
+        nextStop === FAIRY_TOUR_STOPS.length
+          ? { status: 'arrived' }
+          : { status: 'guiding', nextStop };
+    } else {
+      const stride = FAIRY_TOUR_SPEED / distance;
+      nextPos = { x: ci.pos.x + dx * stride, z: ci.pos.z + dz * stride };
+    }
+  } else if (nextTargetHeading !== null) {
     const diff = angleDiff(ci.heading, nextTargetHeading);
     nextHeading = normalizeAngle(ci.heading + clamp(diff, -INTERIOR_TURN_RATE, INTERIOR_TURN_RATE));
     const speed = ci.isDashing ? INTERIOR_DASH_SPEED : INTERIOR_WALK_SPEED;
@@ -784,6 +1335,7 @@ export function stepCastleInterior(state: GameState): GameState {
       walkTicks: nextWalkTicks,
       nearZone,
       ticksInside,
+      fairyTour,
     },
     events: ev.events,
     eventSeq: ev.eventSeq,

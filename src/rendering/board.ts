@@ -53,6 +53,7 @@ const BIOME_ORDER: readonly AdventureRegionId[] = [
   'mermaid_lagoon',
   'candy_highlands',
   'starlight_peaks',
+  'fairy_realm',
 ];
 
 const ICE_POND_PATCHES: readonly BasinPatch[] = [
@@ -114,6 +115,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         mermaid_lagoon: { baseHex: 0xd8c49e, altHex: 0x22cde2, detailHex: 0x6ce8f0 },
         candy_highlands: { baseHex: 0x6ebe82, altHex: 0xdcaab6, detailHex: 0x92d49a },
         starlight_peaks: { baseHex: 0x5466ac, altHex: 0x8690d6, detailHex: 0xc8dcff },
+        fairy_realm: { baseHex: 0xb87ed8, altHex: 0xf09ce2, detailHex: 0xbcf6e8 },
       };
     case 'starlight_galaxy':
       return {
@@ -124,6 +126,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         mermaid_lagoon: { baseHex: 0xc8b89a, altHex: 0x1cb8dc, detailHex: 0x5cd8f0 },
         candy_highlands: { baseHex: 0x5ea886, altHex: 0xc89cb6, detailHex: 0x7ec4a0 },
         starlight_peaks: { baseHex: 0x485ca8, altHex: 0x788cd4, detailHex: 0xbcd8ff },
+        fairy_realm: { baseHex: 0xa46ec8, altHex: 0xe08cd8, detailHex: 0xaef0e4 },
       };
     case 'candy_island':
       return {
@@ -134,6 +137,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         mermaid_lagoon: { baseHex: 0xffebc0, altHex: 0x36eaf4, detailHex: 0x8afaf0 },
         candy_highlands: { baseHex: 0xb0e27c, altHex: 0xffcba8, detailHex: 0x88e48e },
         starlight_peaks: { baseHex: 0x7a88cc, altHex: 0xb2a6ec, detailHex: 0xe4ecff },
+        fairy_realm: { baseHex: 0xf4b6e6, altHex: 0xdcb6ff, detailHex: 0xc8fce8 },
       };
     case 'honeycomb_arena':
     default:
@@ -145,6 +149,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         mermaid_lagoon: { baseHex: 0xffdc92, altHex: 0x28e2f0, detailHex: 0x62ede8 },
         candy_highlands: { baseHex: 0x9ed96b, altHex: 0xf7be76, detailHex: 0x6ed878 },
         starlight_peaks: { baseHex: 0x6678b8, altHex: 0x8c96e0, detailHex: 0xdce8ff },
+        fairy_realm: { baseHex: 0xeba4de, altHex: 0xd2a8fa, detailHex: 0xbef8e2 },
       };
   }
 }
@@ -957,6 +962,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       mermaid_lagoon: new Color(biomePalette.mermaid_lagoon.baseHex),
       candy_highlands: new Color(biomePalette.candy_highlands.baseHex),
       starlight_peaks: new Color(biomePalette.starlight_peaks.baseHex),
+      fairy_realm: new Color(biomePalette.fairy_realm.baseHex),
     };
     const regionAltColors: Record<AdventureRegionId, Color> = {
       royal_citadel: new Color(biomePalette.royal_citadel.altHex),
@@ -966,6 +972,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       mermaid_lagoon: new Color(biomePalette.mermaid_lagoon.altHex),
       candy_highlands: new Color(biomePalette.candy_highlands.altHex),
       starlight_peaks: new Color(biomePalette.starlight_peaks.altHex),
+      fairy_realm: new Color(biomePalette.fairy_realm.altHex),
     };
     const regionDetailColors: Record<AdventureRegionId, Color> = {
       royal_citadel: new Color(biomePalette.royal_citadel.detailHex),
@@ -975,6 +982,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       mermaid_lagoon: new Color(biomePalette.mermaid_lagoon.detailHex),
       candy_highlands: new Color(biomePalette.candy_highlands.detailHex),
       starlight_peaks: new Color(biomePalette.starlight_peaks.detailHex),
+      fairy_realm: new Color(biomePalette.fairy_realm.detailHex),
     };
 
     const desertTint = new Color(getDesertApronTintHex(theme));
@@ -1000,6 +1008,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       mermaid_lagoon: 0,
       candy_highlands: 0,
       starlight_peaks: 0,
+      fairy_realm: 0,
     };
 
     const samplePos = { x: 0, z: 0 };
@@ -1112,6 +1121,15 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
           rs = 0.08 + honeyHill * 0.24;
           rt = (1 - smoothstep(0.0, 0.12, nRidge)) * 0.1;
           rg = Math.max(0, 1 - rs - rt);
+        } else if (id === 'fairy_realm') {
+          // Soft pink-lilac enchanted fairy glade with pearlescent mint-crystal veins
+          const petalSwirl = smoothstep(0.42, 0.78, nCoarse);
+          const pixieVein = 1 - smoothstep(0.0, 0.14, nRidge);
+          regionCol.lerp(alt, petalSwirl * 0.74);
+          regionCol.lerp(detail, pixieVein * 0.58);
+          rn = 0.24 + pixieVein * 0.34;
+          rg = 0.56;
+          rt = Math.max(0.08, 1 - rn - rg);
         } else {
           // starlight_peaks: enchanting twilight sapphire-lavender alpine meadow + silver-frosted quartz veins
           const heather = smoothstep(0.38, 0.74, nCoarse);

@@ -130,6 +130,8 @@ const RUMBLE_PRESETS: Readonly<Partial<Record<GameEventKind, RumbleSpec>>> = {
   castle_enter_interior: { duration: 180, weakMagnitude: 0.65, strongMagnitude: 0.36 },
   castle_exit_interior: { duration: 120, weakMagnitude: 0.42, strongMagnitude: 0.18 },
   castle_item_equipped: { duration: 95, weakMagnitude: 0.52, strongMagnitude: 0.22 },
+  castle_activity_start: { duration: 75, weakMagnitude: 0.35, strongMagnitude: 0.14 },
+  castle_activity_complete: { duration: 150, weakMagnitude: 0.6, strongMagnitude: 0.28 },
 };
 
 const CASTLE_CHORD_RUMBLE: RumbleSpec = {
@@ -247,6 +249,8 @@ const LIGHTBAR_EVENT_FLASHES: Readonly<Partial<Record<GameEventKind, LightbarFla
   castle_enter_interior: { rgb: PIXIE_GOLD_RGB, durationMs: 480 },
   castle_exit_interior: { rgb: BUTTERFLY_ICE_CYAN_RGB, durationMs: 320 },
   castle_item_equipped: { rgb: PIXIE_ROSE_RGB, durationMs: 360 },
+  castle_activity_start: { rgb: PIXIE_ROSE_RGB, durationMs: 280 },
+  castle_activity_complete: { rgb: PIXIE_GOLD_RGB, durationMs: 460 },
 };
 
 const LIGHTBAR_EVENT_COLORS: Readonly<Partial<Record<GameEventKind, RgbColor>>> = {
@@ -629,7 +633,7 @@ export class DualSenseManager {
       }
     }
 
-    if (l2HeldDuringPlay) {
+    if (l2HeldDuringPlay && state.castleInterior === null) {
       if (this.justPressed(BTN_SQUARE)) {
         suppressSquareNormal = true;
         this.handlers.castFairySkill('fire');
@@ -756,7 +760,7 @@ export class DualSenseManager {
       this.handlers.togglePause();
     }
 
-    // 9. Primary confirm (non-playing Cross) or Dash hold (playing Cross / L2)
+    // 9. Cross confirms menus, interacts in the palace, or dashes outdoors. L2 always dashes.
     if (state.phase !== 'playing') {
       if (this.dashActive) {
         this.dashActive = false;
@@ -766,7 +770,11 @@ export class DualSenseManager {
         this.handlers.primary();
       }
     } else {
-      const nextDash = this.isPressed(BTN_CROSS) || this.isPressed(BTN_L2);
+      if (state.castleInterior !== null && this.justPressed(BTN_CROSS)) {
+        this.handlers.castleInteract?.();
+      }
+      const nextDash =
+        this.isPressed(BTN_L2) || (state.castleInterior === null && this.isPressed(BTN_CROSS));
       if (nextDash !== this.dashActive) {
         this.dashActive = nextDash;
         this.handlers.setDash(nextDash);
@@ -791,6 +799,12 @@ export class DualSenseManager {
   /** Trigger gamepad rumble haptics and WebHID lightbar updates in response to game events. */
   onEvent(event: GameEvent, state: GameState): void {
     if (this.disposed) return;
+    if (
+      event.kind === 'castle_item_equipped' &&
+      state.events.some((e) => e.kind === 'castle_activity_complete')
+    ) {
+      return;
+    }
 
     const now = nowMs();
     if (this.vibrationEnabled) {

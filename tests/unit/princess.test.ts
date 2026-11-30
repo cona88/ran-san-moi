@@ -285,13 +285,13 @@ describe('Fairy Princess transformation (core)', () => {
     expect(s.princessStage).toBe('snake');
     expect(s.princessCooldownTicks).toBe(0);
 
-    // Second transformation at (0, 0) auto-advances to next unvisited signature palace ('shelter-mermaid-sw')
+    // Second transformation at (0, 0) auto-advances to next unvisited signature palace ('shelter-fairy-palace')
     s = reduce(s, { type: 'toggle_princess' });
     s = tickN(s, PRINCESS_TRANSFORM_TICKS);
     expect(s.princessStage).toBe('princess');
-    expect(s.castleInterior?.shelterId).toBe('shelter-mermaid-sw');
+    expect(s.castleInterior?.shelterId).toBe('shelter-fairy-palace');
 
-    // Exit mermaid palace (stays flying outside as princess), then actively steer into Candy palace center -> auto-enters Candy palace
+    // Exit fairy palace (stays flying outside as princess), then actively steer into Candy palace center -> auto-enters Candy palace
     s = reduce(s, { type: 'exit_castle' });
     expect(s.princessStage).toBe('princess');
     expect(s.castleInterior).toBeNull();

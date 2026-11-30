@@ -434,7 +434,7 @@ describe('Shelter3DView (3D Behemoth / Storm Dragon Rendering)', () => {
         waystonesGroup: { children: readonly unknown[] };
       };
 
-      expect(internals.shelterVisuals.length).toBe(11);
+      expect(internals.shelterVisuals.length).toBe(12);
       expect(internals.waystonesGroup.children.length).toBeGreaterThan(0);
 
       const castle = internals.shelterVisuals.find((v) => v.shelter.kind === 'castle')!;

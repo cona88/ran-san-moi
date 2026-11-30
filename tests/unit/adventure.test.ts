@@ -6,6 +6,9 @@ import {
   createInitialState,
   DEFAULT_LANDMARKS,
   DEFAULT_SHELTERS,
+  FAIRY_PALACE_SHELTER_ID,
+  FAIRY_REALM_CENTER,
+  FAIRY_REALM_RADIUS,
   findLandmarkById,
   findNearestUndiscoveredWonder,
   getClimateAt,
@@ -279,12 +282,19 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
     });
   });
 
-  describe('Deterministic 7-region biome partitioning', () => {
-    it('maps center (< 62u) and all 6 outer sectors to the 7 expected regions', () => {
-      expect(Object.keys(ADVENTURE_REGIONS)).toHaveLength(7);
+  describe('Deterministic 8-region biome partitioning (including Fairy Realm)', () => {
+    it('maps center (< 62u), Fairy Realm (< 70u around 205,205), and all 6 outer sectors to the 8 expected regions', () => {
+      expect(Object.keys(ADVENTURE_REGIONS)).toHaveLength(8);
+      expect(FAIRY_REALM_CENTER).toEqual({ x: 205, z: 205 });
+      expect(FAIRY_REALM_RADIUS).toBe(70);
+      expect(FAIRY_PALACE_SHELTER_ID).toBe('shelter-fairy-palace');
 
       expect(getRegionAt({ x: 0, z: 0 }).id).toBe('royal_citadel');
       expect(getRegionAt({ x: 40, z: 40 }).id).toBe('royal_citadel'); // hypot = 56.57 < 62
+
+      expect(getRegionAt({ x: 205, z: 205 }).id).toBe('fairy_realm');
+      expect(getRegionAt({ x: 205, z: 274 }).id).toBe('fairy_realm'); // dist = 69 < 70
+      expect(getRegionAt({ x: 140, z: 140 }).id).toBe('starlight_peaks'); // dist = 91.9 >= 70
 
       expect(getRegionAt({ x: 0, z: -160 }).id).toBe('mushroom_woods');
       expect(getRegionAt({ x: 0, z: -92 }).id).toBe('mushroom_woods');
@@ -562,7 +572,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       expect(nearEast!.icon).toBe('💎');
       expect(nearEast!.distance).toBeCloseTo(10, 5);
 
-      // All 11 shelters + 14 landmarks discovered -> null
+      // All 12 shelters + 14 landmarks (26 wonders) discovered -> null
       const completed = findNearestUndiscoveredWonder(
         { x: 0, z: 0 },
         {
@@ -572,14 +582,31 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
           discoveredLandmarkIds: s.landmarks.map((lm) => lm.id),
         },
       );
+      expect(s.shelters.length + s.landmarks.length).toBe(26);
       expect(completed).toBeNull();
+    });
+
+    it('greets the player with a joyful Vietnamese message on first entering fairy_realm', () => {
+      const s0 = startPlaying();
+      const enteredFairy = stepAdventure({
+        ...s0,
+        snake: [{ x: 205, z: 205 }],
+        events: [],
+      });
+      expect(enteredFairy.currentRegionId).toBe('fairy_realm');
+      expect(enteredFairy.visitedRegionIds).toContain('fairy_realm');
+      const ev = enteredFairy.events.find((e) => e.kind === 'region_discovered');
+      expect(ev?.regionId).toBe('fairy_realm');
+      expect(ev?.messageVi).toContain('Vương Quốc Thần Tiên');
+      expect(ev?.messageVi).toContain('Các chị tiên đang chờ bé đó');
     });
   });
 
-  describe('7-Region Climate Model (REGION_CLIMATES, getClimateForRegion, getClimateAt)', () => {
-    it('defines distinct climates with complete metadata for all 7 kingdom regions', () => {
+  describe('8-Region Climate Model (REGION_CLIMATES, getClimateForRegion, getClimateAt)', () => {
+    it('defines distinct climates with complete metadata for all 8 kingdom regions', () => {
       const expectedClimates: Readonly<Record<AdventureRegionId, BiomeClimateId>> = {
         royal_citadel: 'temperate_sunny',
+        fairy_realm: 'enchanted_twilight',
         mushroom_woods: 'misty_rainforest',
         blossom_valley: 'spring_blossom',
         crystal_sanctum: 'alpine_frost',
@@ -589,7 +616,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       };
 
       const regionIds = Object.keys(ADVENTURE_REGIONS) as AdventureRegionId[];
-      expect(Object.keys(REGION_CLIMATES)).toHaveLength(7);
+      expect(Object.keys(REGION_CLIMATES)).toHaveLength(8);
 
       const seenClimateIds = new Set<BiomeClimateId>();
       for (const regionId of regionIds) {
@@ -604,7 +631,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
         expect(climate.accentHex).toBeGreaterThan(0);
         seenClimateIds.add(climate.id);
       }
-      expect(seenClimateIds.size).toBe(7);
+      expect(seenClimateIds.size).toBe(8);
 
       // Cold alpine/aurora regions stay below 0°C while tropical lagoon is warmest
       expect(getClimateForRegion('crystal_sanctum').temperatureC).toBeLessThan(0);
@@ -621,6 +648,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
         climateId: BiomeClimateId;
       }> = [
         { pos: { x: 0, z: 0 }, regionId: 'royal_citadel', climateId: 'temperate_sunny' },
+        { pos: { x: 205, z: 205 }, regionId: 'fairy_realm', climateId: 'enchanted_twilight' },
         { pos: { x: 0, z: -160 }, regionId: 'mushroom_woods', climateId: 'misty_rainforest' },
         { pos: { x: -120, z: -180 }, regionId: 'blossom_valley', climateId: 'spring_blossom' },
         { pos: { x: 160, z: 0 }, regionId: 'crystal_sanctum', climateId: 'alpine_frost' },

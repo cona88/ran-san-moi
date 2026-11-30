@@ -40,10 +40,14 @@ const STEER_ANGLE_EPSILON = 0.03;
 
 /**
  * Steer the snake smoothly in 360° by dragging anywhere on the board (touch or
- * mouse virtual joystick). Quick taps below the threshold are ignored so they
- * fall through to UI controls. Returns a disposer.
+ * mouse virtual joystick). Pass stationary taps to `onTap`, if provided.
+ * Returns a disposer.
  */
-export function attachSwipe(target: HTMLElement, handlers: ControlHandlers): () => void {
+export function attachSwipe(
+  target: HTMLElement,
+  handlers: ControlHandlers,
+  onTap?: (clientX: number, clientY: number) => void,
+): () => void {
   let startX = 0;
   let startY = 0;
   // Track one touch gesture by its touch identifier so extra fingers can't hijack it.
@@ -109,8 +113,11 @@ export function attachSwipe(target: HTMLElement, handlers: ControlHandlers): () 
       handlers.steer(null);
       return;
     }
-    if (Math.hypot(dx, dy) >= SWIPE_THRESHOLD) {
+    const distance = Math.hypot(dx, dy);
+    if (distance >= SWIPE_THRESHOLD) {
       handlers.steer(Math.atan2(dy, dx));
+    } else if (distance < DRAG_DEADZONE) {
+      onTap?.(touch.clientX, touch.clientY);
     }
   };
 
@@ -149,13 +156,25 @@ export function attachSwipe(target: HTMLElement, handlers: ControlHandlers): () 
     }
   };
 
+  const onMouseUp = (event: MouseEvent): void => {
+    if (event.button !== 0) return;
+    const isTap =
+      mouseActive &&
+      mouseSteerAngle === null &&
+      event.target instanceof Node &&
+      target.contains(event.target) &&
+      Math.hypot(event.clientX - mouseStartX, event.clientY - mouseStartY) < DRAG_DEADZONE;
+    releaseMouse();
+    if (isTap) onTap?.(event.clientX, event.clientY);
+  };
+
   target.addEventListener('touchstart', onTouchStart, { passive: true });
   target.addEventListener('touchmove', onTouchMove, { passive: true });
   target.addEventListener('touchend', onTouchEnd, { passive: true });
   target.addEventListener('touchcancel', onTouchCancel, { passive: true });
   target.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mousemove', onMouseMove);
-  window.addEventListener('mouseup', releaseMouse);
+  window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('blur', releaseMouse);
 
   return () => {
@@ -165,7 +184,7 @@ export function attachSwipe(target: HTMLElement, handlers: ControlHandlers): () 
     target.removeEventListener('touchcancel', onTouchCancel);
     target.removeEventListener('mousedown', onMouseDown);
     window.removeEventListener('mousemove', onMouseMove);
-    window.removeEventListener('mouseup', releaseMouse);
+    window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('blur', releaseMouse);
     onTouchCancel();
     releaseMouse();

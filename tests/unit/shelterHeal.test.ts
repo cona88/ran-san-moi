@@ -72,7 +72,7 @@ describe('shelter heart regeneration', () => {
   });
 
   it('does not heal outside a shelter', () => {
-    const s = { ...sheltered({ seed: 3 }, 2), snake: [{ x: 200, z: 200 }] };
+    const s = { ...sheltered({ seed: 3 }, 2), snake: [{ x: -220, z: 220 }] };
     const tl = heartsOverTime(s, 80);
     expect(tl[tl.length - 1]!.hearts).toBe(2);
   });

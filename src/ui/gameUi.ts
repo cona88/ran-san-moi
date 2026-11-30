@@ -1,4 +1,4 @@
-import { ADVENTURE_REGIONS, CASTLE_ROYAL_SETS, findLandmarkById } from '../core';
+import { ADVENTURE_REGIONS, CASTLE_ACTIVITIES, CASTLE_ROYAL_SETS, findLandmarkById } from '../core';
 import { FORM_METADATA } from '../core/config';
 import type {
   AgeProfile,
@@ -586,6 +586,13 @@ export class GameUI {
       }
 
       case 'heart_gained': {
+        if (
+          state.events.some(
+            (e) => e.kind === 'castle_activity_complete' && e.activity === 'eat_cake',
+          )
+        ) {
+          break;
+        }
         if (screenPos) {
           this.popups.spawnCelebration(screenPos.x, screenPos.y, '❤️ +1 Tim!', '#ff5ec4');
         }
@@ -1026,10 +1033,32 @@ export class GameUI {
         if (screenPos) {
           this.popups.spawnCelebration(screenPos.x, screenPos.y, label, '#ffd447');
         }
+        if (!state.events.some((e) => e.kind === 'castle_activity_complete')) {
+          this.showToast(
+            '✨ Thay Đồ Hoàng Gia!',
+            event.messageVi ?? `${label} lấp lánh tuyệt đẹp!`,
+            set?.outfitEmoji ?? '👑',
+          );
+        }
+        break;
+      }
+
+      case 'castle_activity_complete': {
+        const act = event.activity;
+        if (!act) break;
+        const spec = CASTLE_ACTIVITIES[act];
+        if (act === 'eat_cake' && screenPos) {
+          this.popups.spawnCelebration(
+            screenPos.x,
+            screenPos.y,
+            '🎂 Chúc Mừng Sinh Nhật!',
+            '#ff8fd1',
+          );
+        }
         this.showToast(
-          '✨ Thay Đồ Hoàng Gia!',
-          event.messageVi ?? `${label} lấp lánh tuyệt đẹp!`,
-          set?.outfitEmoji ?? '👑',
+          `${spec.emoji} ${spec.labelVi}`,
+          event.messageVi ?? spec.completeMessageVi,
+          spec.emoji,
         );
         break;
       }

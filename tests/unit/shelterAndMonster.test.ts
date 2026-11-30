@@ -61,9 +61,9 @@ function makeBot(
 
 describe('Shelter Houses & Monster Calamity Core Logic', () => {
   describe('Shelter geometry and detection', () => {
-    it('initializes 11 sanctuary exploration palaces and fairy houses with 1 central castle + 6 regional sanctuaries + 4 wonder palaces', () => {
+    it('initializes 12 sanctuary exploration palaces and fairy houses including Fairy Queen Palace', () => {
       const shelters = createInitialShelters(280);
-      expect(shelters).toHaveLength(11);
+      expect(shelters).toHaveLength(12);
 
       const central = shelters.find((s) => s.kind === 'castle');
       expect(central).toBeDefined();
@@ -115,10 +115,20 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
       expect(starlight!.z).toBe(180);
       expect(starlight!.radius).toBe(14);
 
-      // Verify all 7 ShelterKinds exist in the 11 shelters
+      const fairyPalace = shelters.find((s) => s.kind === 'fairy');
+      expect(fairyPalace).toBeDefined();
+      expect(fairyPalace!.id).toBe('shelter-fairy-palace');
+      expect(fairyPalace!.nameVi).toContain('Nữ Hoàng Tiên');
+      expect(fairyPalace!.colorHex).toBe(0xff9cf5);
+      expect(fairyPalace!.x).toBe(205);
+      expect(fairyPalace!.z).toBe(205);
+      expect(fairyPalace!.radius).toBe(18);
+
+      // Verify all 8 ShelterKinds exist in the 12 shelters
       const kinds = new Set(shelters.map((s) => s.kind));
       const expectedKinds: ShelterKind[] = [
         'castle',
+        'fairy',
         'mushroom',
         'crystal',
         'mermaid',

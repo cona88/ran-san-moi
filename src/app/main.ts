@@ -6,6 +6,7 @@ import type {
   BotSnake,
   BrainQuest,
   CastleCosmeticSlot,
+  CastleInteractionKind,
   Difficulty,
   FairySkillKind,
   GameAction,
@@ -89,6 +90,7 @@ export interface SnakeGameTestHook {
   readonly teleportToLandmarkForTest?: (landmarkId?: string) => boolean;
   readonly setPanoramicForTest?: (enabled: boolean) => void;
   readonly enterCastleForTest?: (shelterId?: string) => boolean;
+  readonly castleInteractForTest?: (activity?: CastleInteractionKind) => boolean;
 }
 
 declare global {
@@ -211,6 +213,13 @@ function bootstrap(): void {
     dispatch({ type: 'start', mode, difficulty, playerName: cleanName, ageProfile: age });
   };
 
+  function interactInCastle(activity?: CastleInteractionKind): boolean {
+    if (state.phase !== 'playing' || state.castleInterior === null) return false;
+    sound.unlock();
+    dispatch({ type: 'castle_interact', activity });
+    return true;
+  }
+
   // --- Controls (DualSense + Keyboard + Touch) -------------------------------
   const controls: ControlHandlers = {
     steer(angle) {
@@ -227,6 +236,7 @@ function bootstrap(): void {
       if (acc >= stepTick * STEP_AHEAD) acc = stepTick;
     },
     primary() {
+      if (interactInCastle()) return;
       sound.unlock();
       if (state.phase === 'ready') {
         startFromSelection(
@@ -256,8 +266,8 @@ function bootstrap(): void {
       } else if (state.phase === 'paused') dispatch({ type: 'resume' });
     },
     shoot() {
+      if (state.phase !== 'playing' || state.castleInterior !== null) return;
       sound.unlock();
-      if (state.phase !== 'playing') return;
       dispatch({ type: 'shoot' });
       ui.flashControlFeedback('shoot', state.form);
     },
@@ -351,6 +361,7 @@ function bootstrap(): void {
         controls.togglePrincess();
       }
     },
+    castleInteract: interactInCastle,
     cameraLook(nx: number, ny: number) {
       renderer.setCameraLook(nx, ny);
     },
@@ -501,6 +512,7 @@ function bootstrap(): void {
         dispatch({ type: 'equip_castle_item', slot, kind });
       }
     },
+    onCastleInteract: interactInCastle,
   };
 
   const ui = new GameUI(uiRoot, uiCallbacks, currentSettings);
@@ -519,7 +531,16 @@ function bootstrap(): void {
       renderer.onEvent(ev, next);
       dualsense.onEvent(ev, next);
       voice.onEvent(ev, next);
-      const screenPos = ev.cell ? renderer.projectCell(ev.cell) : null;
+      let screenPos = null;
+      if (ev.cell) {
+        const interior = next.castleInterior;
+        if (interior) {
+          const point = { x: 0, y: 0 };
+          if (renderer.projectWorld(interior.pos.x, interior.pos.z, point)) screenPos = point;
+        } else {
+          screenPos = renderer.projectCell(ev.cell);
+        }
+      }
       ui.onEvent(ev, next, screenPos);
     }
 
@@ -602,7 +623,11 @@ function bootstrap(): void {
   // --- Attach input adapters & initial paint --------------------------------
   const detachKeyboard = attachKeyboard(controls);
   const detachTouch = createTouchControls(uiRoot, controls);
-  const detachSwipe = attachSwipe(appRoot, controls);
+  const detachSwipe = attachSwipe(appRoot, controls, (x, y) => {
+    if (state.phase !== 'playing' || state.castleInterior === null) return;
+    const activity = renderer.pickCastleActivity(x, y);
+    if (activity) interactInCastle(activity);
+  });
 
   const unlockAudioOnGesture = (): void => {
     sound.unlock();
@@ -871,6 +896,15 @@ function bootstrap(): void {
     return state.castleInterior !== null;
   }
 
+  function castleInteractForTest(activity?: CastleInteractionKind): boolean {
+    if (state.phase !== 'playing' || state.castleInterior === null) return false;
+    const prev = state;
+    dispatch({ type: 'castle_interact', activity });
+    return activity !== undefined
+      ? state.castleInterior?.activity?.kind === activity
+      : state !== prev;
+  }
+
   window.__snakeGame = {
     getState: () => state,
     placeEdibleBotAheadForTest,
@@ -880,6 +914,7 @@ function bootstrap(): void {
     teleportToLandmarkForTest,
     setPanoramicForTest,
     enterCastleForTest,
+    castleInteractForTest,
   };
 
   renderer.sync(state);

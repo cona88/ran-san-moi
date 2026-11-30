@@ -24,6 +24,7 @@ import {
   Float32BufferAttribute,
   Group,
   IcosahedronGeometry,
+  InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -32,18 +33,24 @@ import {
   PlaneGeometry,
   PointLight,
   Quaternion,
+  QuadraticBezierCurve3,
   RingGeometry,
   SphereGeometry,
   SRGBColorSpace,
   TorusGeometry,
+  TubeGeometry,
   Vector3,
   type BufferGeometry,
   type Material,
+  type Object3D,
+  type Raycaster,
   type Scene,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CASTLE_ROYAL_SETS, INTERIOR_SPOTS } from '../core/castleInterior';
-import type { CastleRoyalSet, GameState, ShelterKind } from '../core/types';
+import type { CastleInteractionKind, CastleRoyalSet, GameState, ShelterKind } from '../core/types';
+import { CastleActivityProps3D } from './castleActivityProps3d';
+import { FairyCourt3D } from './fairyCourt3d';
 import {
   buildRoyalCrownMesh,
   buildSignatureWeaponMesh,
@@ -205,6 +212,23 @@ const PALACE_PALETTES: Readonly<Record<ShelterKind, PalacePalette>> = {
     chandelierCrystalHex: 0xb8ffda,
     lightColorHex: 0xd8ffe8,
   },
+  fairy: {
+    skyTopHex: 0x3b124d,
+    skyHorizonHex: 0x9c3b86,
+    wallLowerHex: 0xbf80aa,
+    wallUpperHex: 0xe5bfdc,
+    trimGoldHex: 0xf0b658,
+    floorTileAHex: '#c099d4',
+    floorTileBHex: '#a57cc1',
+    floorGoldCss: '#f5bc9f',
+    carpetHex: 0x7f3c91,
+    carpetBorderHex: 0xecb960,
+    columnLowerHex: 0xc56b9d,
+    columnUpperHex: 0xe8c8e6,
+    windowGlowHex: 0xe681bd,
+    chandelierCrystalHex: 0xffc4ec,
+    lightColorHex: 0xffe8f8,
+  },
 };
 
 const M4_SCRATCH = new Matrix4();
@@ -215,6 +239,8 @@ const QUAT_SCRATCH = new Quaternion();
 const COL_BOTTOM = new Color();
 const COL_TOP = new Color();
 const COL_TMP = new Color();
+const FAIRY_FOUNTAIN = { x: 7.2, z: 4.2 } as const;
+const FAIRY_WATER_DROPS = 24;
 
 function bakePart(
   rawGeo: BufferGeometry,
@@ -329,10 +355,14 @@ export class CastleInterior3DView {
   private exitPortalMesh: Mesh | null = null;
   private exitPortalMat: MeshBasicMaterial | null = null;
   private throneCrownMesh: Mesh | null = null;
+  private readonly activityProps = new CastleActivityProps3D();
+  private fairyCourt: FairyCourt3D | null = null;
+  private fairyWaterDrops: InstancedMesh | null = null;
 
   constructor(private readonly scene: Scene) {
     this.root.name = 'castleInterior3D';
     this.root.visible = false;
+    this.root.add(this.activityProps.root);
     this.scene.add(this.root);
   }
 
@@ -340,6 +370,7 @@ export class CastleInterior3DView {
   sync(state: GameState): void {
     const interior = state.castleInterior;
     if (!interior) {
+      if (this.root.visible) this.fairyCourt?.resetGuide();
       this.root.visible = false;
       return;
     }
@@ -349,8 +380,23 @@ export class CastleInterior3DView {
     }
   }
 
+  pickActivity(raycaster: Raycaster): CastleInteractionKind | null {
+    if (!this.root.visible) return null;
+    const hits = raycaster.intersectObjects(this.activityProps.getActivityHitTargets());
+    for (const { object } of hits) {
+      let target: Object3D | null = object;
+      let activity: CastleInteractionKind | undefined;
+      while (target?.visible && target !== this.activityProps.root) {
+        activity ??= target.userData['castleActivity'] as CastleInteractionKind | undefined;
+        target = target.parent;
+      }
+      if (target === this.activityProps.root && activity) return activity;
+    }
+    return null;
+  }
+
   /** Animate chandeliers, pedestals, exit portal & signature castle centerpieces at 60fps (zero allocs). */
-  draw(elapsed: number, _delta: number, state: GameState): void {
+  draw(elapsed: number, delta: number, state: GameState, alpha = 0): void {
     const interior = state.castleInterior;
     if (!interior || !this.root.visible) return;
 
@@ -441,10 +487,29 @@ export class CastleInterior3DView {
       dm.mesh.rotation.y = a * 1.8;
       dm.mesh.rotation.x = elapsed * 2.0 + dm.phase;
     }
+
+    this.fairyCourt?.draw(elapsed, delta, interior, alpha);
+    if (this.fairyWaterDrops) {
+      for (let i = 0; i < FAIRY_WATER_DROPS; i++) {
+        const jet = (Math.floor(i / 4) * Math.PI) / 3;
+        const t = (elapsed * 0.73 + (i % 4) / 4) % 1;
+        const r = 0.72 + t * 1.93;
+        const y = 0.64 + Math.sin(t * Math.PI) * (1.55 + (i % 3) * 0.12);
+        M4_SCRATCH.makeTranslation(
+          FAIRY_FOUNTAIN.x + Math.cos(jet) * r,
+          y,
+          FAIRY_FOUNTAIN.z + Math.sin(jet) * r,
+        );
+        this.fairyWaterDrops.setMatrixAt(i, M4_SCRATCH);
+      }
+      this.fairyWaterDrops.instanceMatrix.needsUpdate = true;
+    }
+    this.activityProps.draw(elapsed, state, alpha);
   }
 
   dispose(): void {
     this.clearPalace();
+    this.activityProps.dispose();
     this.scene.remove(this.root);
   }
 
@@ -453,6 +518,11 @@ export class CastleInterior3DView {
   // ---------------------------------------------------------------------------
 
   private clearPalace(): void {
+    this.activityProps.clear();
+    this.fairyCourt?.dispose();
+    this.fairyCourt = null;
+    this.fairyWaterDrops?.dispose();
+    this.fairyWaterDrops = null;
     this.root.clear();
     for (const asset of this.cosmeticAssets) {
       for (const g of asset.geometries) g.dispose();
@@ -530,8 +600,10 @@ export class CastleInterior3DView {
     // 3. Grand Velvet/Silk Carpet Runner + 3-Step Royal Dais + Walls + Windows + 12 Columns
     this.populateHallArchitecture(kind, pal, staticParts, glowParts);
 
-    // 4. Opulent Furnishings at exact INTERIOR_SPOTS: Throne, Vanity, Banquet, Harp & Chests, Exit Gate
-    this.populateGrandFurnishings(kind, pal, staticParts, glowParts, glowMat);
+    // 4. Interactive furnishings and the exit gate
+    this.root.add(this.activityProps.root);
+    this.activityProps.build(kind, pal);
+    this.populateGrandFurnishings(kind, pal, staticParts, glowParts, solidMat, glowMat);
 
     // 5. 7 Signature Theme Centerpieces & Animated Wonders
     this.populateThemeCenterpieces(kind, pal, staticParts, glowParts, solidMat, glowMat);
@@ -551,6 +623,11 @@ export class CastleInterior3DView {
 
     // 7. 3 Spotlighted Rotating 3D Display Mannequins / Pedestals
     this.buildBoutiquePedestals(royalSet, solidMat);
+
+    if (kind === 'fairy') {
+      this.fairyCourt = new FairyCourt3D();
+      this.root.add(this.fairyCourt.root);
+    }
   }
 
   private createInlaidFloorTexture(pal: PalacePalette): CanvasTexture {
@@ -779,6 +856,31 @@ export class CastleInterior3DView {
               cz,
             ),
           );
+        } else if (kind === 'fairy') {
+          // Blooming fairy bell-flower & golden vine ring capitals!
+          for (let r = 0; r < 3; r++) {
+            parts.push(
+              bakePart(
+                new TorusGeometry(0.76, 0.09, 6, 18),
+                r % 2 === 0 ? 0xff7ac8 : 0xffe066,
+                0xffffff,
+                cx,
+                3.0 + r * 2.8,
+                cz,
+                Math.PI / 2 + 0.18,
+              ),
+            );
+          }
+          glowParts.push(
+            bakePart(
+              new OctahedronGeometry(0.58, 0),
+              0xff9cf5,
+              0xfff6b8,
+              cx - side * 0.68,
+              6.8,
+              cz,
+            ),
+          );
         }
       }
     }
@@ -789,14 +891,16 @@ export class CastleInterior3DView {
     pal: PalacePalette,
     parts: BufferGeometry[],
     glowParts: BufferGeometry[],
+    solidMat: Material,
     glowMat: Material,
   ): void {
     // 1. 👑 GRAND ROYAL THRONE at (0, -19.5) on the 3-step dais (y_base = 1.08)
     const tx = INTERIOR_SPOTS.throne.x;
     const tz = INTERIOR_SPOTS.throne.z;
+    const throneParts: BufferGeometry[] = [];
     if (kind === 'mermaid') {
       // Giant Open Pearl-Clam Shell Throne!
-      parts.push(
+      throneParts.push(
         bakePart(new CylinderGeometry(2.6, 3.0, 0.8, 16), 0x48cae4, 0xffb3e6, tx, 1.48, tz),
         bakePart(
           new SphereGeometry(1.5, 16, 12),
@@ -828,7 +932,7 @@ export class CastleInterior3DView {
         ),
       );
     } else {
-      parts.push(
+      throneParts.push(
         // Velvet seat + high sculpted gilded backrest + lion/gold armrests + royal canopy
         bakePart(new BoxGeometry(3.6, 1.1, 2.6), pal.trimGoldHex, 0xfff3b0, tx, 1.62, tz),
         bakePart(new BoxGeometry(3.1, 0.45, 2.3), pal.carpetHex, 0xff85a1, tx, 2.3, tz + 0.1),
@@ -860,105 +964,124 @@ export class CastleInterior3DView {
     this.geometries.push(throneCrownGeo);
     this.throneCrownMesh = new Mesh(throneCrownGeo, glowMat);
     this.throneCrownMesh.position.set(tx, 8.4, tz - 0.4);
-    this.root.add(this.throneCrownMesh);
+    this.addInteractiveFurnishing('sit_throne', throneParts, solidMat);
+    this.activityProps.addInteractive('sit_throne', this.throneCrownMesh);
 
     // 2. 🪞 GIANT GOLDEN VANITY MIRROR & DRESSING TABLE at (-13.5, -5.5), angled toward hall center
     const vx = INTERIOR_SPOTS.vanity.x;
     const vz = INTERIOR_SPOTS.vanity.z;
     const vYaw = 0.42;
-    parts.push(
-      // Ornate dressing table + legs + tufted velvet stool
-      bakePart(new BoxGeometry(5.6, 0.45, 2.4), pal.trimGoldHex, 0xffffff, vx, 2.1, vz, 0, vYaw, 0),
-      bakePart(
-        new CylinderGeometry(1.9, 2.1, 1.9, 12),
-        pal.wallLowerHex,
-        pal.wallUpperHex,
-        vx,
-        0.95,
-        vz,
-        0,
-        vYaw,
-        0,
-      ),
-      bakePart(
-        new CylinderGeometry(0.95, 0.85, 1.15, 14),
-        pal.carpetHex,
-        pal.carpetBorderHex,
-        vx + 1.4,
-        0.58,
-        vz + 1.8,
-      ),
-      // Tall 7.8u Arched Golden Mirror Frame
-      bakePart(
-        new BoxGeometry(4.4, 6.2, 0.38),
-        pal.trimGoldHex,
-        0xfff5c0,
-        vx - 0.5,
-        5.3,
-        vz - 0.8,
-        0,
-        vYaw,
-        0,
-      ),
-      bakePart(
-        new TorusGeometry(2.1, 0.28, 8, 24, Math.PI),
-        pal.trimGoldHex,
-        0xffffff,
-        vx - 0.5,
-        8.2,
-        vz - 0.8,
-        0,
-        vYaw,
-        0,
-      ),
-      // Perfume bottles, golden lipsticks & open jewel box on tabletop!
-      bakePart(
-        new CylinderGeometry(0.28, 0.36, 0.75, 10),
-        0xff69b4,
-        0xffffff,
-        vx - 1.2,
-        2.7,
-        vz + 0.1,
-      ),
-      bakePart(
-        new CylinderGeometry(0.16, 0.16, 0.58, 8),
-        0xffd700,
-        0xff2a55,
-        vx - 0.4,
-        2.6,
-        vz + 0.3,
-      ),
-      bakePart(
-        new BoxGeometry(0.85, 0.42, 0.65),
-        0x9d4edd,
-        0xffd700,
-        vx + 0.8,
-        2.52,
-        vz - 0.1,
-        0,
-        vYaw,
-        0,
-      ),
+    this.addInteractiveFurnishing(
+      'makeup',
+      [
+        // Ornate dressing table + legs + tufted velvet stool
+        bakePart(
+          new BoxGeometry(5.6, 0.45, 2.4),
+          pal.trimGoldHex,
+          0xffffff,
+          vx,
+          2.1,
+          vz,
+          0,
+          vYaw,
+          0,
+        ),
+        bakePart(
+          new CylinderGeometry(1.9, 2.1, 1.9, 12),
+          pal.wallLowerHex,
+          pal.wallUpperHex,
+          vx,
+          0.95,
+          vz,
+          0,
+          vYaw,
+          0,
+        ),
+        bakePart(
+          new CylinderGeometry(0.95, 0.85, 1.15, 14),
+          pal.carpetHex,
+          pal.carpetBorderHex,
+          vx + 1.4,
+          0.58,
+          vz + 1.8,
+        ),
+        // Tall 7.8u Arched Golden Mirror Frame
+        bakePart(
+          new BoxGeometry(4.4, 6.2, 0.38),
+          pal.trimGoldHex,
+          0xfff5c0,
+          vx - 0.5,
+          5.3,
+          vz - 0.8,
+          0,
+          vYaw,
+          0,
+        ),
+        bakePart(
+          new TorusGeometry(2.1, 0.28, 8, 24, Math.PI),
+          pal.trimGoldHex,
+          0xffffff,
+          vx - 0.5,
+          8.2,
+          vz - 0.8,
+          0,
+          vYaw,
+          0,
+        ),
+        // Perfume bottles, golden lipsticks & open jewel box on tabletop!
+        bakePart(
+          new CylinderGeometry(0.28, 0.36, 0.75, 10),
+          0xff69b4,
+          0xffffff,
+          vx - 1.2,
+          2.7,
+          vz + 0.1,
+        ),
+        bakePart(
+          new CylinderGeometry(0.16, 0.16, 0.58, 8),
+          0xffd700,
+          0xff2a55,
+          vx - 0.4,
+          2.6,
+          vz + 0.3,
+        ),
+        bakePart(
+          new BoxGeometry(0.85, 0.42, 0.65),
+          0x9d4edd,
+          0xffd700,
+          vx + 0.8,
+          2.52,
+          vz - 0.1,
+          0,
+          vYaw,
+          0,
+        ),
+      ],
+      solidMat,
     );
     // Shimmering mirror glass plane
-    glowParts.push(
-      bakePart(
-        new PlaneGeometry(3.7, 5.6),
-        0xb8f4ff,
-        0xffffff,
-        vx - 0.35,
-        5.3,
-        vz - 0.58,
-        0,
-        vYaw,
-        0,
-      ),
+    this.addInteractiveFurnishing(
+      'makeup',
+      [
+        bakePart(
+          new PlaneGeometry(3.7, 5.6),
+          0xb8f4ff,
+          0xffffff,
+          vx - 0.35,
+          5.3,
+          vz - 0.58,
+          0,
+          vYaw,
+          0,
+        ),
+      ],
+      glowMat,
     );
 
     // 3. 🍰 ROYAL BANQUET TABLE at (+13.5, -5.5) with 3-tier frosted cakes, goblets & candelabras!
     const bx = INTERIOR_SPOTS.banquet.x;
     const bz = INTERIOR_SPOTS.banquet.z;
-    parts.push(
+    const banquetParts = [
       // Silk-draped banquet table (4.2 × 8.8) + 4 high-back royal dining chairs
       bakePart(new BoxGeometry(4.2, 1.85, 8.8), pal.wallLowerHex, pal.wallUpperHex, bx, 0.92, bz),
       bakePart(new BoxGeometry(4.5, 0.32, 9.1), pal.carpetHex, pal.trimGoldHex, bx, 1.92, bz),
@@ -1000,13 +1123,13 @@ export class CastleInterior3DView {
         2.55,
         bz + 1.4,
       ),
-    );
+    ];
     glowParts.push(
       bakePart(new OctahedronGeometry(0.28, 0), 0xffe066, 0xffffff, bx - 0.9, 3.2, bz - 1.4),
       bakePart(new OctahedronGeometry(0.28, 0), 0xffe066, 0xffffff, bx + 0.9, 3.2, bz + 1.4),
     );
     for (const czOff of [-2.2, 2.2]) {
-      parts.push(
+      banquetParts.push(
         bakePart(
           new BoxGeometry(1.1, 2.6, 1.1),
           pal.trimGoldHex,
@@ -1025,53 +1148,7 @@ export class CastleInterior3DView {
         ),
       );
     }
-
-    // 4. 🎵 GRAND GOLDEN HARP (-14, +7.5) & OVERFLOWING TREASURE CHESTS (+14, +7.5)
-    parts.push(
-      bakePart(new CylinderGeometry(1.3, 1.5, 0.45, 12), pal.trimGoldHex, 0xffffff, -14, 0.22, 7.5),
-      bakePart(new CylinderGeometry(0.22, 0.3, 5.4, 8), 0xffd700, 0xfff6c4, -14.8, 2.9, 7.5),
-      bakePart(
-        new TorusGeometry(2.2, 0.22, 8, 24, Math.PI * 0.85),
-        0xffb703,
-        0xfff5bd,
-        -13.4,
-        3.4,
-        7.5,
-        0,
-        0,
-        Math.PI * 0.6,
-      ),
-      // Treasure Chests (+14, +7.5) overflowing with gold & gems!
-      bakePart(new BoxGeometry(2.8, 1.45, 1.9), 0x7c4722, 0xffd700, 14, 0.72, 7.5, 0, -0.35, 0),
-      bakePart(
-        new CylinderGeometry(0.95, 0.95, 2.8, 10, 1, false, 0, Math.PI),
-        0x9c5a2b,
-        0xffe066,
-        14.1,
-        1.65,
-        7.1,
-        0,
-        -0.35,
-        Math.PI / 2,
-      ),
-      bakePart(new BoxGeometry(1.9, 1.05, 1.35), 0x6b3d1e, 0xffd700, 11.8, 0.52, 8.8, 0, 0.4, 0),
-    );
-    glowParts.push(
-      bakePart(
-        new SphereGeometry(0.95, 12, 8),
-        0xffd700,
-        0x7ef8ff,
-        14,
-        1.45,
-        7.6,
-        0,
-        0,
-        0,
-        1.25,
-        0.55,
-        0.85,
-      ),
-    );
+    this.addInteractiveFurnishing('eat_cake', banquetParts, solidMat);
 
     // 5. 🚪 CUTAWAY SHIMMERING EXIT PORTAL THRESHOLD at (0, +21.5)
     // Open-top twin crystal portal lanterns (x = ±4.8) + glowing starlight floor portal pad
@@ -1127,6 +1204,16 @@ export class CastleInterior3DView {
     this.exitPortalMesh = new Mesh(portalGeo, this.exitPortalMat);
     this.exitPortalMesh.position.set(ex, 0.06, ez);
     this.root.add(this.exitPortalMesh);
+  }
+
+  private addInteractiveFurnishing(
+    kind: CastleInteractionKind,
+    parts: BufferGeometry[],
+    material: Material,
+  ): void {
+    const geometry = mergeParts(parts);
+    this.geometries.push(geometry);
+    this.activityProps.addInteractive(kind, new Mesh(geometry, material));
   }
 
   private populateThemeCenterpieces(
@@ -1418,7 +1505,283 @@ export class CastleInterior3DView {
           phase: i / 12,
         });
       }
+    } else if (kind === 'fairy') {
+      this.populateFairyGarden(parts, glowParts, glowMat);
+      const { x: tx } = FAIRY_FOUNTAIN;
+
+      // 14 Drifting Rainbow Pixie Motes rising around the hall
+      const pixieMoteGeo = bakePart(new OctahedronGeometry(0.22, 0), 0xff9cf5, 0xffe875);
+      this.geometries.push(pixieMoteGeo);
+      for (let i = 0; i < 14; i++) {
+        const m = new Mesh(pixieMoteGeo, glowMat);
+        this.root.add(m);
+        this.driftMotes.push({
+          mesh: m,
+          centerX: tx + (rng.next() - 0.5) * 18,
+          centerZ: -4 + (rng.next() - 0.5) * 20,
+          radius: 1.4 + rng.next() * 3.2,
+          minY: 0.9,
+          spanY: 7.8,
+          speed: 0.14 + rng.next() * 0.09,
+          phase: i / 14,
+        });
+      }
     }
+  }
+
+  private populateFairyGarden(
+    parts: BufferGeometry[],
+    glowParts: BufferGeometry[],
+    glowMat: Material,
+  ): void {
+    const { x, z } = FAIRY_FOUNTAIN;
+    const rainbow = [0xeb5c92, 0xec8d64, 0xefc068, 0x7acba2, 0x6fc8e2, 0xaa8ae4];
+    parts.push(
+      bakePart(new CylinderGeometry(3.06, 3.4, 0.47, 32), 0xb885b9, 0xf2b9d1, x, 0.24, z),
+      bakePart(new CircleGeometry(2.88, 32), 0x286986, 0x5cbabb, x, 0.49, z, -Math.PI / 2),
+      bakePart(new TorusGeometry(2.98, 0.15, 8, 36), 0xab6985, 0xffce83, x, 0.52, z, Math.PI / 2),
+      bakePart(new CylinderGeometry(0.35, 0.72, 4.8, 11), 0x85445d, 0xd28c69, x, 2.78, z),
+    );
+    for (let i = 0; i < rainbow.length; i++) {
+      const color = rainbow[i]!;
+      parts.push(
+        bakePart(
+          new TorusGeometry(2.2 + i * 0.095, 0.034, 6, 26, Math.PI),
+          color,
+          color,
+          x,
+          0.62,
+          z - 1.27,
+        ),
+      );
+    }
+    for (let i = 0; i < 3; i++) {
+      parts.push(
+        bakePart(
+          new TorusGeometry(1.3 + i * 0.53, 0.026, 5, 28),
+          0x78dfce,
+          0xb7eddb,
+          x,
+          0.51,
+          z,
+          Math.PI / 2,
+        ),
+      );
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8 + 0.13;
+      const reach = 1.65 + (i % 3) * 0.39;
+      const branchX = Math.cos(a) * reach;
+      const branchZ = Math.sin(a) * reach;
+      const branchY = 4.9 + Math.sin(i * 1.8) * 0.81;
+      const dir = new Vector3(branchX, branchY - 3.35, branchZ);
+      const stem = new CylinderGeometry(0.11, 0.23, dir.length(), 7);
+      stem.applyQuaternion(
+        new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), dir.normalize()),
+      );
+      parts.push(
+        bakePart(stem, 0x964f71, 0xe4a388, x + branchX / 2, (3.35 + branchY) / 2, z + branchZ / 2),
+      );
+      for (let j = 0; j < 5; j++) {
+        const b = (Math.PI * 2 * j) / 5 + a * 0.33;
+        const px = x + branchX + Math.cos(b) * 0.58;
+        const pz = z + branchZ + Math.sin(b) * 0.58;
+        const py = branchY + 0.3 + Math.sin(j * 2.1) * 0.36;
+        parts.push(
+          bakePart(
+            new SphereGeometry(0.86, 9, 7),
+            i % 3 === 0 ? 0xb75ab6 : 0xc94d88,
+            i % 3 === 0 ? 0xe1b7ec : 0xfba9bc,
+            px,
+            py,
+            pz,
+            0,
+            b,
+            Math.sin(b) * 0.48,
+            1,
+            0.76,
+            0.88,
+          ),
+        );
+        glowParts.push(
+          bakePart(new OctahedronGeometry(0.12), 0xf7b589, 0xffdab2, px, py - 0.4, pz),
+        );
+      }
+    }
+    parts.push(
+      bakePart(
+        new SphereGeometry(1.24, 11, 8),
+        0xbe65ac,
+        0xffd0cb,
+        x,
+        5.69,
+        z,
+        0,
+        0,
+        0,
+        1.4,
+        0.99,
+        1.3,
+      ),
+    );
+    const crownGeometry = bakePart(
+      new OctahedronGeometry(0.51),
+      0xe9a45d,
+      0xffdb9d,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.82,
+      1.65,
+      0.82,
+    );
+    const crown = new Mesh(crownGeometry, glowMat);
+    crown.position.set(x, 7.38, z);
+    this.root.add(crown);
+    this.geometries.push(crownGeometry);
+    this.spinCenterpieces.push(crown);
+
+    // A shallow spring with rainbow mineral bands borders the path to the fitting room.
+    const spring = new QuadraticBezierCurve3(
+      new Vector3(-13.5, 0, 7.5),
+      new Vector3(-11.3, 0, 10.0),
+      new Vector3(-8.5, 0, 8.8),
+    );
+    parts.push(
+      bakePart(
+        new TubeGeometry(spring, 18, 0.83, 12, false).scale(1, 0.2, 1),
+        0x503078,
+        0x4cb4bc,
+        0,
+        0.17,
+        0,
+      ),
+    );
+    for (let i = 0; i < rainbow.length; i++) {
+      const side = (i - 2.5) * 0.17;
+      const band = new QuadraticBezierCurve3(
+        new Vector3(-13.32, 0.0, 7.62 + side),
+        new Vector3(-11.28, 0.0, 9.93 + side),
+        new Vector3(-8.7, 0.0, 8.83 + side),
+      );
+      parts.push(
+        bakePart(
+          new TubeGeometry(band, 16, 0.031, 5, false),
+          rainbow[i]!,
+          rainbow[i]!,
+          0,
+          0.337,
+          0,
+        ),
+      );
+    }
+
+    const gardens = [
+      [-5.65, 14.7, 1.23],
+      [5.55, 13.55, 1.37],
+      [-7.3, 11.9, 1.18],
+      [-7.45, 3.39, 1.01],
+      [-12.1, 7.86, 0.74],
+      [-8.75, 9.48, 0.81],
+      [-14.9, 0.34, 0.83],
+      [-15.11, 5.6, 0.8],
+    ] as const;
+    const petalColors = [0xdd577e, 0xa875dc, 0xf5a257, 0x64bbba];
+    const leafColor = 0x4b8368;
+    for (let i = 0; i < gardens.length; i++) {
+      const [gx, gz, size] = gardens[i]!;
+      parts.push(
+        bakePart(
+          new CylinderGeometry(size, size * 1.13, 0.24, 16),
+          0x875d87,
+          0x9ec48c,
+          gx,
+          0.13,
+          gz,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0.76,
+        ),
+      );
+      for (let j = 0; j < 5; j++) {
+        const angle = (Math.PI * 2 * j) / 5 + i * 0.89;
+        const fx = gx + Math.cos(angle) * size * 0.57;
+        const fz = gz + Math.sin(angle) * size * 0.42;
+        const height = 0.57 + (0.39 + Math.sin(angle * 3.14) * 0.28) * size;
+        const petals = petalColors[(i + j) % petalColors.length]!;
+        parts.push(
+          bakePart(
+            new CylinderGeometry(0.034, 0.045, height, 6),
+            leafColor,
+            0x7fc6a3,
+            fx,
+            height / 2 + 0.2,
+            fz,
+          ),
+          bakePart(
+            new SphereGeometry(0.23, 7, 5),
+            0x47765d,
+            0x84c889,
+            fx + 0.095,
+            height * 0.66 + 0.2,
+            fz,
+            0,
+            angle,
+            -0.68,
+            0.44,
+            0.98,
+            0.36,
+          ),
+        );
+        for (let p = 0; p < 5; p++) {
+          const a = (Math.PI * 2 * p) / 5 + angle;
+          parts.push(
+            bakePart(
+              new SphereGeometry(0.19, 7, 5),
+              petals,
+              0xffccd7,
+              fx + Math.cos(a) * 0.14,
+              height + 0.23,
+              fz + Math.sin(a) * 0.14,
+              0,
+              -a,
+              0.27,
+              1.08,
+              0.43,
+              0.57,
+            ),
+          );
+        }
+        parts.push(
+          bakePart(new SphereGeometry(0.1, 7, 5), 0xd5965a, 0xffd789, fx, height + 0.29, fz),
+        );
+      }
+    }
+
+    const dropGeometry = bakePart(
+      new SphereGeometry(0.07, 7, 5),
+      0x61bcc8,
+      0xb4eee8,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1.55,
+      1,
+    );
+    this.geometries.push(dropGeometry);
+    this.fairyWaterDrops = new InstancedMesh(dropGeometry, glowMat, FAIRY_WATER_DROPS);
+    this.fairyWaterDrops.frustumCulled = false;
+    this.root.add(this.fairyWaterDrops);
   }
 
   private buildChandeliers(pal: PalacePalette, solidMat: Material, glowMat: Material): void {

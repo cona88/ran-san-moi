@@ -12,6 +12,7 @@ import {
   INTERIOR_SPOTS,
   INTERIOR_WALK_SPEED,
   reduce,
+  SIGNATURE_PALACE_KINDS,
   SIGNATURE_PALACE_SHELTER_IDS,
   type GameState,
   type ShelterKind,
@@ -34,9 +35,10 @@ function startPlaying(opts?: Parameters<typeof createInitialState>[0]): GameStat
 }
 
 describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInterior.ts)', () => {
-  it('defines all 7 luxury CastleRoyalSets, unique SignatureWeapons, and valid INTERIOR_SPOTS', () => {
+  it('defines all 8 luxury CastleRoyalSets, unique SignatureWeapons, and valid INTERIOR_SPOTS', () => {
     const kinds: readonly ShelterKind[] = [
       'castle',
+      'fairy',
       'mermaid',
       'candy',
       'blossom',
@@ -44,6 +46,7 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
       'starlight',
       'mushroom',
     ];
+    expect(SIGNATURE_PALACE_KINDS).toEqual(kinds);
     const weaponKinds = new Set<string>();
     for (const k of kinds) {
       const set = CASTLE_ROYAL_SETS[k];
@@ -55,7 +58,8 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
       expect(set.weaponNameVi.length).toBeGreaterThan(4);
       weaponKinds.add(set.weaponKind);
     }
-    expect(weaponKinds.size).toBe(7);
+    expect(weaponKinds.size).toBe(8);
+    expect(CASTLE_ROYAL_SETS.fairy.weaponKind).toBe('fairy_queen_wand');
 
     for (const spot of Object.values(INTERIOR_SPOTS)) {
       expect(Math.abs(spot.x)).toBeLessThanOrEqual(INTERIOR_BOUNDS.halfW);
@@ -384,21 +388,44 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
     expect(s.wardrobe.visitedInteriorIds).toEqual(['shelter-castle-center', 'shelter-candy-ne']);
   });
 
-  it('cycles smoothly across all 7 distinct signature palaces via getAdjacentSignatureShelterId', () => {
-    expect(SIGNATURE_PALACE_SHELTER_IDS).toHaveLength(7);
+  it('cycles smoothly across all 8 distinct signature palaces via getAdjacentSignatureShelterId', () => {
+    expect(SIGNATURE_PALACE_SHELTER_IDS).toHaveLength(8);
+    expect(SIGNATURE_PALACE_SHELTER_IDS[1]).toBe('shelter-fairy-palace');
     const seenKinds: ShelterKind[] = [];
     let curKind: ShelterKind = 'castle';
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 8; i++) {
       const nextId = getAdjacentSignatureShelterId(DEFAULT_SHELTERS, curKind, 1);
       expect(nextId).not.toBeNull();
       const target = DEFAULT_SHELTERS.find((s) => s.id === nextId)!;
       seenKinds.push(target.kind);
       curKind = target.kind;
     }
-    expect(new Set(seenKinds).size).toBe(7);
+    expect(new Set(seenKinds).size).toBe(8);
     expect(curKind).toBe('castle');
     expect(getAdjacentSignatureShelterId(DEFAULT_SHELTERS, 'castle', -1)).toBe(
       'shelter-mushroom-north',
     );
+  });
+
+  it('enters shelter-fairy-palace, equips the Fairy Queen Royal Set, and exits into fairy_realm', () => {
+    let s = startPlaying();
+    s = reduce(s, { type: 'enter_castle', shelterId: 'shelter-fairy-palace' });
+    expect(s.castleInterior?.shelterId).toBe('shelter-fairy-palace');
+    expect(s.castleInterior?.shelterKind).toBe('fairy');
+    expect(s.wardrobe.unlockedKinds).toContain('fairy');
+
+    s = reduce(s, { type: 'equip_castle_item', slot: 'outfit', kind: 'fairy' });
+    s = reduce(s, { type: 'equip_castle_item', slot: 'makeup', kind: 'fairy' });
+    s = reduce(s, { type: 'equip_castle_item', slot: 'weapon', kind: 'fairy' });
+    expect(s.wardrobe.equippedOutfit).toBe('fairy');
+    expect(s.wardrobe.equippedMakeup).toBe('fairy');
+    expect(s.wardrobe.equippedWeapon).toBe('fairy');
+
+    s = reduce(s, { type: 'exit_castle' });
+    expect(s.castleInterior).toBeNull();
+    expect(s.inShelter).toBe(true);
+    expect(s.currentShelterId).toBe('shelter-fairy-palace');
+    s = reduce(s, { type: 'tick' });
+    expect(s.currentRegionId).toBe('fairy_realm');
   });
 });

@@ -127,6 +127,15 @@ export const DEFAULT_SHELTERS: readonly ShelterHouse[] = [
     nameVi: '⭐ Cung Điện Tinh Tú Ánh Sao',
     colorHex: 0xb388ff,
   },
+  {
+    id: 'shelter-fairy-palace',
+    kind: 'fairy',
+    x: 205,
+    z: 205,
+    radius: 18,
+    nameVi: '🧚‍♀️ Lâu Đài Nữ Hoàng Tiên',
+    colorHex: 0xff9cf5,
+  },
 ];
 
 /** Create a fresh copy of the default sanctuary shelter houses. */

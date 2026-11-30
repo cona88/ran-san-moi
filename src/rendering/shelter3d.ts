@@ -10,6 +10,7 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   OctahedronGeometry,
+  PlaneGeometry,
   RingGeometry,
   SphereGeometry,
   TorusGeometry,
@@ -1214,9 +1215,7 @@ function createCastleHouse(shelter: ShelterHouse): Group {
     roughness: 0.1,
     side: DoubleSide,
   });
-  const gateLight = markGlowDecor(
-    new Mesh(new CircleGeometry(1.4, 20, 0, Math.PI), gatePortalMat),
-  );
+  const gateLight = markGlowDecor(new Mesh(new CircleGeometry(1.4, 20, 0, Math.PI), gatePortalMat));
   gateLight.position.set(0, 2.7, 0.22);
   gateGroup.add(gateLight);
   addArchFloralWreath(gateGroup, 1.98, 2.7, 0.3, 0xff66a3, 0xc896ff, 9);
@@ -2722,6 +2721,299 @@ export function createStarlightPalace(shelter: ShelterHouse): Group {
 }
 
 /**
+ * Builds "Lâu Đài Nữ Hoàng Tiên" (Fairy Queen Palace) — the grandest ~52u crystal-blossom
+ * palace in the kingdom: stepped rose-quartz citadel, 6 slender pastel fairy towers with
+ * rose-gold cones & fluttering silk pennants, 6 arched crystal-gold flying buttresses,
+ * soaring ~48u prismatic central crystal spire, hovering rotating Crown of Light & rainbow
+ * halos at ~51.5u, twinkling fairy-light garlands, and an enchanted blossom gateway!
+ */
+function createFairyQueenPalace(shelter: ShelterHouse): Group {
+  const house = new Group();
+  house.name = 'shelterHouse_fairy';
+
+  const pearlWallMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xfff2fa,
+      emissive: 0xff85d8,
+      emissiveIntensity: 0.12,
+      roughness: 0.34,
+      metalness: 0.16,
+    }),
+    'marble',
+    { bumpScale: 0.08, envMapIntensity: 1.25 },
+  );
+  const roseGoldMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xffcf80,
+      emissive: 0xff9a5a,
+      emissiveIntensity: 0.34,
+      roughness: 0.18,
+      metalness: 0.88,
+    }),
+    'agedMetal',
+    { bumpScale: 0.05, envMapIntensity: 1.42 },
+  );
+  const crystalSpireMat = pbrMat(
+    new MeshStandardMaterial({
+      color: 0xffc6f6,
+      emissive: 0xd875ff,
+      emissiveIntensity: 0.42,
+      roughness: 0.12,
+      metalness: 0.38,
+      transparent: true,
+      opacity: 0.94,
+    }),
+    'roofSlate',
+    { bumpScale: 0.1, envMapIntensity: 1.5 },
+  );
+
+  // 1. Stepped Rose-Quartz Octagonal Citadel Plinth & Tiered Grand Keep (y = 0 .. 22u)
+  const baseTierA = new Mesh(boxUv(new CylinderGeometry(10.8, 11.8, 2.4, 12), 4.0), pearlWallMat);
+  baseTierA.position.y = 1.2;
+  const baseTrimA = new Mesh(boxUv(new TorusGeometry(11.0, 0.24, 8, 36), 3.0), roseGoldMat);
+  baseTrimA.rotation.x = Math.PI / 2;
+  baseTrimA.position.y = 2.4;
+
+  const keepLower = new Mesh(boxUv(new CylinderGeometry(7.2, 8.2, 9.5, 12), 3.6), pearlWallMat);
+  keepLower.position.y = 7.1;
+  const keepBalcony = new Mesh(boxUv(new CylinderGeometry(7.9, 7.4, 0.9, 12), 3.2), roseGoldMat);
+  keepBalcony.position.y = 12.1;
+
+  const keepUpper = new Mesh(boxUv(new CylinderGeometry(4.8, 6.2, 10.5, 12), 3.2), pearlWallMat);
+  keepUpper.position.y = 17.5;
+  const keepCrownTrim = new Mesh(boxUv(new TorusGeometry(5.1, 0.22, 8, 32), 2.5), roseGoldMat);
+  keepCrownTrim.rotation.x = Math.PI / 2;
+  keepCrownTrim.position.y = 22.8;
+  house.add(baseTierA, baseTrimA, keepLower, keepBalcony, keepUpper, keepCrownTrim);
+
+  // Luminous arched rose-stained-glass windows around the grand keep
+  const winGeo = new PlaneGeometry(1.15, 2.8);
+  const winMat = new MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xff9cf5,
+    emissiveIntensity: 1.45,
+    roughness: 0.1,
+    side: DoubleSide,
+  });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const w = markGlowDecor(new Mesh(winGeo, winMat));
+    w.position.set(Math.cos(a) * 7.75, 7.6, Math.sin(a) * 7.75);
+    w.rotation.y = -a + Math.PI / 2;
+    house.add(w);
+  }
+
+  // 2. Central Prismatic Crystal Spire soaring to y = 48.5u!
+  const midSpire = new Mesh(boxUv(new CylinderGeometry(2.6, 4.4, 11.0, 8), 2.8), crystalSpireMat);
+  midSpire.position.y = 28.2;
+  const upperSpire = new Mesh(boxUv(new ConeGeometry(2.85, 16.5, 8), 2.5), crystalSpireMat);
+  upperSpire.position.y = 41.8;
+  house.add(midSpire, upperSpire);
+
+  // Hovering Crown of Light (~50.5..53.5u) + Twin Counter-Rotating Rainbow Halos!
+  const lightCrownGroup = new Group();
+  lightCrownGroup.position.set(0, 50.8, 0);
+  lightCrownGroup.name = 'fairyLightCrown';
+  const crownBand = markGlowDecor(
+    new Mesh(
+      new TorusGeometry(2.35, 0.16, 8, 28),
+      new MeshStandardMaterial({
+        color: 0xfff5cc,
+        emissive: 0xffd54f,
+        emissiveIntensity: 1.55,
+        roughness: 0.1,
+      }),
+    ),
+  );
+  crownBand.rotation.x = Math.PI / 2;
+  lightCrownGroup.add(crownBand);
+  const crownSpikeGeo = new ConeGeometry(0.28, 1.45, 5);
+  const spikeColors = [0xff7ac8, 0xffe066, 0x64f5ff, 0xd888ff] as const;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const sp = markGlowDecor(
+      new Mesh(
+        crownSpikeGeo,
+        new MeshStandardMaterial({
+          color: 0xffffff,
+          emissive: spikeColors[i % spikeColors.length]!,
+          emissiveIntensity: 1.6,
+          roughness: 0.08,
+        }),
+      ),
+    );
+    sp.position.set(Math.cos(a) * 2.35, 0.78, Math.sin(a) * 2.35);
+    lightCrownGroup.add(sp);
+  }
+  house.add(lightCrownGroup);
+
+  const haloA = markGlowDecor(
+    new Mesh(
+      new TorusGeometry(3.85, 0.09, 6, 36),
+      new MeshBasicMaterial({ color: 0xff9cf5, transparent: true, opacity: 0.85 }),
+    ),
+  );
+  haloA.position.y = 46.5;
+  haloA.rotation.x = Math.PI * 0.34;
+  haloA.name = 'fairyHaloA';
+
+  const haloB = markGlowDecor(
+    new Mesh(
+      new TorusGeometry(3.2, 0.08, 6, 36),
+      new MeshBasicMaterial({ color: 0x7ef8ff, transparent: true, opacity: 0.85 }),
+    ),
+  );
+  haloB.position.y = 47.4;
+  haloB.rotation.x = -Math.PI * 0.34;
+  haloB.name = 'fairyHaloB';
+
+  const fairyApexMat = registerCastleTwinkle(
+    house,
+    new MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xff9cf5,
+      emissiveIntensity: 1.75,
+      roughness: 0.06,
+      metalness: 0.35,
+    }),
+    1.75,
+    0.32,
+    2.8,
+    0.1,
+  );
+  const fairyApex = markGlowDecor(new Mesh(new OctahedronGeometry(1.55, 0), fairyApexMat));
+  fairyApex.position.y = 53.2;
+  fairyApex.name = 'fairyApex';
+  house.add(haloA, haloB, fairyApex);
+
+  // 3. Six Slender Pastel Towers with Rose-Gold Cones, Silk Pennants & Flying Buttresses!
+  const towerPastels = [0xffb8e6, 0xdcc2ff, 0xb8f8ff, 0xc2fce0, 0xffeab8, 0xffd2c2] as const;
+  const flagGeo = new PlaneGeometry(1.35, 0.55);
+  flagGeo.translate(0.68, 0, 0);
+  const buttressGeo = boxUv(new TorusGeometry(4.2, 0.22, 8, 20, Math.PI * 0.58), 2.2);
+
+  const cordGeo = new CylinderGeometry(0.024, 0.024, 1, 5);
+  const bulbGeo = new OctahedronGeometry(0.16, 0);
+  const bulbMats = createCastleBulbMats(house, [0xff9cf5, 0xffe47a, 0x7ef8ff, 0xd8a8ff], 1.62, 0.3);
+
+  const towerCoords: { x: number; z: number; topY: number }[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const tr = 9.8;
+    const tx = Math.cos(a) * tr;
+    const tz = Math.sin(a) * tr;
+    const th = 19.5 + (i % 2) * 3.8;
+    const coneH = 7.4;
+
+    const tMat = pbrMat(
+      new MeshStandardMaterial({
+        color: towerPastels[i]!,
+        emissive: towerPastels[i]!,
+        emissiveIntensity: 0.14,
+        roughness: 0.34,
+        metalness: 0.12,
+      }),
+      'marble',
+      { bumpScale: 0.08, envMapIntensity: 1.2 },
+    );
+    const shaft = new Mesh(boxUv(new CylinderGeometry(1.32, 1.68, th, 12), 2.8), tMat);
+    shaft.position.set(tx, th * 0.5 + 1.2, tz);
+    const collar = new Mesh(boxUv(new TorusGeometry(1.52, 0.16, 6, 20), 2.0), roseGoldMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(tx, th + 1.2, tz);
+    const roofCone = new Mesh(boxUv(new ConeGeometry(1.85, coneH, 12), 2.2), roseGoldMat);
+    roofCone.position.set(tx, th + 1.2 + coneH * 0.5, tz);
+
+    const tipY = th + 1.2 + coneH;
+    const finial = markGlowDecor(
+      new Mesh(new OctahedronGeometry(0.36, 0), new MeshBasicMaterial({ color: 0xfff5cc })),
+    );
+    finial.position.set(tx, tipY + 0.32, tz);
+
+    const flagPivot = new Group();
+    flagPivot.position.set(tx, tipY + 0.1, tz);
+    flagPivot.name = `fairyFlag_${i}`;
+    const flagMesh = new Mesh(
+      flagGeo,
+      new MeshStandardMaterial({
+        color: towerPastels[i]!,
+        emissive: 0xff80d5,
+        emissiveIntensity: 0.45,
+        side: DoubleSide,
+      }),
+    );
+    flagPivot.add(flagMesh);
+
+    // Arched crystal-gold flying buttress sweeping inward from outer tower to central spire!
+    const buttress = new Mesh(buttressGeo, roseGoldMat);
+    buttress.position.set(tx * 0.64, th * 0.86, tz * 0.64);
+    buttress.rotation.y = -a;
+    buttress.rotation.z = 0.24;
+
+    house.add(shaft, collar, roofCone, finial, flagPivot, buttress);
+    towerCoords.push({ x: tx, z: tz, topY: th + 1.0 });
+  }
+
+  // Drape twinkling fairy-light garlands between adjacent towers & up to the upper keep!
+  for (let i = 0; i < 6; i++) {
+    const cur = towerCoords[i]!;
+    const nxt = towerCoords[(i + 1) % 6]!;
+    addCastleFairyGarland(
+      house,
+      cur.x,
+      cur.topY * 0.68,
+      cur.z,
+      nxt.x,
+      nxt.topY * 0.68,
+      nxt.z,
+      0.85,
+      8,
+      roseGoldMat,
+      bulbMats,
+      bulbGeo,
+      cordGeo,
+    );
+  }
+
+  // 4. Grand Rainbow-Blossom Palace Gateway at +Z (z = +8.2)
+  const gateGroup = new Group();
+  gateGroup.position.set(0, 1.2, 8.2);
+  const gateArch = markGlowDecor(
+    new Mesh(
+      new RingGeometry(1.9, 2.65, 26, 1, 0, Math.PI),
+      new MeshStandardMaterial({
+        color: 0xfff5fc,
+        emissive: 0xff88e8,
+        emissiveIntensity: 1.48,
+        roughness: 0.1,
+        side: DoubleSide,
+      }),
+    ),
+  );
+  gateArch.position.set(0, 2.6, 0.22);
+  const gatePortal = markGlowDecor(
+    new Mesh(
+      new CircleGeometry(1.9, 24, 0, Math.PI),
+      new MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x7ef8ff,
+        emissiveIntensity: 1.42,
+        transparent: true,
+        opacity: 0.94,
+        side: DoubleSide,
+      }),
+    ),
+  );
+  gatePortal.position.set(0, 2.6, 0.2);
+  gateGroup.add(gateArch, gatePortal);
+  addArchFloralWreath(gateGroup, 2.75, 2.6, 0.26, 0xff9cf5, 0xffe066, 11);
+  house.add(gateGroup);
+
+  attachCastlePrecinct(house, shelter);
+  return house;
+}
+
+/**
  * Builds the visual representation of a single Sanctuary Shelter:
  * The house model, the protective translucent dome, ground boundary ring,
  * soothing aura light pillar, sky guidance beacon beam, and floating fairy motes.
@@ -2736,6 +3028,9 @@ export function createShelterVisual(shelter: ShelterHouse): ShelterVisualEntry {
   switch (shelter.kind) {
     case 'castle':
       houseGroup = createCastleHouse(shelter);
+      break;
+    case 'fairy':
+      houseGroup = createFairyQueenPalace(shelter);
       break;
     case 'mushroom':
       houseGroup = createMushroomHouse(shelter);
@@ -3675,6 +3970,27 @@ export class Shelter3DView {
           const crescent = entry.houseGroup.getObjectByName(`moonCrescent_${i}`);
           if (crescent) {
             crescent.rotation.z = Math.sin(elapsed * 2.0 + i) * 0.15;
+          }
+        }
+      } else if (entry.shelter.kind === 'fairy') {
+        const crown = entry.houseGroup.getObjectByName('fairyLightCrown');
+        if (crown) {
+          crown.rotation.y = elapsed * 0.85;
+          crown.position.y = 50.8 + Math.sin(elapsed * 2.1) * 0.35;
+        }
+        const apex = entry.houseGroup.getObjectByName('fairyApex');
+        if (apex) {
+          apex.rotation.y = -elapsed * 1.8;
+          apex.position.y = 53.2 + Math.sin(elapsed * 2.4 + 0.6) * 0.3;
+        }
+        const haloA = entry.houseGroup.getObjectByName('fairyHaloA');
+        const haloB = entry.houseGroup.getObjectByName('fairyHaloB');
+        if (haloA) haloA.rotation.z = elapsed * 0.95;
+        if (haloB) haloB.rotation.z = -elapsed * 1.15;
+        for (let i = 0; i < 6; i++) {
+          const flag = entry.houseGroup.getObjectByName(`fairyFlag_${i}`);
+          if (flag) {
+            flag.rotation.y = Math.sin(elapsed * 4.8 + i * 0.9) * 0.3;
           }
         }
       }

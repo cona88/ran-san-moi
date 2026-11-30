@@ -48,6 +48,8 @@ function formatMatchClock(elapsedTicks: number, config: GameConfig): string {
 
 function shelterRadarInfo(kind: string): { icon: string; shortName: string } {
   switch (kind) {
+    case 'fairy':
+      return { icon: '🧚‍♀️', shortName: 'Lâu Đài Nữ Hoàng Tiên' };
     case 'mermaid':
       return { icon: '🧜‍♀️', shortName: 'Cung Điện Tiên Cá' };
     case 'candy':
@@ -103,6 +105,8 @@ function landmarkShortName(kind: LandmarkKind | string, fallbackNameVi: string):
 
 function formatDiscoveryToast(kind: string, nameVi: string): string {
   switch (kind) {
+    case 'fairy':
+      return '✨ KHÁM PHÁ CUNG ĐIỆN MỚI! 🧚‍♀️ Lâu Đài Nữ Hoàng Tiên! (+150đ) ✨';
     case 'mermaid':
       return '✨ KHÁM PHÁ CUNG ĐIỆN MỚI! 🧜‍♀️ Cung Điện Nàng Tiên Cá! (+150đ) ✨';
     case 'candy':
@@ -1023,6 +1027,10 @@ export class HudBar {
         const currentHouse = (state.shelters ?? []).find((s) => s.id === currentId);
         const k = (currentHouse?.kind as string) ?? '';
         switch (k) {
+          case 'fairy':
+            this.safeShelterText.textContent =
+              '🧚‍♀️ ĐÃ TRÚ ẨN AN TOÀN TRONG CUNG ĐIỆN NỮ HOÀNG TIÊN ✨';
+            break;
           case 'mermaid':
             this.safeShelterText.textContent = '🧜‍♀️ ĐÃ TRÚ ẨN AN TOÀN TRONG CUNG ĐIỆN TIÊN CÁ ✨';
             break;

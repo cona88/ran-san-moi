@@ -532,22 +532,14 @@ export class WorldScenery3DView {
     }
     if (this.mtnSeamMat) {
       this.mtnSeamMat.color.setHex(
-        theme === 'honeycomb_arena'
-          ? 0xdaf8ff
-          : theme === 'candy_island'
-            ? 0xffe6f4
-            : spec.auroraA,
+        theme === 'honeycomb_arena' ? 0xdaf8ff : theme === 'candy_island' ? 0xffe6f4 : spec.auroraA,
       );
       this.mtnSeamMat.opacity =
         theme === 'honeycomb_arena' ? 0.42 : theme === 'candy_island' ? 0.46 : 0.52;
     }
     if (this.mtnMistMat) {
       this.mtnMistMat.color.setHex(
-        theme === 'honeycomb_arena'
-          ? 0xd2f8ff
-          : theme === 'candy_island'
-            ? 0xffe0f2
-            : spec.auroraA,
+        theme === 'honeycomb_arena' ? 0xd2f8ff : theme === 'candy_island' ? 0xffe0f2 : spec.auroraA,
       );
       this.mtnMistMat.opacity =
         theme === 'honeycomb_arena' ? 0.32 : theme === 'candy_island' ? 0.34 : 0.4;
@@ -961,12 +953,16 @@ export class WorldScenery3DView {
       const botZ = innerPos.getZ(botIdx) - dz * 2.4;
 
       // Delicate tapered silky mist-water ribbons (graceful central veil + slender side gossamer)
-      const ribbonSpecs: readonly { latOff: number; wTop: number; wBot: number; topDrop: number }[] =
-        [
-          { latOff: 0, wTop: 0.9, wBot: 2.35, topDrop: 0 },
-          { latOff: -1.7, wTop: 0.42, wBot: 1.05, topDrop: 2.2 },
-          { latOff: 1.7, wTop: 0.42, wBot: 1.05, topDrop: 2.6 },
-        ];
+      const ribbonSpecs: readonly {
+        latOff: number;
+        wTop: number;
+        wBot: number;
+        topDrop: number;
+      }[] = [
+        { latOff: 0, wTop: 0.9, wBot: 2.35, topDrop: 0 },
+        { latOff: -1.7, wTop: 0.42, wBot: 1.05, topDrop: 2.2 },
+        { latOff: 1.7, wTop: 0.42, wBot: 1.05, topDrop: 2.6 },
+      ];
 
       for (let r = 0; r < ribbonSpecs.length; r++) {
         const rs = ribbonSpecs[r]!;
@@ -977,8 +973,7 @@ export class WorldScenery3DView {
           const t = s / steps;
           const omt = 1 - t;
           const cx = omt * omt * topX + 2 * omt * t * midX + t * t * botX + tx * rs.latOff;
-          const cy =
-            omt * omt * (topY - rs.topDrop) + 2 * omt * t * midY + t * t * botY;
+          const cy = omt * omt * (topY - rs.topDrop) + 2 * omt * t * midY + t * t * botY;
           const cz = omt * omt * topZ + 2 * omt * t * midZ + t * t * botZ + tz * rs.latOff;
           const halfW = rs.wTop + (rs.wBot - rs.wTop) * t;
           // Soft silky mist-water gradient: gentle top feather -> luminous silver-aqua mid -> misty dissolve at base
@@ -1222,37 +1217,25 @@ export class WorldScenery3DView {
     );
     // Crisp golden-rose alpenglow snow caps ONLY on true high peaks in daylight/sunset; subtle moonlit rim at night!
     COL_TOP.setHex(
-      isDaylight
-        ? 0xfff0df
-        : isSunset
-          ? 0xffe0d4
-          : isCrystalNight
-            ? 0x5c4294
-            : 0x34548e,
+      isDaylight ? 0xfff0df : isSunset ? 0xffe0d4 : isCrystalNight ? 0x5c4294 : 0x34548e,
     );
     COL_ALPENGLOW.setHex(
-      isDaylight
-        ? 0xffd4b8
-        : isSunset
-          ? 0xffb8ae
-          : isCrystalNight
-            ? 0x48327c
-            : 0x264478,
+      isDaylight ? 0xffd4b8 : isSunset ? 0xffb8ae : isCrystalNight ? 0x48327c : 0x264478,
     );
     // Deep velvety pine-emerald foothills in daylight; midnight indigo/plum foothills at night
     COL_FOOTHILL.setHex(
-      isDaylight
-        ? 0x0e5e40
-        : isSunset
-          ? 0x226258
-          : isCrystalNight
-            ? 0x140b36
-            : 0x081533,
+      isDaylight ? 0x0e5e40 : isSunset ? 0x226258 : isCrystalNight ? 0x140b36 : 0x081533,
     );
 
     // Rich azure/midnight atmospheric veil (zero milky grey wash!)
     COL_ATMO.setHex(
-      isDaylight ? atmoHorizonHex : isSunset ? atmoHorizonHex : isCrystalNight ? 0x1c0f48 : 0x0b183c,
+      isDaylight
+        ? atmoHorizonHex
+        : isSunset
+          ? atmoHorizonHex
+          : isCrystalNight
+            ? 0x1c0f48
+            : 0x0b183c,
     );
     COL_ATMO_MID.setHex(
       isDaylight ? 0x4698e6 : isSunset ? atmoMidHex : isCrystalNight ? 0x140a36 : 0x07122e,
@@ -1481,14 +1464,7 @@ export class WorldScenery3DView {
         1.6,
         -0.4,
       ),
-      bakePart(
-        new CylinderGeometry(0.65, 0.1, 28, 8, 1, true),
-        0xfff2c2,
-        0xffffff,
-        2.2,
-        1.6,
-        -0.4,
-      ),
+      bakePart(new CylinderGeometry(0.65, 0.1, 28, 8, 1, true), 0xfff2c2, 0xffffff, 2.2, 1.6, -0.4),
     ];
     const waterfallGeo = mergeParts(wfParts);
 
@@ -1528,14 +1504,78 @@ export class WorldScenery3DView {
       roofHex: number;
       blossomHex: number;
     }[] = [
-      { angle: -Math.PI * 0.62, r: 295, y: 70, scale: 1.04, goldFall: false, roofHex: 0xff8ec4, blossomHex: 0xffa8d8 },
-      { angle: -Math.PI * 0.36, r: 305, y: 78, scale: 1.08, goldFall: true, roofHex: 0x62cbff, blossomHex: 0xffd970 },
-      { angle: -Math.PI * 0.84, r: 325, y: 86, scale: 0.98, goldFall: false, roofHex: 0xc296ff, blossomHex: 0xffb6e2 },
-      { angle: -Math.PI * 0.14, r: 320, y: 74, scale: 0.94, goldFall: true, roofHex: 0xffb370, blossomHex: 0xffe07d },
-      { angle: Math.PI * 0.16, r: 335, y: 90, scale: 1.02, goldFall: false, roofHex: 0x72e2ff, blossomHex: 0xffa2d4 },
-      { angle: Math.PI * 0.38, r: 290, y: 68, scale: 0.9, goldFall: true, roofHex: 0xff8ec8, blossomHex: 0xffd46e },
-      { angle: Math.PI * 0.66, r: 330, y: 88, scale: 1.0, goldFall: false, roofHex: 0xa69cff, blossomHex: 0xffbae4 },
-      { angle: Math.PI * 0.88, r: 300, y: 76, scale: 0.92, goldFall: true, roofHex: 0x5ee0d4, blossomHex: 0xffe488 },
+      {
+        angle: -Math.PI * 0.62,
+        r: 295,
+        y: 70,
+        scale: 1.04,
+        goldFall: false,
+        roofHex: 0xff8ec4,
+        blossomHex: 0xffa8d8,
+      },
+      {
+        angle: -Math.PI * 0.36,
+        r: 305,
+        y: 78,
+        scale: 1.08,
+        goldFall: true,
+        roofHex: 0x62cbff,
+        blossomHex: 0xffd970,
+      },
+      {
+        angle: -Math.PI * 0.84,
+        r: 325,
+        y: 86,
+        scale: 0.98,
+        goldFall: false,
+        roofHex: 0xc296ff,
+        blossomHex: 0xffb6e2,
+      },
+      {
+        angle: -Math.PI * 0.14,
+        r: 320,
+        y: 74,
+        scale: 0.94,
+        goldFall: true,
+        roofHex: 0xffb370,
+        blossomHex: 0xffe07d,
+      },
+      {
+        angle: Math.PI * 0.16,
+        r: 335,
+        y: 90,
+        scale: 1.02,
+        goldFall: false,
+        roofHex: 0x72e2ff,
+        blossomHex: 0xffa2d4,
+      },
+      {
+        angle: Math.PI * 0.38,
+        r: 290,
+        y: 68,
+        scale: 0.9,
+        goldFall: true,
+        roofHex: 0xff8ec8,
+        blossomHex: 0xffd46e,
+      },
+      {
+        angle: Math.PI * 0.66,
+        r: 330,
+        y: 88,
+        scale: 1.0,
+        goldFall: false,
+        roofHex: 0xa69cff,
+        blossomHex: 0xffbae4,
+      },
+      {
+        angle: Math.PI * 0.88,
+        r: 300,
+        y: 76,
+        scale: 0.92,
+        goldFall: true,
+        roofHex: 0x5ee0d4,
+        blossomHex: 0xffe488,
+      },
     ];
 
     for (let i = 0; i < SKY_CITADEL_COUNT; i++) {
@@ -1573,19 +1613,53 @@ export class WorldScenery3DView {
       ];
 
       // Blooming pink & golden fairytale trees crowning the emerald terraces
-      const treeSpecs: readonly { x: number; z: number; h: number; crown: number; hex: number }[] = [
-        { x: -10.2, z: 1.4, h: 4.0, crown: 3.1, hex: s.blossomHex },
-        { x: 10.4, z: 0.8, h: 3.8, crown: 2.9, hex: 0xffd46e },
-        { x: -8.6, z: -6.4, h: 3.4, crown: 2.6, hex: 0xffa4d4 },
-        { x: 8.8, z: -6.2, h: 3.5, crown: 2.7, hex: s.blossomHex },
-        { x: 0.5, z: -9.8, h: 4.2, crown: 3.2, hex: 0xffda78 },
-      ];
+      const treeSpecs: readonly { x: number; z: number; h: number; crown: number; hex: number }[] =
+        [
+          { x: -10.2, z: 1.4, h: 4.0, crown: 3.1, hex: s.blossomHex },
+          { x: 10.4, z: 0.8, h: 3.8, crown: 2.9, hex: 0xffd46e },
+          { x: -8.6, z: -6.4, h: 3.4, crown: 2.6, hex: 0xffa4d4 },
+          { x: 8.8, z: -6.2, h: 3.5, crown: 2.7, hex: s.blossomHex },
+          { x: 0.5, z: -9.8, h: 4.2, crown: 3.2, hex: 0xffda78 },
+        ];
       for (let t = 0; t < treeSpecs.length; t++) {
         const tr = treeSpecs[t]!;
         parts.push(
-          bakePart(new CylinderGeometry(0.28, 0.48, tr.h, 6), 0x8a6458, 0xb88c78, tr.x, 3.2 + tr.h * 0.5, tr.z),
-          bakePart(new SphereGeometry(tr.crown, 8, 6), tr.hex, 0xfff6fa, tr.x, 3.4 + tr.h + tr.crown * 0.55, tr.z, 0, 0, 0, 1.15, 0.82, 1.1),
-          bakePart(new SphereGeometry(tr.crown * 0.68, 7, 5), tr.hex, 0xfff9e2, tr.x + tr.crown * 0.52, 3.2 + tr.h + tr.crown * 0.25, tr.z + 0.4, 0, 0, 0, 1.1, 0.78, 1.0),
+          bakePart(
+            new CylinderGeometry(0.28, 0.48, tr.h, 6),
+            0x8a6458,
+            0xb88c78,
+            tr.x,
+            3.2 + tr.h * 0.5,
+            tr.z,
+          ),
+          bakePart(
+            new SphereGeometry(tr.crown, 8, 6),
+            tr.hex,
+            0xfff6fa,
+            tr.x,
+            3.4 + tr.h + tr.crown * 0.55,
+            tr.z,
+            0,
+            0,
+            0,
+            1.15,
+            0.82,
+            1.1,
+          ),
+          bakePart(
+            new SphereGeometry(tr.crown * 0.68, 7, 5),
+            tr.hex,
+            0xfff9e2,
+            tr.x + tr.crown * 0.52,
+            3.2 + tr.h + tr.crown * 0.25,
+            tr.z + 0.4,
+            0,
+            0,
+            0,
+            1.1,
+            0.78,
+            1.0,
+          ),
         );
       }
 
@@ -2180,9 +2254,23 @@ export class WorldScenery3DView {
               const tipHex = k % 2 === 0 ? 0xffa8ce : 0xffe67a;
               flowerParts.push(
                 bakePart(new SphereGeometry(0.26, 6, 5), 0x167840, 0x2fb562, lx + ox, fy, lz + oz),
-                bakePart(new SphereGeometry(0.21, 6, 5), bloomHex, tipHex, lx + ox * 1.18, fy + 0.16, lz + oz * 1.18),
+                bakePart(
+                  new SphereGeometry(0.21, 6, 5),
+                  bloomHex,
+                  tipHex,
+                  lx + ox * 1.18,
+                  fy + 0.16,
+                  lz + oz * 1.18,
+                ),
                 bakePart(new SphereGeometry(0.26, 6, 5), 0x167840, 0x2fb562, rx - ox, fy, rz - oz),
-                bakePart(new SphereGeometry(0.21, 6, 5), bloomHex, tipHex, rx - ox * 1.18, fy + 0.16, rz - oz * 1.18),
+                bakePart(
+                  new SphereGeometry(0.21, 6, 5),
+                  bloomHex,
+                  tipHex,
+                  rx - ox * 1.18,
+                  fy + 0.16,
+                  rz - oz * 1.18,
+                ),
               );
             }
             for (let k = 0; k < 9; k++) {
@@ -2194,9 +2282,30 @@ export class WorldScenery3DView {
               const bloomHex = k % 2 === 0 ? 0xe64684 : 0xf0a62e;
               const tipHex = k % 2 === 0 ? 0xffb2d4 : 0xffe882;
               flowerParts.push(
-                bakePart(new SphereGeometry(0.28, 6, 5), 0x187d44, 0x32bd66, axPos, arcY + 0.08, azPos),
-                bakePart(new SphereGeometry(0.22, 6, 5), bloomHex, tipHex, axPos + nx * 0.16, arcY + 0.24, azPos + nz * 0.16),
-                bakePart(new SphereGeometry(0.18, 5, 4), k % 2 === 0 ? 0xf0a62e : 0xe64684, 0xfff0f6, axPos - nx * 0.14, arcY + 0.2, azPos - nz * 0.14),
+                bakePart(
+                  new SphereGeometry(0.28, 6, 5),
+                  0x187d44,
+                  0x32bd66,
+                  axPos,
+                  arcY + 0.08,
+                  azPos,
+                ),
+                bakePart(
+                  new SphereGeometry(0.22, 6, 5),
+                  bloomHex,
+                  tipHex,
+                  axPos + nx * 0.16,
+                  arcY + 0.24,
+                  azPos + nz * 0.16,
+                ),
+                bakePart(
+                  new SphereGeometry(0.18, 5, 4),
+                  k % 2 === 0 ? 0xf0a62e : 0xe64684,
+                  0xfff0f6,
+                  axPos - nx * 0.14,
+                  arcY + 0.2,
+                  azPos - nz * 0.14,
+                ),
               );
             }
             // Twin fluttering kingdom banners hanging from archway pillars
@@ -3929,6 +4038,12 @@ uniform float uWindSpanY;`,
     ): boolean => {
       if (Math.abs(x) > bound || Math.abs(z) > bound) return false;
       if (x * x + z * z < minCenterDist * minCenterDist) return false;
+      // Keep Fairy Realm (center 205, 205, radius 70) clear of generic biome trees/hillocks so custom bell-flowers, moonstones & waterfalls shine unobstructed!
+      const frScale = worldRadius / 280;
+      const fdx = x - 205 * frScale;
+      const fdz = z - 205 * frScale;
+      const fairyClearR = (shelterPad >= 7 ? 68 : 26) * frScale;
+      if (fdx * fdx + fdz * fdz < fairyClearR * fairyClearR) return false;
 
       for (let i = 0; i < shelters.length; i++) {
         const s = shelters[i]!;
@@ -4453,6 +4568,8 @@ uniform float uWindSpanY;`,
         return rng.next() < 0.72 ? 'orchard_tree' : 'candy_orchard_spire';
       case 'starlight_peaks':
         return rng.next() < 0.66 ? 'windswept_pine' : 'celestial_monolith';
+      case 'fairy_realm':
+        return rng.next() < 0.7 ? 'weeping_sakura' : 'celestial_monolith';
     }
   }
 
@@ -4629,6 +4746,14 @@ uniform float uWindSpanY;`,
           gap: 2.7,
           tint: 0xebf6ff,
         };
+
+      case 'fairy_realm':
+        return {
+          kind: 'stone_lantern',
+          scale: 0.8 + rng.next() * 0.28,
+          gap: 2.4,
+          tint: 0xffeaf8,
+        };
     }
   }
 
@@ -4677,6 +4802,9 @@ uniform float uWindSpanY;`,
       case 'starlight_peaks':
         tint = r < 0.5 ? 0xc8d2ff : 0xe8e0ff;
         break;
+      case 'fairy_realm':
+        tint = r < 0.5 ? 0xffb8f0 : 0xdffce8;
+        break;
     }
     return { kind: 'grass_wildflower_tuft', scale: sc, tint };
   }
@@ -4705,6 +4833,8 @@ uniform float uWindSpanY;`,
       case 'starlight_peaks':
         // Luminous alpine frost-lavender & starlight blue-white
         return v < 0.34 ? 0xffffff : v < 0.68 ? 0xeaf0ff : 0xf4ecff;
+      case 'fairy_realm':
+        return v < 0.5 ? 0xffeaf8 : 0xf4e8ff;
     }
   }
 
@@ -4725,6 +4855,8 @@ uniform float uWindSpanY;`,
         return warm ? 0xf0d2ae : 0xe8c8b0;
       case 'starlight_peaks':
         return warm ? 0xa6b2dc : 0x98a2d4;
+      case 'fairy_realm':
+        return warm ? 0xf2c8eb : 0xdac8f4;
     }
   }
 
@@ -4739,6 +4871,8 @@ uniform float uWindSpanY;`,
         return alt ? 0xffe69c : 0xfff4c6;
       case 'blossom_valley':
         return alt ? 0xe6ffd0 : 0xffe8f4;
+      case 'fairy_realm':
+        return alt ? 0xffccf5 : 0xd8fcf0;
       default:
         return alt ? 0xffffff : 0xe4ffd6;
     }
@@ -4761,6 +4895,8 @@ uniform float uWindSpanY;`,
         return alt ? 0xf6c274 : 0xf2b46c;
       case 'starlight_peaks':
         return alt ? 0x7e8cd0 : 0x8f9ce0;
+      case 'fairy_realm':
+        return alt ? 0xeb9ee2 : 0xd49ef5;
     }
   }
 }

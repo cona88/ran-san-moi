@@ -97,7 +97,7 @@ export class GameOverlay {
     });
     this.subtitleEl = el('p', {
       className: 'overlay-subtitle',
-      text: '7 Vùng Đất Kỳ Diệu • 11 Lâu Đài & 6 Kỳ Quan Khổng Lồ • Săn Bot 360°',
+      text: '8 Vùng Đất Kỳ Diệu • 12 Lâu Đài & 14 Kỳ Quan Khổng Lồ • Săn Bot 360°',
     });
     this.praiseEl = el('p', { className: 'overlay-praise hidden' });
     this.eatenByBannerEl = el('p', { className: 'overlay-eaten-banner hidden' });
@@ -111,7 +111,7 @@ export class GameOverlay {
     });
     this.huntTipEl = el('div', {
       className: 'overlay-hunt-tip',
-      text: '🧭 Theo La Bàn khám phá 7 Vùng Đất, 11 Lâu Đài & 6 Kỳ Quan Đồ Sộ • 🧚‍♀️ Nàng Tiên đồng hành!',
+      text: '🧭 Theo La Bàn khám phá 8 Vùng Đất, 12 Lâu Đài & 14 Kỳ Quan Đồ Sộ • 🧚‍♀️ Vương Quốc Thần Tiên!',
     });
 
     // --- Age Profile Cards ---
@@ -395,7 +395,7 @@ export class GameOverlay {
     this.rootEl.dataset['ageProfile'] = this.selectedAgeProfile;
     this.titleEl.textContent = '✨ Vương Quốc Rắn Phép Thuật 3D';
     this.subtitleEl.textContent =
-      'Phiêu Lưu 7 Vùng Đất • 11 Lâu Đài & 6 Kỳ Quan Khổng Lồ cùng DualSense';
+      'Phiêu Lưu 8 Vùng Đất • 12 Lâu Đài & 14 Kỳ Quan Khổng Lồ cùng DualSense';
     this.subtitleEl.classList.remove('hidden');
     this.praiseEl.classList.add('hidden');
     this.eatenByBannerEl.classList.add('hidden');
