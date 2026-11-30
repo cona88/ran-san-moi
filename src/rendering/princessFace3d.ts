@@ -75,6 +75,8 @@ export class PrincessFace3D {
   private readonly brows = [new Group(), new Group()];
   private readonly smile = new Group();
   private readonly mouth: Mesh;
+  private readonly cheekLift: number[];
+  private readonly lipLift: number[];
   private readonly irisMat = new MeshBasicMaterial({ color: IRIS_TEAL, vertexColors: true });
   private readonly headMat: MeshStandardMaterial;
   private readonly cheekTint = new Color();
@@ -88,6 +90,7 @@ export class PrincessFace3D {
     this.headMat.vertexColors = true;
     const headGeo = new SphereGeometry(1, 112, 72);
     const headPos = headGeo.getAttribute('position');
+    const smileOffsets = new Float32Array(headPos.count * 3);
     this.cheekWeights = new Float32Array(headPos.count);
     this.skinShadows = new Float32Array(headPos.count);
     this.faceColors = new BufferAttribute(new Float32Array(headPos.count * 3), 3);
@@ -102,6 +105,10 @@ export class PrincessFace3D {
       const side = Math.abs(x);
       this.cheekWeights[i] =
         0.55 * bell((side - 0.136) / 0.066) * bell((y + 0.073 - (side - 0.141) * 0.31) / 0.041);
+      // Lift the cheek below each eye, fading into the temple and nose.
+      const cheek = bell((side - 0.113) / 0.059) * bell((y + 0.049) / 0.045);
+      smileOffsets[i * 3 + 1] = cheek * 0.021;
+      smileOffsets[i * 3 + 2] = cheek * 0.014;
       const eyelid = 0.15 * bell((side - EYE_X) / 0.049) * bell((y - 0.06) / 0.02);
       const nose = 0.2 * bell((side - 0.016) / 0.01) * bell((y + 0.099) / 0.012);
       const contour = 0.1 * bell((side - 0.123) / 0.079) * bell((y + 0.156) / 0.047);
@@ -110,12 +117,16 @@ export class PrincessFace3D {
     headGeo.computeVertexNormals();
     headGeo.setAttribute('color', this.faceColors);
     this.setMakeup();
-    this.group.add(new Mesh(headGeo, this.headMat));
+    headGeo.morphTargetsRelative = true;
+    headGeo.morphAttributes.position = [new BufferAttribute(smileOffsets, 3)];
+    const head = new Mesh(headGeo, this.headMat);
+    this.cheekLift = head.morphTargetInfluences!;
+    this.group.add(head);
 
     const scleraMat = new MeshBasicMaterial({ color: 0xfff3eb, vertexColors: true });
     const pupilMat = new MeshBasicMaterial({ color: 0x272b36 });
     const catchlightMat = new MeshBasicMaterial({ color: 0xfffaf3 });
-    const lashMat = new MeshBasicMaterial({ color: 0x422b34 });
+    const lashMat = new MeshBasicMaterial({ color: 0x523a37 });
     const browMat = new MeshBasicMaterial({ color: 0x895236 });
     const earInnerMat = new MeshBasicMaterial({ color: 0xd78272 });
     const earringMat = new MeshBasicMaterial({ color: 0xf6cf78 });
@@ -164,16 +175,16 @@ export class PrincessFace3D {
       const eyeX = side * EYE_X;
       eye.position.set(eyeX, EYE_Y, faceSurface(eyeX, EYE_Y) + 0.001);
       eye.rotation.y = side * 0.36;
-      eye.rotation.z = side * 0.105;
+      eye.rotation.z = side * 0.048;
 
       const iris = new Mesh(irisGeo, this.irisMat);
-      iris.scale.set(0.027, 0.025, 0.0065);
+      iris.scale.set(0.031, 0.028, 0.0065);
       iris.position.z = 0.014;
       const pupil = new Mesh(detailGeo, pupilMat);
-      pupil.scale.set(0.0115, 0.014, 0.003);
+      pupil.scale.set(0.015, 0.017, 0.003);
       pupil.position.z = 0.0205;
       const glint = new Mesh(detailGeo, catchlightMat);
-      glint.scale.set(0.0048, 0.0057, 0.0017);
+      glint.scale.set(0.0063, 0.007, 0.0017);
       glint.position.set(-0.008, 0.009, 0.023);
       const smallGlint = new Mesh(detailGeo, catchlightMat);
       smallGlint.scale.set(0.0026, 0.003, 0.0013);
@@ -231,11 +242,17 @@ export class PrincessFace3D {
     lips.bezierCurveTo(0.024, -0.024, -0.019, -0.028, -0.052, 0.008);
     const lipGeo = new ShapeGeometry(lips, 16);
     const lipPos = lipGeo.getAttribute('position');
+    const cornerOffsets = new Float32Array(lipPos.count * 3);
     for (let i = 0; i < lipPos.count; i++) {
       const x = lipPos.getX(i);
+      cornerOffsets[i * 3 + 1] = 0.014 * (x / 0.052) ** 2;
       lipPos.setZ(i, 0.005 * (1 - (x / 0.052) ** 2));
     }
-    this.smile.add(new Mesh(lipGeo, this.lipsMat));
+    lipGeo.morphTargetsRelative = true;
+    lipGeo.morphAttributes.position = [new BufferAttribute(cornerOffsets, 3)];
+    const lipsMesh = new Mesh(lipGeo, this.lipsMat);
+    this.lipLift = lipsMesh.morphTargetInfluences!;
+    this.smile.add(lipsMesh);
 
     const mouthShape = new Shape();
     mouthShape.moveTo(-0.033, 0.009);
@@ -284,17 +301,24 @@ export class PrincessFace3D {
 
   animate(elapsed: number, happy: number, mouthOpen: number, glance: number, lookUp: number): void {
     const squint = Math.min(1, happy);
+    const restingSmile = 0.52 + 0.09 * Math.sin(elapsed * 0.87);
+    const warmth = (restingSmile + (1 - restingSmile) * squint) * (1 - 0.68 * mouthOpen);
+    this.cheekLift[0] = warmth;
+    this.lipLift[0] = warmth;
     const gazeX =
       Math.max(-0.008, Math.min(0.008, glance * 0.018)) + Math.sin(elapsed * 1.9) * 0.0015;
     const gazeY = 0.001 + lookUp * 0.003;
     for (let i = 0; i < this.eyes.length; i++) {
       const blink = blinkAtTime(elapsed - i * 0.012);
-      const open = (1 - squint * 0.85) * (1 - blink * 0.94);
+      const open = (1 - warmth * 0.2 - squint * 0.23) * (1 - blink * 0.94);
+      // Raise the lower edge more than the upper edge as the cheeks rise.
+      this.eyes[i]!.position.y = EYE_Y + warmth * 0.008;
       this.eyes[i]!.scale.y = open;
       this.pupils[i]!.position.set(gazeX, gazeY, 0);
       this.pupils[i]!.visible = open > 0.18;
       const lift = Math.sin(elapsed * 1.45 + i * 0.9) * 0.003 + mouthOpen * 0.006;
-      this.brows[i]!.position.y = BROW_Y + lift;
+      this.brows[i]!.position.y = BROW_Y + lift - warmth * 0.004;
+      this.brows[i]!.rotation.z = (i === 0 ? 1 : -1) * warmth * 0.07;
     }
     this.smile.scale.set(1.18 + squint * 0.08 - mouthOpen * 0.1, 1.24 + mouthOpen * 0.85, 1);
     this.mouth.scale.set(1, Math.max(0.02, mouthOpen), 1);
