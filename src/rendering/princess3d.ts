@@ -1,6 +1,9 @@
 import {
   AdditiveBlending,
   BoxGeometry,
+  BufferGeometry,
+  CatmullRomCurve3,
+  Float32BufferAttribute,
   CanvasTexture,
   CapsuleGeometry,
   CircleGeometry,
@@ -25,7 +28,6 @@ import {
   TorusGeometry,
   Vector2,
   Vector3,
-  type BufferGeometry,
   type Material,
   type Scene,
 } from 'three';
@@ -69,7 +71,7 @@ export const PRINCESS_LIFT = 3.2;
 /** Model scale of the Fairy Pixie. */
 export const PRINCESS_SCALE = 2.25;
 /** Top of the head and tiara, including spacing for the nameplate. */
-const PRINCESS_MODEL_HEIGHT = 2.22;
+const PRINCESS_MODEL_HEIGHT = 2.02;
 
 const FX_PILLAR_HEIGHT = 10;
 const HELIX_STAR_COUNT = 18;
@@ -157,13 +159,49 @@ function createCrescentGeometry(): ExtrudeGeometry {
   });
 }
 
+/** A satin sash following the shoulder, curved bodice and opposite hip. */
+function createEveningSash(): BufferGeometry {
+  const seam = new CatmullRomCurve3([
+    new Vector3(-0.157, 1.358, 0.015),
+    new Vector3(-0.122, 1.33, 0.07),
+    new Vector3(-0.074, 1.273, 0.116),
+    new Vector3(0.005, 1.177, 0.119),
+    new Vector3(0.067, 1.071, 0.084),
+    new Vector3(0.122, 0.971, 0.061),
+  ]);
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i <= 32; i++) {
+    const point = seam.getPoint(i / 32);
+    const tangent = seam.getTangent(i / 32);
+    const across = new Vector3(-tangent.y, tangent.x, 0).normalize();
+    for (const edge of [-1, 0, 1]) {
+      positions.push(
+        point.x + across.x * edge * 0.02,
+        point.y + across.y * edge * 0.02,
+        point.z + (edge === 0 ? 0.005 : 0),
+      );
+    }
+    if (i === 32) break;
+    for (let j = 0; j < 2; j++) {
+      const k = i * 3 + j;
+      indices.push(k, k + 3, k + 1, k + 1, k + 3, k + 4);
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 function createDressSkirtGeometry(): LatheGeometry {
   const geometry = new LatheGeometry(
     [
-      new Vector2(0.241, -0.42),
-      new Vector2(0.222, -0.36),
-      new Vector2(0.182, -0.21),
-      new Vector2(0.158, -0.11),
+      new Vector2(0.355, -0.84),
+      new Vector2(0.295, -0.72),
+      new Vector2(0.17, -0.42),
+      new Vector2(0.175, -0.19),
       new Vector2(0.137, -0.042),
       new Vector2(0.123, 0.01),
     ],
@@ -175,9 +213,9 @@ function createDressSkirtGeometry(): LatheGeometry {
     const y = positions.getY(i);
     const z = positions.getZ(i);
     const angle = Math.atan2(x, z);
-    const drape = Math.max(0, -y / 0.42);
+    const drape = Math.max(0, -y / 0.84);
     const fold = 1 + Math.sin(angle * 8 + drape * 1.8) * drape * 0.065;
-    positions.setXYZ(i, x * fold, y + Math.cos(angle + 0.36) * drape * 0.067, z * fold * 0.9);
+    positions.setXYZ(i, x * fold, y + Math.cos(angle + 0.36) * drape * 0.092, z * fold * 0.9);
   }
   geometry.computeVertexNormals();
   return geometry;
@@ -817,7 +855,7 @@ export class PrincessFairy3DView {
       pivot.rotation.set(SKIRT_PANEL_TILT, angle, 0.035 * Math.cos(angle));
       pivot.position.set(Math.sin(angle) * 0.129, 0, Math.cos(angle) * 0.12);
       const panel = new Mesh(panelGeometry, panelMaterial);
-      panel.scale.y = 0.94 - 0.31 * Math.cos(angle + 0.28) + 0.05 * Math.sin(angle * 3);
+      panel.scale.y = 0.69 - 0.34 * Math.cos(angle + 0.28) + 0.05 * Math.sin(angle * 3);
       pivot.add(panel);
       this.skirtGroup.add(pivot);
       this.skirtPanels.push(pivot);
@@ -836,7 +874,19 @@ export class PrincessFairy3DView {
     hips.position.y = 0.92;
     this.bodyGroup.add(hips);
 
-    this.bodyGroup.add(buildLeafBodice(this.leafLightMat, this.leafGoldMat));
+    const bodice = buildLeafBodice(this.leafLightMat, this.leafGoldMat);
+    bodice.scale.x = 1.13;
+    this.bodyGroup.add(bodice);
+    const sash = new Mesh(
+      createEveningSash(),
+      new MeshStandardMaterial({
+        color: 0xf3d6b9,
+        roughness: 0.36,
+        metalness: 0.14,
+        side: DoubleSide,
+      }),
+    );
+    this.bodyGroup.add(sash);
 
     const vineBelt = new Mesh(new TorusGeometry(0.13, 0.0085, 8, 32), this.leafGoldMat);
     vineBelt.scale.set(1.05, 0.9, 1);
@@ -851,7 +901,7 @@ export class PrincessFairy3DView {
 
     // Dainty shoulders & collarbone
     const chest = new Mesh(new SphereGeometry(0.105, 14, 12), this.skinMat);
-    chest.scale.set(1.47, 0.74, 0.82);
+    chest.scale.set(1.79, 0.68, 0.91);
     chest.position.set(0, 1.33, 0.005);
     this.bodyGroup.add(chest);
 
@@ -898,7 +948,7 @@ export class PrincessFairy3DView {
     const braceletGeo = new TorusGeometry(0.02, 0.004, 6, 14);
 
     const buildArm = (shoulder: Group, elbow: Group, side: number): void => {
-      shoulder.position.set(side * 0.158, 1.33, 0.005);
+      shoulder.position.set(side * 0.18, 1.32, 0.005);
       shoulder.rotation.order = 'ZYX';
       shoulder.add(new Mesh(upperArmGeo, this.skinMat));
 
@@ -988,7 +1038,8 @@ export class PrincessFairy3DView {
     this.mirrorPropGroup = mirrorGroup;
 
     // Refined face, flowing hairstyle and crescent hair comb.
-    this.headPivot.position.set(0, 1.73, 0.015);
+    this.headPivot.position.set(0, 1.665, 0.015);
+    this.headPivot.scale.setScalar(0.7);
     this.headPivot.rotation.order = 'YXZ';
     this.headPivot.add(this.face.group, this.royalCrown.group);
     this.flowingHair = buildFlowingHair(this.hairMat, this.hairHighlightMat);
@@ -1352,7 +1403,7 @@ export class PrincessFairy3DView {
       this.headPivot.rotation.y = headTurn + pose.headYaw;
       this.headPivot.rotation.x =
         -this.smoothPitch * 0.65 -
-        (isPerforming ? 0 : 0.12 + 0.16 * this.smoothLookFront) +
+        (isPerforming ? 0 : 0.09 + 0.13 * this.smoothLookFront) +
         pose.headPitch;
       this.headPivot.rotation.z = -this.smoothBank * 0.35 + pose.headRoll;
 
@@ -1424,7 +1475,8 @@ export class PrincessFairy3DView {
       } else {
         this.skirtGroup.rotation.y = Math.sin(elapsed * 1.7) * 0.04;
         this.skirtGroup.rotation.z = pose.skirtSway;
-        this.skirtGroup.rotation.x = -pose.skirtDrape * 0.45;
+        this.skirtGroup.rotation.x = -pose.skirtDrape * 0.82;
+        this.skirtGroup.scale.y = 1 - pose.skirtDrape * 0.21;
         const skirtPitch = SKIRT_PANEL_TILT - speedNorm * 0.1 - pose.skirtFlare * 0.24;
         for (let i = 0; i < this.skirtPanels.length; i++) {
           this.skirtPanels[i]!.rotation.x = skirtPitch + Math.sin(elapsed * 2.8 + i * 0.65) * 0.045;

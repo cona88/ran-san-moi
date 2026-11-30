@@ -15,10 +15,10 @@ const FACE_HEIGHT = 0.299;
 const FACE_DEPTH = 0.236;
 const EYE_X = 0.091;
 const EYE_Y = 0.023;
-const BROW_Y = 0.088;
-const IRIS_TEAL = 0x519d96;
+const BROW_Y = 0.081;
+const IRIS_TEAL = 0x386966;
 const CHEEK_ROSE = 0xe48c8d;
-const LIP_ROSE = 0xca737e;
+const LIP_ROSE = 0xb64965;
 
 function bell(t: number): number {
   return Math.exp(-t * t);
@@ -36,8 +36,8 @@ function sculptFront(x: number, y: number): number {
   const side = Math.abs(x);
   const socket = -0.011 * bell((side - EYE_X) / 0.064) * bell((y - EYE_Y) / 0.046);
   const cheekbone = 0.014 * bell((side - 0.132) / 0.054) * bell((y + 0.047) / 0.052);
-  const bridge = 0.029 * bell(x / 0.025) * bell((y + 0.023) / 0.084);
-  const noseTip = 0.031 * bell(x / 0.023) * bell((y + 0.079) / 0.026);
+  const bridge = 0.022 * bell(x / 0.029) * bell((y + 0.023) / 0.084);
+  const noseTip = 0.023 * bell(x / 0.027) * bell((y + 0.079) / 0.026);
   const nostrilWing = 0.009 * bell((side - 0.025) / 0.011) * bell((y + 0.086) / 0.02);
   const mouthVolume = 0.011 * bell(x / 0.077) * bell((y + 0.13) / 0.049);
   const chin = 0.008 * bell(x / 0.076) * bell((y + 0.218) / 0.043);
@@ -101,7 +101,7 @@ export class PrincessFace3D {
       if (z <= 0) continue;
       const side = Math.abs(x);
       this.cheekWeights[i] =
-        0.42 * bell((side - 0.141) / 0.052) * bell((y + 0.073 - (side - 0.141) * 0.31) / 0.041);
+        0.55 * bell((side - 0.136) / 0.066) * bell((y + 0.073 - (side - 0.141) * 0.31) / 0.041);
       const eyelid = 0.15 * bell((side - EYE_X) / 0.049) * bell((y - 0.06) / 0.02);
       const nose = 0.2 * bell((side - 0.016) / 0.01) * bell((y + 0.099) / 0.012);
       const contour = 0.1 * bell((side - 0.123) / 0.079) * bell((y + 0.156) / 0.047);
@@ -162,9 +162,9 @@ export class PrincessFace3D {
       const pupilRig = this.pupils[index]!;
       const brow = this.brows[index]!;
       const eyeX = side * EYE_X;
-      eye.position.set(eyeX, EYE_Y, faceSurface(eyeX, EYE_Y) - 0.003);
+      eye.position.set(eyeX, EYE_Y, faceSurface(eyeX, EYE_Y) + 0.001);
       eye.rotation.y = side * 0.36;
-      eye.rotation.z = side * 0.072;
+      eye.rotation.z = side * 0.105;
 
       const iris = new Mesh(irisGeo, this.irisMat);
       iris.scale.set(0.027, 0.025, 0.0065);
@@ -204,6 +204,7 @@ export class PrincessFace3D {
       brow.position.set(eyeX, BROW_Y, faceSurface(eyeX, BROW_Y) + 0.004);
       brow.rotation.y = side * 0.42;
       brow.rotation.x = -0.32;
+      eyebrow.scale.set(1.07, 0.82, 1);
       brow.add(eyebrow);
       this.group.add(brow);
 
@@ -228,7 +229,13 @@ export class PrincessFace3D {
     lips.bezierCurveTo(-0.023, -0.006, -0.016, 0.006, 0, 0.001);
     lips.bezierCurveTo(0.017, 0.008, 0.027, -0.002, 0.052, 0.011);
     lips.bezierCurveTo(0.024, -0.024, -0.019, -0.028, -0.052, 0.008);
-    this.smile.add(new Mesh(new ShapeGeometry(lips, 12), this.lipsMat));
+    const lipGeo = new ShapeGeometry(lips, 16);
+    const lipPos = lipGeo.getAttribute('position');
+    for (let i = 0; i < lipPos.count; i++) {
+      const x = lipPos.getX(i);
+      lipPos.setZ(i, 0.005 * (1 - (x / 0.052) ** 2));
+    }
+    this.smile.add(new Mesh(lipGeo, this.lipsMat));
 
     const mouthShape = new Shape();
     mouthShape.moveTo(-0.033, 0.009);
@@ -289,7 +296,7 @@ export class PrincessFace3D {
       const lift = Math.sin(elapsed * 1.45 + i * 0.9) * 0.003 + mouthOpen * 0.006;
       this.brows[i]!.position.y = BROW_Y + lift;
     }
-    this.smile.scale.set(1 + squint * 0.08 - mouthOpen * 0.1, 1 + mouthOpen * 0.85, 1);
+    this.smile.scale.set(1.18 + squint * 0.08 - mouthOpen * 0.1, 1.24 + mouthOpen * 0.85, 1);
     this.mouth.scale.set(1, Math.max(0.02, mouthOpen), 1);
     this.mouth.visible = mouthOpen > 0.025;
   }
