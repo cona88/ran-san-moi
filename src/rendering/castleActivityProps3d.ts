@@ -32,6 +32,7 @@ import {
   SIGNATURE_PALACE_KINDS,
   castleActivityPerformTicks,
 } from '../core/castleInterior';
+import { getCastleTreasure, type CastleTreasure } from '../core/castleTreasures';
 import type {
   CastleInteractionKind,
   CastleInteriorZone,
@@ -57,6 +58,7 @@ import {
   swingAngle,
 } from './castleActivityLayout';
 import { CastleEnchantedProps3D } from './castleEnchantedProps3d';
+import { buildCastleTreasureModel } from './castleTreasure3d';
 
 export interface ActivityPropsPalette {
   readonly trimGoldHex: number;
@@ -106,12 +108,7 @@ export class CastleActivityProps3D {
   // Chest
   private chestLidPivot: Group | null = null;
   private chestOpen = 0;
-  private chestCoinsGroup: Group | null = null;
-  private readonly chestGems: {
-    readonly mesh: Mesh;
-    readonly baseY: number;
-    readonly phase: number;
-  }[] = [];
+  private chestTreasure: Group | null = null;
   private chestLight: PointLight | null = null;
 
   // Swing
@@ -248,8 +245,7 @@ export class CastleActivityProps3D {
     this.musicNotes.length = 0;
     this.chestLidPivot = null;
     this.chestOpen = 0;
-    this.chestCoinsGroup = null;
-    this.chestGems.length = 0;
+    this.chestTreasure = null;
     this.chestLight = null;
     this.swingPivotGroup = null;
     this.vanitySparklesGroup = null;
@@ -261,8 +257,9 @@ export class CastleActivityProps3D {
     this.activityHitTargets.length = 0;
   }
 
-  build(_kind: ShelterKind, pal: ActivityPropsPalette): void {
+  build(shelterId: string, kind: ShelterKind, pal: ActivityPropsPalette): void {
     this.clear();
+    const treasure = getCastleTreasure(shelterId, kind);
 
     const goldMat = this.stdMat(pal.trimGoldHex, {
       emissive: pal.trimGoldHex,
@@ -280,13 +277,13 @@ export class CastleActivityProps3D {
     this.buildBirthdayCorner(pal, goldMat, velvetMat, creamMat);
     this.buildWardrobe(goldMat, creamMat);
     this.buildHarpAndStool(goldMat, velvetMat);
-    this.buildTreasureChest(goldMat);
+    this.buildTreasureChest(goldMat, treasure);
     this.buildSwing(pal, goldMat);
     this.buildVanityAndThroneAuras();
     this.enchantedProps = new CastleEnchantedProps3D(goldMat);
     this.root.add(this.enchantedProps.root);
     this.activityHitTargets.push(...this.enchantedProps.hitTargets);
-    this.buildHintMarkers(pal);
+    this.buildHintMarkers(pal, treasure.emoji);
   }
 
   private buildBirthdayCorner(
@@ -658,7 +655,7 @@ export class CastleActivityProps3D {
     this.addInteractive('play_harp', stoolBase, stoolCushion);
   }
 
-  private buildTreasureChest(goldMat: MeshStandardMaterial): void {
+  private buildTreasureChest(goldMat: MeshStandardMaterial, treasure: CastleTreasure): void {
     const chestGroup = new Group();
     chestGroup.position.set(CHEST_POS.x, 0, CHEST_POS.z);
     chestGroup.rotation.y = CHEST_YAW;
@@ -693,31 +690,17 @@ export class CastleActivityProps3D {
     chestGroup.add(lidPivot);
     this.chestLidPivot = lidPivot;
 
-    const coinsGroup = new Group();
-    const coinHeap = new Mesh(
-      this.trackGeo(new SphereGeometry(0.95, 12, 8)),
-      this.stdMat(0xffd700, { emissive: 0xffaa00, emissiveIntensity: 0.45, metalness: 0.7 }),
-    );
-    coinHeap.scale.set(1.22, 0.45, 0.78);
-    coinHeap.position.set(0, 1.35, 0);
-    coinsGroup.add(coinHeap);
-    chestGroup.add(coinsGroup);
-    this.chestCoinsGroup = coinsGroup;
+    const model = buildCastleTreasureModel(treasure);
+    this.geometries.push(...model.geometries);
+    this.materials.push(...model.materials);
+    const display = new Group();
+    display.visible = false;
+    model.group.rotation.x = -0.32;
+    display.add(model.group);
+    chestGroup.add(display);
+    this.chestTreasure = display;
 
-    const gemHexes = [0xff4d6d, 0x56f6ff, 0xffe066, 0xc77dff, 0x7be856, 0xff85c0] as const;
-    const gemGeo = this.trackGeo(new OctahedronGeometry(0.24, 0));
-    for (let i = 0; i < 6; i++) {
-      const gMat = this.basicMat(gemHexes[i]!);
-      const gem = new Mesh(gemGeo, gMat);
-      const gx = -0.85 + i * 0.34;
-      const gz = (i % 2 === 0 ? -1 : 1) * 0.25;
-      const baseY = 1.68;
-      gem.position.set(gx, baseY, gz);
-      chestGroup.add(gem);
-      this.chestGems.push({ mesh: gem, baseY, phase: i * 1.1 });
-    }
-
-    const cLight = new PointLight(0xffd700, 0, 7.5, 1.4);
+    const cLight = new PointLight(treasure.colorHex, 0, 7.5, 1.4);
     cLight.position.set(0, 2.1, 0);
     chestGroup.add(cLight);
     this.lights.push(cLight);
@@ -836,7 +819,7 @@ export class CastleActivityProps3D {
     this.throneAuraMesh = tRing;
   }
 
-  private buildHintMarkers(pal: ActivityPropsPalette): void {
+  private buildHintMarkers(pal: ActivityPropsPalette, treasureEmoji: string): void {
     const specs: ReadonlyArray<{
       readonly kind: CastleInteractionKind;
       readonly spot: { readonly x: number; readonly z: number };
@@ -848,7 +831,7 @@ export class CastleActivityProps3D {
       { kind: 'change_outfit', spot: INTERIOR_SPOTS.wardrobe, ringY: 0.05, spriteY: 7.4 },
       { kind: 'eat_cake', spot: INTERIOR_SPOTS.banquet, ringY: 0.05, spriteY: 8.0 },
       { kind: 'play_harp', spot: INTERIOR_SPOTS.harp, ringY: 0.05, spriteY: 6.4 },
-      { kind: 'open_chest', spot: INTERIOR_SPOTS.chest, ringY: 0.05, spriteY: 3.6 },
+      { kind: 'open_chest', spot: INTERIOR_SPOTS.chest, ringY: 0.05, spriteY: 4.6 },
       { kind: 'swing', spot: INTERIOR_SPOTS.swing, ringY: 0.05, spriteY: 8.2 },
       { kind: 'read_spellbook', spot: INTERIOR_SPOTS.spellbook, ringY: 0.05, spriteY: 4.55 },
       { kind: 'gaze_crystal', spot: INTERIOR_SPOTS.crystalBall, ringY: 0.05, spriteY: 5.05 },
@@ -884,7 +867,7 @@ export class CastleActivityProps3D {
         ctx.font = '60px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(act.emoji, 64, 68);
+        ctx.fillText(item.kind === 'open_chest' ? treasureEmoji : act.emoji, 64, 68);
       });
       if (tex) {
         const sMat = this.trackMat(
@@ -1009,22 +992,21 @@ export class CastleActivityProps3D {
       }
     }
 
-    // 5. Treasure chest lid, coins & floating gems
-    const doneChest = ci.doneActivities?.includes('open_chest') ?? false;
+    // 5. Treasure chest lid and the palace's floating collectible
+    const doneChest =
+      (ci.doneActivities?.includes('open_chest') ?? false) ||
+      (state.wardrobe.collectedTreasureShelterIds?.includes(ci.shelterId) ?? false);
     const openingChest = isPerforming && activity.kind === 'open_chest' && perfSec >= 0.5;
     const targetChestOpen = openingChest || doneChest ? 1 : 0;
     this.chestOpen += (targetChestOpen - this.chestOpen) * 0.14;
     if (this.chestLidPivot) {
       this.chestLidPivot.rotation.x = -this.chestOpen * 1.95;
     }
-    if (this.chestCoinsGroup) {
-      this.chestCoinsGroup.position.y = this.chestOpen * 0.25;
-    }
-    for (let i = 0; i < this.chestGems.length; i++) {
-      const g = this.chestGems[i]!;
-      g.mesh.position.y =
-        g.baseY + this.chestOpen * (0.45 + 0.18 * Math.sin(elapsed * 3.5 + g.phase));
-      g.mesh.rotation.y = elapsed * 2.2 + g.phase;
+    if (this.chestTreasure) {
+      this.chestTreasure.visible = this.chestOpen > 0.12;
+      this.chestTreasure.position.y = 1.45 + this.chestOpen * (1.52 + 0.16 * Math.sin(elapsed * 3));
+      this.chestTreasure.rotation.y = elapsed * 1.2;
+      this.chestTreasure.scale.setScalar(this.chestOpen);
     }
     if (this.chestLight) {
       this.chestLight.intensity = this.chestOpen * (2.2 + 0.4 * Math.sin(elapsed * 6));

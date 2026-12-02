@@ -2,10 +2,9 @@
  * "Thế Giới Nội Thất Lâu Đài Xa Hoa" — Opulent 3D Royal Palace Interior Worlds.
  *
  * Renders a 48×54 cutaway grand palace hall (`x ∈ [-24, 24], z ∈ [-26, 26]`) tailored
- * to all 7 `ShelterKind` themes (`castle`, `mushroom`, `crystal`, `mermaid`, `candy`,
- * `blossom`, `starlight`), complete with mirror-sheen inlaid floors, tiered chandeliers,
+ * to every `ShelterKind`, complete with mirror-sheen inlaid floors, tiered chandeliers,
  * Grand Throne, Golden Vanity Mirror, Royal Banquet Table, Concert Harp, Treasure Chests,
- * Exit Portal, 7 animated theme centerpieces, and 3 spotlighted rotating 3D Boutique Pedestals.
+ * Exit Portal, animated theme centerpieces, and spotlighted rotating 3D Boutique Pedestals.
  *
  * Purely deterministic (seeded Mulberry32 PRNG), zero per-frame allocations inside `draw()`,
  * and 100% GPU resource cleanup in `dispose()`.
@@ -14,6 +13,7 @@ import {
   AdditiveBlending,
   BackSide,
   BoxGeometry,
+  BufferGeometry,
   CanvasTexture,
   CircleGeometry,
   Color,
@@ -35,22 +35,33 @@ import {
   Quaternion,
   QuadraticBezierCurve3,
   RingGeometry,
+  Shape,
+  ShapeGeometry,
   SphereGeometry,
   SRGBColorSpace,
   TorusGeometry,
   TubeGeometry,
   Vector3,
-  type BufferGeometry,
   type Material,
   type Object3D,
   type Raycaster,
   type Scene,
+  type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CASTLE_ROYAL_SETS, INTERIOR_SPOTS } from '../core/castleInterior';
+import { CASTLE_ROYAL_SETS, INTERIOR_SPOTS, PRINCESS_PALACE_GUESTS } from '../core/castleInterior';
 import type { CastleInteractionKind, CastleRoyalSet, GameState, ShelterKind } from '../core/types';
 import { CastleActivityProps3D } from './castleActivityProps3d';
+import {
+  LOCAL_PALACES,
+  populateLocalPalace,
+  type LocalPalace,
+  type PalacePalette,
+} from './castleLocalInterior3d';
 import { FairyCourt3D } from './fairyCourt3d';
+import { MermaidHost3D } from './mermaidHost3d';
+import { createMermaidGlass, paintMermaidFloorInlay } from './mermaidInteriorDecor3d';
+import { PrincessGuests3D } from './princessGuests3d';
 import {
   buildRoyalCrownMesh,
   buildSignatureWeaponMesh,
@@ -74,24 +85,6 @@ function createSeededRng(seed: number): SeededRng {
   };
 }
 
-interface PalacePalette {
-  readonly skyTopHex: number;
-  readonly skyHorizonHex: number;
-  readonly wallLowerHex: number;
-  readonly wallUpperHex: number;
-  readonly trimGoldHex: number;
-  readonly floorTileAHex: string;
-  readonly floorTileBHex: string;
-  readonly floorGoldCss: string;
-  readonly carpetHex: number;
-  readonly carpetBorderHex: number;
-  readonly columnLowerHex: number;
-  readonly columnUpperHex: number;
-  readonly windowGlowHex: number;
-  readonly chandelierCrystalHex: number;
-  readonly lightColorHex: number;
-}
-
 const PALACE_PALETTES: Readonly<Record<ShelterKind, PalacePalette>> = {
   castle: {
     skyTopHex: 0x2b1038,
@@ -113,16 +106,16 @@ const PALACE_PALETTES: Readonly<Record<ShelterKind, PalacePalette>> = {
   mermaid: {
     skyTopHex: 0x041e3a,
     skyHorizonHex: 0x0d5c75,
-    wallLowerHex: 0xb8f2f8,
-    wallUpperHex: 0xe6fcff,
-    trimGoldHex: 0x7ef8ff,
-    floorTileAHex: '#134e6f',
-    floorTileBHex: '#1b6ca8',
-    floorGoldCss: '#64f8ff',
-    carpetHex: 0x00b4d8,
-    carpetBorderHex: 0xff9ee6,
-    columnLowerHex: 0x48cae4,
-    columnUpperHex: 0xcaf0f8,
+    wallLowerHex: 0x35617c,
+    wallUpperHex: 0x56899c,
+    trimGoldHex: 0x8accc1,
+    floorTileAHex: '#153c55',
+    floorTileBHex: '#1b4d66',
+    floorGoldCss: '#5c9d9e',
+    carpetHex: 0x17627a,
+    carpetBorderHex: 0x79b8a5,
+    columnLowerHex: 0x498e9e,
+    columnUpperHex: 0xa5cfc7,
     windowGlowHex: 0x56f6ff,
     chandelierCrystalHex: 0x9efaff,
     lightColorHex: 0xa8f9ff,
@@ -228,6 +221,23 @@ const PALACE_PALETTES: Readonly<Record<ShelterKind, PalacePalette>> = {
     windowGlowHex: 0xe681bd,
     chandelierCrystalHex: 0xffc4ec,
     lightColorHex: 0xffe8f8,
+  },
+  princess: {
+    skyTopHex: 0x35233e,
+    skyHorizonHex: 0xb8718f,
+    wallLowerHex: 0xc7869b,
+    wallUpperHex: 0xf4dfcf,
+    trimGoldHex: 0xe5b967,
+    floorTileAHex: '#fae5df',
+    floorTileBHex: '#dcb9c9',
+    floorGoldCss: '#be8a4f',
+    carpetHex: 0x932a5f,
+    carpetBorderHex: 0xf4ce91,
+    columnLowerHex: 0x976384,
+    columnUpperHex: 0xffe6d8,
+    windowGlowHex: 0xa1d8d3,
+    chandelierCrystalHex: 0xffd1bc,
+    lightColorHex: 0xffe6c9,
   },
 };
 
@@ -337,14 +347,42 @@ interface DriftMoteAnim {
   readonly phase: number;
 }
 
+function createPleatedCurtain(side: -1 | 1): BufferGeometry {
+  const across = 42;
+  const down = 15;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let row = 0; row <= down; row++) {
+    const v = row / down;
+    const width = 2.15 + Math.min(1, Math.abs(v - 0.43) / 0.57) * 2.65;
+    for (let col = 0; col <= across; col++) {
+      const u = col / across;
+      const pleat = Math.sin(u * Math.PI * 14);
+      positions.push(-side * u * width, v * 8.8 + Math.abs(pleat) * (1 - v) * 0.18, pleat * 0.24);
+      if (row < down && col < across) {
+        const a = row * (across + 1) + col;
+        const c = a + across + 1;
+        if (side === 1) indices.push(a, c, a + 1, a + 1, c, c + 1);
+        else indices.push(a, a + 1, c, a + 1, c + 1, c);
+      }
+    }
+  }
+  const curtain = new BufferGeometry();
+  curtain.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  curtain.setIndex(indices);
+  curtain.computeVertexNormals();
+  return curtain;
+}
+
 export class CastleInterior3DView {
   private readonly root = new Group();
   private builtKind: ShelterKind | null = null;
+  private builtShelterId: string | null = null;
 
   private readonly geometries: BufferGeometry[] = [];
   private readonly materials: Material[] = [];
   private readonly lights: PointLight[] = [];
-  private floorTexture: CanvasTexture | null = null;
+  private readonly textures: Texture[] = [];
   private readonly cosmeticAssets: BuiltCosmeticAsset[] = [];
 
   private readonly chandeliers: Group[] = [];
@@ -358,6 +396,8 @@ export class CastleInterior3DView {
   private readonly activityProps = new CastleActivityProps3D();
   private fairyCourt: FairyCourt3D | null = null;
   private fairyWaterDrops: InstancedMesh | null = null;
+  private mermaidHost: MermaidHost3D | null = null;
+  private princessGuests: PrincessGuests3D | null = null;
 
   constructor(private readonly scene: Scene) {
     this.root.name = 'castleInterior3D';
@@ -370,13 +410,16 @@ export class CastleInterior3DView {
   sync(state: GameState): void {
     const interior = state.castleInterior;
     if (!interior) {
-      if (this.root.visible) this.fairyCourt?.resetGuide();
+      if (this.root.visible) {
+        this.fairyCourt?.resetGuide();
+        this.mermaidHost?.resetGreeting();
+      }
       this.root.visible = false;
       return;
     }
     this.root.visible = true;
-    if (this.builtKind !== interior.shelterKind) {
-      this.rebuildPalace(interior.shelterKind);
+    if (this.builtKind !== interior.shelterKind || this.builtShelterId !== interior.shelterId) {
+      this.rebuildPalace(interior.shelterId, interior.shelterKind);
     }
   }
 
@@ -393,6 +436,14 @@ export class CastleInterior3DView {
       if (target === this.activityProps.root && activity) return activity;
     }
     return null;
+  }
+
+  pickPrincessStyle(raycaster: Raycaster): ShelterKind | null {
+    return this.root.visible ? (this.princessGuests?.pick(raycaster) ?? null) : null;
+  }
+
+  pickMermaidHost(raycaster: Raycaster): boolean {
+    return this.root.visible && (this.mermaidHost?.pick(raycaster) ?? false);
   }
 
   /** Animate chandeliers, pedestals, exit portal & signature castle centerpieces at 60fps (zero allocs). */
@@ -489,6 +540,8 @@ export class CastleInterior3DView {
     }
 
     this.fairyCourt?.draw(elapsed, delta, interior, alpha);
+    this.mermaidHost?.draw(elapsed, interior.mermaidStoryOpen === true);
+    this.princessGuests?.draw(elapsed, wardrobe.equippedOutfit);
     if (this.fairyWaterDrops) {
       for (let i = 0; i < FAIRY_WATER_DROPS; i++) {
         const jet = (Math.floor(i / 4) * Math.PI) / 3;
@@ -523,6 +576,10 @@ export class CastleInterior3DView {
     this.fairyCourt = null;
     this.fairyWaterDrops?.dispose();
     this.fairyWaterDrops = null;
+    this.mermaidHost?.dispose();
+    this.mermaidHost = null;
+    this.princessGuests?.dispose();
+    this.princessGuests = null;
     this.root.clear();
     for (const asset of this.cosmeticAssets) {
       for (const g of asset.geometries) g.dispose();
@@ -535,8 +592,8 @@ export class CastleInterior3DView {
     this.geometries.length = 0;
     this.materials.length = 0;
     this.lights.length = 0;
-    this.floorTexture?.dispose();
-    this.floorTexture = null;
+    for (const texture of this.textures) texture.dispose();
+    this.textures.length = 0;
     this.chandeliers.length = 0;
     this.spinCenterpieces.length = 0;
     this.swimmers.length = 0;
@@ -546,12 +603,15 @@ export class CastleInterior3DView {
     this.exitPortalMat = null;
     this.throneCrownMesh = null;
     this.builtKind = null;
+    this.builtShelterId = null;
   }
 
-  private rebuildPalace(kind: ShelterKind): void {
+  private rebuildPalace(shelterId: string, kind: ShelterKind): void {
     this.clearPalace();
     this.builtKind = kind;
-    const pal = PALACE_PALETTES[kind];
+    this.builtShelterId = shelterId;
+    const local = LOCAL_PALACES.get(shelterId);
+    const pal = local ? { ...PALACE_PALETTES[kind], ...local.palette } : PALACE_PALETTES[kind];
     const royalSet = CASTLE_ROYAL_SETS[kind];
 
     // 1. Enchanted Palace Atmosphere Backdrop Dome (encloses cutaway vista cleanly)
@@ -569,10 +629,11 @@ export class CastleInterior3DView {
     this.root.add(dome);
 
     // 2. Mirror-Sheen Inlaid Palace Floor (48 × 52)
-    this.floorTexture = this.createInlaidFloorTexture(pal);
+    const floorTexture = this.createInlaidFloorTexture(pal, kind);
+    this.textures.push(floorTexture);
     const floorGeo = new PlaneGeometry(48, 52);
     const floorMat = new MeshStandardMaterial({
-      map: this.floorTexture,
+      map: floorTexture,
       roughness: 0.18,
       metalness: 0.22,
       fog: false,
@@ -598,15 +659,16 @@ export class CastleInterior3DView {
     const glowParts: BufferGeometry[] = [];
 
     // 3. Grand Velvet/Silk Carpet Runner + 3-Step Royal Dais + Walls + Windows + 12 Columns
-    this.populateHallArchitecture(kind, pal, staticParts, glowParts);
+    this.populateHallArchitecture(kind, pal, staticParts, glowParts, local);
+    if (local) populateLocalPalace(local.architecture, staticParts, glowParts, bakePart);
 
     // 4. Interactive furnishings and the exit gate
     this.root.add(this.activityProps.root);
-    this.activityProps.build(kind, pal);
+    this.activityProps.build(shelterId, kind, pal);
     this.populateGrandFurnishings(kind, pal, staticParts, glowParts, solidMat, glowMat);
 
-    // 5. 7 Signature Theme Centerpieces & Animated Wonders
-    this.populateThemeCenterpieces(kind, pal, staticParts, glowParts, solidMat, glowMat);
+    // 5. Signature theme centerpieces and animated details.
+    this.populateThemeCenterpieces(kind, pal, staticParts, glowParts, solidMat, glowMat, local);
 
     const staticGeo = mergeParts(staticParts);
     this.geometries.push(staticGeo);
@@ -627,10 +689,21 @@ export class CastleInterior3DView {
     if (kind === 'fairy') {
       this.fairyCourt = new FairyCourt3D();
       this.root.add(this.fairyCourt.root);
+    } else if (kind === 'mermaid') {
+      const glass = createMermaidGlass();
+      this.geometries.push(glass.geometry);
+      this.materials.push(glass.material);
+      if (glass.material.map) this.textures.push(glass.material.map);
+      this.root.add(glass);
+      this.mermaidHost = new MermaidHost3D();
+      this.root.add(this.mermaidHost.root);
+    } else if (kind === 'princess') {
+      this.princessGuests = new PrincessGuests3D();
+      this.root.add(this.princessGuests.root);
     }
   }
 
-  private createInlaidFloorTexture(pal: PalacePalette): CanvasTexture {
+  private createInlaidFloorTexture(pal: PalacePalette, kind: ShelterKind): CanvasTexture {
     const dim = 1024;
     const canvas = document.createElement('canvas');
     canvas.width = dim;
@@ -653,25 +726,29 @@ export class CastleInterior3DView {
         }
       }
 
-      // Central Grand Royal Sunburst Medallion
-      const cx = dim / 2;
-      const cy = dim / 2;
-      ctx.strokeStyle = pal.floorGoldCss;
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 220, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 165, 0, Math.PI * 2);
-      ctx.stroke();
-
-      for (let i = 0; i < 12; i++) {
-        const a = (i / 12) * Math.PI * 2;
+      if (kind === 'mermaid') {
+        paintMermaidFloorInlay(ctx, dim);
+      } else {
+        // Central Grand Royal Sunburst Medallion
+        const cx = dim / 2;
+        const cy = dim / 2;
+        ctx.strokeStyle = pal.floorGoldCss;
+        ctx.lineWidth = 8;
         ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * 55, cy + Math.sin(a) * 55);
-        ctx.lineTo(cx + Math.cos(a) * 215, cy + Math.sin(a) * 215);
+        ctx.arc(cx, cy, 220, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 165, 0, Math.PI * 2);
+        ctx.stroke();
+
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * 55, cy + Math.sin(a) * 55);
+          ctx.lineTo(cx + Math.cos(a) * 215, cy + Math.sin(a) * 215);
+          ctx.stroke();
+        }
       }
     }
 
@@ -687,18 +764,27 @@ export class CastleInterior3DView {
     pal: PalacePalette,
     parts: BufferGeometry[],
     glowParts: BufferGeometry[],
+    local: LocalPalace | undefined,
   ): void {
     // Plush Grand Carpet Runner (z = -20 to +21.5) with gilded border rails
+    const carpetWidth = local?.carpetWidth ?? 7.2;
     parts.push(
       bakePart(
-        new BoxGeometry(7.2, 0.05, 41.5),
+        new BoxGeometry(carpetWidth, 0.05, 41.5),
         pal.carpetBorderHex,
         pal.carpetBorderHex,
         0,
         0.01,
         0.75,
       ),
-      bakePart(new BoxGeometry(6.2, 0.065, 41.2), pal.carpetHex, pal.carpetHex, 0, 0.02, 0.75),
+      bakePart(
+        new BoxGeometry(carpetWidth - 1, 0.065, 41.2),
+        pal.carpetHex,
+        pal.carpetHex,
+        0,
+        0.02,
+        0.75,
+      ),
       // 3-Step Royal Dais at north end (z = -17.2 .. -23.5)
       bakePart(
         new BoxGeometry(18.5, 0.36, 7.2),
@@ -734,29 +820,31 @@ export class CastleInterior3DView {
     );
 
     // 4 Arched Enchanted Stained-Glass Windows along Back Wall
-    for (const wx of [-16.5, -7.5, 7.5, 16.5]) {
-      glowParts.push(
-        bakePart(
-          new CylinderGeometry(2.1, 2.1, 0.25, 16),
-          pal.windowGlowHex,
-          0xffffff,
-          wx,
-          9.6,
-          -23.95,
-          Math.PI / 2,
-        ),
-        bakePart(new BoxGeometry(4.2, 5.6, 0.22), pal.windowGlowHex, 0xffffff, wx, 6.8, -23.95),
-      );
-      parts.push(
-        bakePart(
-          new TorusGeometry(2.15, 0.18, 6, 20, Math.PI),
-          pal.trimGoldHex,
-          0xffffff,
-          wx,
-          9.6,
-          -23.85,
-        ),
-      );
+    if (kind !== 'mermaid' && (!local || local.architecture === 'ice')) {
+      for (const wx of [-16.5, -7.5, 7.5, 16.5]) {
+        glowParts.push(
+          bakePart(
+            new CylinderGeometry(2.1, 2.1, 0.25, 16),
+            pal.windowGlowHex,
+            0xffffff,
+            wx,
+            9.6,
+            -23.95,
+            Math.PI / 2,
+          ),
+          bakePart(new BoxGeometry(4.2, 5.6, 0.22), pal.windowGlowHex, 0xffffff, wx, 6.8, -23.95),
+        );
+        parts.push(
+          bakePart(
+            new TorusGeometry(2.15, 0.18, 6, 20, Math.PI),
+            pal.trimGoldHex,
+            0xffffff,
+            wx,
+            9.6,
+            -23.85,
+          ),
+        );
+      }
     }
 
     // Cutaway Colonnade Side Balustrades & Arched Side Walls (x = ±23.4, h = 12.5)
@@ -773,22 +861,29 @@ export class CastleInterior3DView {
         ),
         bakePart(new BoxGeometry(1.6, 0.75, 51.4), pal.trimGoldHex, 0xffffff, sx, 12.4, 0.5),
       );
-      for (const wz of [-15, -5, 5, 15]) {
-        glowParts.push(
-          bakePart(
-            new BoxGeometry(0.24, 6.4, 3.6),
-            pal.windowGlowHex,
-            0xffffff,
-            sx - side * 0.52,
-            6.8,
-            wz,
-          ),
-        );
+      if (
+        kind !== 'mermaid' &&
+        local?.architecture !== 'conservatory' &&
+        local?.architecture !== 'snowflake' &&
+        local?.architecture !== 'prism'
+      ) {
+        for (const wz of [-15, -5, 5, 15]) {
+          glowParts.push(
+            bakePart(
+              new BoxGeometry(0.24, 6.4, 3.6),
+              pal.windowGlowHex,
+              0xffffff,
+              sx - side * 0.52,
+              6.8,
+              wz,
+            ),
+          );
+        }
       }
     }
 
-    // 12 Tall Sculpted Columns (x = ±19.4, z = -19, -12, -5, +2, +9, +16) styled by ShelterKind!
-    const colZs = [-19, -12, -5, 2, 9, 16] as const;
+    // Keep the colonnades outside the walkable stations on both long edges.
+    const colZs = local?.columnZs ?? [-19, -12, -5, 2, 9, 16];
     for (const side of [-1, 1] as const) {
       const cx = side * 19.4;
       for (const cz of colZs) {
@@ -818,7 +913,26 @@ export class CastleInterior3DView {
             cz,
           ),
         );
-        if (kind === 'mushroom') {
+        if (kind === 'mermaid') {
+          // Pearl collar bands pick out the carved column bases and capitals.
+          for (const [y, radius] of [
+            [1, 0.77],
+            [1.24, 0.76],
+            [10.8, 0.68],
+          ] as const) {
+            parts.push(
+              bakePart(
+                new TorusGeometry(radius, 0.06, 5, 14),
+                0x86b3aa,
+                0xd9d6ac,
+                cx,
+                y,
+                cz,
+                Math.PI / 2,
+              ),
+            );
+          }
+        } else if (kind === 'mushroom' && (!local || local.architecture === 'grove')) {
           // Glowing bioluminescent mushroom-cap capital!
           parts.push(
             bakePart(
@@ -849,7 +963,7 @@ export class CastleInterior3DView {
           glowParts.push(
             bakePart(
               new OctahedronGeometry(0.65, 0),
-              0x56f6ff,
+              pal.windowGlowHex,
               0xffffff,
               cx - side * 0.65,
               6.2,
@@ -1216,6 +1330,75 @@ export class CastleInterior3DView {
     this.activityProps.addInteractive(kind, new Mesh(geometry, material));
   }
 
+  private populateMermaidReef(parts: BufferGeometry[]): void {
+    for (const [x, z] of [
+      [-17.5, 14.1],
+      [17.5, 14.1],
+      [-13.9, -16.6],
+      [13.9, -16.6],
+    ] as const) {
+      parts.push(
+        bakePart(new CylinderGeometry(1.13, 0.94, 0.53, 14), 0x416f81, 0x78aeb5, x, 0.27, z),
+        bakePart(
+          new TorusGeometry(1.12, 0.064, 6, 18),
+          0x91b1a6,
+          0xe1c7a1,
+          x,
+          0.52,
+          z,
+          Math.PI / 2,
+        ),
+        bakePart(new CircleGeometry(1.12, 18), 0x547379, 0x547379, x, 0.54, z, -Math.PI / 2),
+      );
+
+      for (const side of [-1, 1] as const) {
+        const baseX = x + side * 0.38;
+        const baseZ = z + side * 0.18;
+        const baseY = 0.54;
+        const stem = new Vector3(0, 0, 0);
+        const rose = side === -1;
+        const tint = rose ? 0xcd648c : 0x967ac4;
+        const tipTint = rose ? 0xffb5ad : 0xd7aee9;
+        const scale = rose ? 1 : 0.79;
+        const yaw = side * 0.42;
+        for (let ray = -2; ray <= 2; ray++) {
+          const end = new Vector3(ray * 0.48, 2.17 - Math.abs(ray) * 0.27, ray * 0.11);
+          const bend = new Vector3(ray * 0.18, 0.88, ray * 0.18);
+          const branch = new QuadraticBezierCurve3(stem, bend, end);
+          parts.push(
+            bakePart(
+              new TubeGeometry(branch, 9, 0.055, 5).scale(scale, scale, scale),
+              tint,
+              tipTint,
+              baseX,
+              baseY,
+              baseZ,
+              0,
+              yaw,
+            ),
+          );
+          if (ray === 0) continue;
+          const fork = branch.getPoint(0.59);
+          const twigEnd = new Vector3(end.x + Math.sign(ray) * 0.27, end.y - 0.33, end.z + 0.16);
+          const elbow = new Vector3(fork.x * 1.43, fork.y + 0.14, fork.z + 0.09);
+          const twig = new QuadraticBezierCurve3(fork, elbow, twigEnd);
+          parts.push(
+            bakePart(
+              new TubeGeometry(twig, 5, 0.042, 5).scale(scale, scale, scale),
+              tint,
+              tipTint,
+              baseX,
+              baseY,
+              baseZ,
+              0,
+              yaw,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   private populateThemeCenterpieces(
     kind: ShelterKind,
     pal: PalacePalette,
@@ -1223,6 +1406,7 @@ export class CastleInterior3DView {
     glowParts: BufferGeometry[],
     solidMat: Material,
     glowMat: Material,
+    local: LocalPalace | undefined,
   ): void {
     const rng = createSeededRng(0xc4571e0 + kind.length * 97);
 
@@ -1249,46 +1433,81 @@ export class CastleInterior3DView {
         );
       }
     } else if (kind === 'mermaid') {
+      this.populateMermaidReef(parts);
       // Pearl Bubble Fountain (+6.8, +4.2) + 12 Animated Swimming Luminous Fish & Jellyfish overhead!
       parts.push(
         bakePart(new CylinderGeometry(2.5, 2.9, 0.65, 20), 0x00b4d8, 0xcaf0f8, 6.8, 0.32, 4.2),
         bakePart(new SphereGeometry(0.95, 14, 12), 0xffb3e6, 0xffffff, 6.8, 1.6, 4.2),
       );
 
-      const fishBodyGeo = bakePart(
-        new ConeGeometry(0.38, 1.45, 8),
-        0x38f6ff,
-        0xff85d0,
-        0,
-        0,
-        0,
-        Math.PI / 2,
-      );
-      const fishTailGeo = bakePart(
-        new ConeGeometry(0.32, 0.55, 4),
-        0xffe066,
-        0xffffff,
-        0,
-        0,
-        -0.85,
-        -Math.PI / 2,
-      );
-      const fishGeo = mergeParts([fishBodyGeo, fishTailGeo]);
+      const fishParts = [
+        bakePart(new SphereGeometry(1, 12, 9).scale(0.18, 0.29, 0.62), 0xbae6cf, 0x60c6bc),
+        bakePart(
+          new SphereGeometry(1, 8, 6).scale(0.04, 0.22, 0.11),
+          0x51aeca,
+          0xf2cf9b,
+          0,
+          0.15,
+          -0.6,
+          -0.6,
+        ),
+        bakePart(
+          new SphereGeometry(1, 8, 6).scale(0.04, 0.22, 0.11),
+          0xf2cf9b,
+          0x51aeca,
+          0,
+          -0.14,
+          -0.6,
+          0.6,
+        ),
+        bakePart(
+          new SphereGeometry(1, 8, 6).scale(0.038, 0.18, 0.28),
+          0x7ac3b4,
+          0xe4ebb8,
+          0,
+          0.23,
+          -0.07,
+          -0.4,
+        ),
+      ];
+      for (const side of [-1, 1] as const) {
+        fishParts.push(
+          bakePart(new SphereGeometry(0.054, 6, 5), 0x154858, 0x265d65, side * 0.151, 0.06, 0.33),
+        );
+      }
+      const fishGeo = mergeParts(fishParts);
 
-      const jellyBellGeo = bakePart(
-        new SphereGeometry(0.72, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
-        0xff75c3,
-        0x7ef8ff,
-      );
-      const jellyTentGeo = bakePart(
-        new CylinderGeometry(0.05, 0.02, 1.35, 5),
-        0x7ef8ff,
-        0xffb8f0,
-        0,
-        -0.7,
-        0,
-      );
-      const jellyGeo = mergeParts([jellyBellGeo, jellyTentGeo]);
+      const jellyParts = [
+        bakePart(
+          new SphereGeometry(0.52, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.58).scale(1, 0.72, 1),
+          0xe984a8,
+          0xffd7b5,
+          0,
+          0.07,
+          0,
+        ),
+        bakePart(
+          new TorusGeometry(0.47, 0.035, 6, 16),
+          0xf5b0c6,
+          0xfce9cb,
+          0,
+          0.02,
+          0,
+          Math.PI / 2,
+        ),
+      ];
+      for (let i = 0; i < 5; i++) {
+        const angle = (i / 5) * Math.PI * 2;
+        const x = Math.cos(angle) * 0.25;
+        const z = Math.sin(angle) * 0.25;
+        const tentacle = new QuadraticBezierCurve3(
+          new Vector3(x, 0.02, z),
+          new Vector3(x * 0.35, -0.5, z * 1.3),
+          new Vector3(x * 0.85, -0.76 - (i % 2) * 0.18, z * 0.4),
+        );
+        jellyParts.push(bakePart(new TubeGeometry(tentacle, 7, 0.035, 5), 0x8bb7de, 0xffb8d3));
+      }
+      const jellyGeo = mergeParts(jellyParts);
       this.geometries.push(fishGeo, jellyGeo);
 
       for (let i = 0; i < 12; i++) {
@@ -1449,7 +1668,7 @@ export class CastleInterior3DView {
         this.root.add(rm);
         this.spinCenterpieces.push(rm);
       }
-    } else if (kind === 'crystal') {
+    } else if (kind === 'crystal' && (!local || local.architecture === 'ice')) {
       // Levitating Spinning Ice-Prism Diamond Centerpiece at (+6.8, +4.2)
       parts.push(
         bakePart(new CylinderGeometry(2.3, 2.7, 0.55, 12), 0x1e4d7b, 0x90e0ef, 6.8, 0.28, 4.2),
@@ -1477,19 +1696,24 @@ export class CastleInterior3DView {
       this.root.add(pm);
       this.spinCenterpieces.push(pm);
     } else if (kind === 'mushroom') {
-      // Glowing Dewdrop Fountain (+6.8, +4.2) + 12 Floating Firefly Lanterns!
-      parts.push(
-        bakePart(new CylinderGeometry(2.4, 2.8, 0.55, 16), 0x2d6a4f, 0x95d5b2, 6.8, 0.28, 4.2),
-        bakePart(
-          new SphereGeometry(1.6, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.54),
-          0x52b788,
-          0xffd166,
-          6.8,
-          1.6,
-          4.2,
-        ),
+      if (!local || local.architecture === 'grove') {
+        parts.push(
+          bakePart(new CylinderGeometry(2.4, 2.8, 0.55, 16), 0x2d6a4f, 0x95d5b2, 6.8, 0.28, 4.2),
+          bakePart(
+            new SphereGeometry(1.6, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.54),
+            0x52b788,
+            0xffd166,
+            6.8,
+            1.6,
+            4.2,
+          ),
+        );
+      }
+      const fireflyGeo = bakePart(
+        new OctahedronGeometry(0.22, 0),
+        pal.chandelierCrystalHex,
+        0xffe9a1,
       );
-      const fireflyGeo = bakePart(new OctahedronGeometry(0.22, 0), 0x80ffdb, 0xffe066);
       this.geometries.push(fireflyGeo);
       for (let i = 0; i < 12; i++) {
         const m = new Mesh(fireflyGeo, glowMat);
@@ -1505,6 +1729,8 @@ export class CastleInterior3DView {
           phase: i / 12,
         });
       }
+    } else if (kind === 'princess') {
+      this.populatePrincessSalon(pal, parts, glowParts, glowMat, rng);
     } else if (kind === 'fairy') {
       this.populateFairyGarden(parts, glowParts, glowMat);
       const { x: tx } = FAIRY_FOUNTAIN;
@@ -1526,6 +1752,270 @@ export class CastleInterior3DView {
           phase: i / 14,
         });
       }
+    }
+  }
+
+  private populatePrincessSalon(
+    pal: PalacePalette,
+    parts: BufferGeometry[],
+    glowParts: BufferGeometry[],
+    glowMat: Material,
+    rng: SeededRng,
+  ): void {
+    const champagne = pal.trimGoldHex;
+    const shell = 0xffdfbb;
+    const rose = 0xae366e;
+    const garnet = 0x4d2148;
+    const teal = 0x579c98;
+
+    // An inlaid runway and dress medallions mark the central walkable aisle.
+    for (const side of [-1, 1]) {
+      parts.push(
+        bakePart(new BoxGeometry(0.055, 0.016, 40.9), champagne, shell, side * 2.9, 0.055, 0.75),
+      );
+    }
+    for (let z = -15; z <= 18; z += 3) {
+      parts.push(
+        bakePart(
+          new OctahedronGeometry(0.4),
+          champagne,
+          shell,
+          0,
+          0.06,
+          z,
+          0,
+          0,
+          0,
+          0.55,
+          0.02,
+          1.23,
+        ),
+      );
+      for (const side of [-1, 1]) {
+        parts.push(
+          bakePart(
+            new RingGeometry(0.28, 0.32, 18),
+            champagne,
+            shell,
+            side * 0.34,
+            0.06,
+            z,
+            -Math.PI / 2,
+            0,
+            0,
+            0.9,
+            0.6,
+            1,
+          ),
+        );
+      }
+    }
+    for (const guest of PRINCESS_PALACE_GUESTS) {
+      const { x, z } = guest.pos;
+      const gown = CASTLE_ROYAL_SETS[guest.styleKind];
+      parts.push(
+        bakePart(
+          new CylinderGeometry(1.66, 1.68, 0.052, 48),
+          0xeccaca,
+          gown.gownSecondaryHex,
+          x,
+          0.018,
+          z,
+        ),
+        bakePart(new RingGeometry(1.61, 1.68, 48), champagne, shell, x, 0.047, z, -Math.PI / 2),
+        bakePart(new RingGeometry(1.43, 1.465, 44), champagne, shell, x, 0.047, z, -Math.PI / 2),
+      );
+      for (let trim = 0; trim < 8; trim++) {
+        const angle = (trim * Math.PI) / 4;
+        parts.push(
+          bakePart(
+            new OctahedronGeometry(0.125),
+            shell,
+            champagne,
+            x + Math.cos(angle) * 1.53,
+            0.06,
+            z + Math.sin(angle) * 1.53,
+            0,
+            0,
+            0,
+            1,
+            0.1,
+            1,
+          ),
+        );
+      }
+    }
+
+    // The throne frames a leaded-glass rose window, flanked by floor-length silk.
+    const windowY = 10.15;
+    const windowZ = -23.91;
+    glowParts.push(bakePart(new CircleGeometry(3.85, 56), 0x475f87, 0x986589, 0, windowY, windowZ));
+    parts.push(
+      bakePart(new TorusGeometry(3.92, 0.14, 7, 64), champagne, shell, 0, windowY, windowZ + 0.06),
+      bakePart(new TorusGeometry(3.58, 0.075, 6, 56), champagne, shell, 0, windowY, windowZ + 0.06),
+    );
+    const petal = new Shape();
+    petal.moveTo(0, 0.46);
+    petal.bezierCurveTo(0.34, 1.35, 1.42, 2.76, 0, 3.54);
+    petal.bezierCurveTo(-1.42, 2.76, -0.34, 1.35, 0, 0.46);
+    for (let segment = 0; segment < 10; segment++) {
+      const angle = (segment * Math.PI) / 5;
+      glowParts.push(
+        bakePart(
+          new ShapeGeometry(petal, 14),
+          champagne,
+          shell,
+          0,
+          windowY,
+          windowZ + 0.028,
+          0,
+          0,
+          angle,
+        ),
+        bakePart(
+          new ShapeGeometry(petal, 14).scale(0.86, 0.88, 1).translate(0, 0.14, 0),
+          segment % 2 === 0 ? 0xb85286 : teal,
+          segment % 2 === 0 ? 0xffb5c9 : 0xc1f0df,
+          0,
+          windowY,
+          windowZ + 0.039,
+          0,
+          0,
+          angle,
+        ),
+      );
+    }
+    glowParts.push(
+      bakePart(new CircleGeometry(0.54, 28), champagne, shell, 0, windowY, windowZ + 0.05),
+    );
+    for (const side of [-1, 1] as const) {
+      const x = side * 11.7;
+      const z = -22.7;
+      parts.push(
+        bakePart(createPleatedCurtain(side), garnet, rose, x, 0.4, z),
+        bakePart(
+          new CylinderGeometry(0.13, 0.13, 5.4, 8),
+          champagne,
+          shell,
+          x - side * 2.33,
+          9.36,
+          z,
+          0,
+          0,
+          Math.PI / 2,
+        ),
+        bakePart(new SphereGeometry(0.23, 10, 8), champagne, shell, x + side * 0.4, 9.36, z),
+        bakePart(new BoxGeometry(2.34, 0.11, 0.58), champagne, shell, x - side * 1.04, 4.15, z),
+        bakePart(
+          new ConeGeometry(0.13, 0.57, 10),
+          champagne,
+          shell,
+          x - side * 1.8,
+          3.79,
+          z + 0.36,
+          Math.PI,
+        ),
+      );
+    }
+
+    // Arrangements and pearl lamps create small pools of light alongside the runway.
+    for (const [x, z] of [
+      [-11.5, 8],
+      [11.5, 8],
+      [-12.5, -14.6],
+      [12.5, -14.6],
+    ] as const) {
+      parts.push(
+        bakePart(new CylinderGeometry(0.49, 0.68, 1.45, 12), teal, 0xb6dfd2, x, 0.86, z),
+        bakePart(new CylinderGeometry(0.57, 0.57, 0.14, 14), champagne, shell, x, 1.59, z),
+        bakePart(new CylinderGeometry(0.73, 0.76, 0.22, 14), champagne, shell, x, 0.13, z),
+      );
+      for (let i = 0; i < 8; i++) {
+        const angle = i * 2.4;
+        const radius = i === 0 ? 0.08 : 0.35 + rng.next() * 0.42;
+        const fx = x + Math.cos(angle) * radius;
+        const fz = z + Math.sin(angle) * radius;
+        const fy = 1.76 + rng.next() * 0.75;
+        const petalHex = i % 3 === 0 ? 0xffe0ac : i % 3 === 1 ? 0xe67a94 : rose;
+        parts.push(
+          bakePart(
+            new SphereGeometry(0.25, 8, 6),
+            petalHex,
+            0xffe7d7,
+            fx,
+            fy,
+            fz,
+            0,
+            angle,
+            0,
+            1.1,
+            0.8,
+            1.13,
+          ),
+        );
+        for (let petalIndex = 0; petalIndex < 4; petalIndex++) {
+          const petalAngle = angle + (petalIndex * Math.PI) / 2;
+          parts.push(
+            bakePart(
+              new SphereGeometry(0.16, 6, 5),
+              petalHex,
+              0xffccd0,
+              fx + Math.cos(petalAngle) * 0.16,
+              fy + 0.06,
+              fz + Math.sin(petalAngle) * 0.16,
+              0,
+              petalAngle,
+              0,
+              1.2,
+              0.64,
+              1,
+            ),
+          );
+        }
+      }
+    }
+    for (const [x, z] of [
+      [-15.9, 10.8],
+      [15.9, 11],
+      [-11.5, -1.1],
+      [11.5, -1.1],
+    ] as const) {
+      parts.push(
+        bakePart(new CylinderGeometry(0.37, 0.63, 0.24, 14), champagne, shell, x, 0.14, z),
+        bakePart(new CylinderGeometry(0.08, 0.14, 1.74, 8), champagne, shell, x, 1.02, z),
+        bakePart(new CylinderGeometry(0.46, 0.08, 0.3, 14), champagne, shell, x, 1.85, z),
+      );
+      glowParts.push(bakePart(new SphereGeometry(0.4, 12, 9), 0xf7bfa4, 0xfff4d4, x, 2.3, z));
+    }
+
+    const mote = bakePart(
+      new OctahedronGeometry(0.12),
+      0xf9acbd,
+      0xffe9bd,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0.76,
+      0.32,
+    );
+    this.geometries.push(mote);
+    for (let i = 0; i < 16; i++) {
+      const mesh = new Mesh(mote, glowMat);
+      this.root.add(mesh);
+      this.driftMotes.push({
+        mesh,
+        centerX: (rng.next() - 0.5) * 15,
+        centerZ: -12 + rng.next() * 26,
+        radius: 0.6 + rng.next() * 1.2,
+        minY: 0.5,
+        spanY: 5.8,
+        speed: 0.07 + rng.next() * 0.04,
+        phase: i / 16,
+      });
     }
   }
 

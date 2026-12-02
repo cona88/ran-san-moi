@@ -41,9 +41,9 @@ function startPlaying(opts?: Parameters<typeof createInitialState>[0]): GameStat
 
 describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
   describe('Initial state, reset, and origin stability', () => {
-    it('initializes 14 landmarks, currentLandmarkId null, royal_citadel region, and chapter 0 at spawn', () => {
+    it('initializes 18 landmarks, currentLandmarkId null, royal_citadel region, and chapter 0 at spawn', () => {
       const ready = createInitialState({ seed: 7 });
-      expect(ready.landmarks).toHaveLength(14);
+      expect(ready.landmarks).toHaveLength(18);
       expect(ready.discoveredLandmarkIds).toEqual([]);
       expect(ready.currentLandmarkId).toBeNull();
       expect(ready.discoveredShelterIds).toEqual(['shelter-castle-center']);
@@ -86,8 +86,8 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
   });
 
   describe('Landmarks geometry and worldRadius scaling', () => {
-    it('places all 14 landmarks (6 fantasy + 8 real-world wonders) >= 80u from origin, >= 40u from every shelter, and >= 40u pairwise', () => {
-      expect(DEFAULT_LANDMARKS).toHaveLength(14);
+    it('places all 18 landmarks >= 80u from origin, >= 40u from every shelter, and >= 40u pairwise', () => {
+      expect(DEFAULT_LANDMARKS).toHaveLength(18);
       const kinds = new Set(DEFAULT_LANDMARKS.map((lm) => lm.kind));
       expect(kinds).toEqual(
         new Set([
@@ -105,6 +105,10 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
           'statue_of_liberty',
           'sydney_opera',
           'ha_long_bay',
+          'aurora_palace',
+          'skywater_isles',
+          'moonlit_mushrooms',
+          'noel_village',
         ]),
       );
 
@@ -124,11 +128,11 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       }
     });
 
-    it('preserves the 6 fantasy landmarks at indices 0..5 and adds 8 real-world wonders with rich Vietnamese metadata at indices 6..13', () => {
-      const fantasy = DEFAULT_LANDMARKS.slice(0, 6);
-      const realWonders = DEFAULT_LANDMARKS.slice(6);
+    it('supplies Vietnamese narration for the 10 fantasy and 8 real-world landmarks', () => {
+      const fantasy = DEFAULT_LANDMARKS.filter((landmark) => landmark.isRealWonder === false);
+      const realWonders = DEFAULT_LANDMARKS.filter((landmark) => landmark.isRealWonder === true);
 
-      expect(fantasy).toHaveLength(6);
+      expect(fantasy).toHaveLength(10);
       expect(realWonders).toHaveLength(8);
 
       for (const lm of fantasy) {
@@ -210,7 +214,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       expect(base[0]).not.toBe(DEFAULT_LANDMARKS[0]);
 
       const half = createInitialLandmarks(140);
-      expect(half).toHaveLength(14);
+      expect(half).toHaveLength(18);
       expect(half[0]!.x).toBe(-41);
       expect(half[0]!.z).toBe(-31);
       expect(half[0]!.radius).toBeGreaterThanOrEqual(8);
@@ -282,9 +286,9 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
     });
   });
 
-  describe('Deterministic 8-region biome partitioning (including Fairy Realm)', () => {
-    it('maps center (< 62u), Fairy Realm (< 70u around 205,205), and all 6 outer sectors to the 8 expected regions', () => {
-      expect(Object.keys(ADVENTURE_REGIONS)).toHaveLength(8);
+  describe('Deterministic biome partitioning', () => {
+    it('maps coordinates to the nine expected regions', () => {
+      expect(Object.keys(ADVENTURE_REGIONS)).toHaveLength(9);
       expect(FAIRY_REALM_CENTER).toEqual({ x: 205, z: 205 });
       expect(FAIRY_REALM_RADIUS).toBe(70);
       expect(FAIRY_PALACE_SHELTER_ID).toBe('shelter-fairy-palace');
@@ -304,6 +308,29 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       expect(getRegionAt({ x: 120, z: 180 }).id).toBe('starlight_peaks');
       expect(getRegionAt({ x: 160, z: 0 }).id).toBe('crystal_sanctum');
       expect(getRegionAt({ x: 0, z: 160 }).id).toBe('crystal_sanctum');
+      expect(getRegionAt({ x: 34, z: -221 }).id).toBe('noel_village');
+      expect(getRegionAt({ x: 34, z: -170 }).id).toBe('mushroom_woods');
+    });
+
+    it('discovers the Noel landmark and its region together on a smaller map', () => {
+      const defaultGame = createInitialState();
+      const state = startPlaying({
+        config: { ...defaultGame.config, worldRadius: 140, maxGrid: 280 },
+      });
+      const landmark = findLandmarkById('landmark-noel-village', state.landmarks)!;
+      expect(landmark.x).toBe(17);
+      expect(landmark.z).toBe(Math.round(-221 / 2));
+      expect(getClimateAt(landmark, state.config.worldRadius).id).toBe('winter_noel');
+
+      const entered = stepAdventure({ ...state, snake: [{ x: landmark.x, z: landmark.z }] });
+      expect(entered.currentRegionId).toBe('noel_village');
+      expect(entered.currentLandmarkId).toBe(landmark.id);
+      expect(entered.events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'region_discovered', regionId: 'noel_village' }),
+          expect.objectContaining({ kind: 'landmark_discovered', landmarkId: landmark.id }),
+        ]),
+      );
     });
 
     it('discovers unvisited regions with region_discovered event, zero score/XP change, and zero RNG usage', () => {
@@ -554,7 +581,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
   });
 
   describe('Adventure Compass (findNearestUndiscoveredWonder)', () => {
-    it('finds nearest undiscovered landmark or shelter and returns null when all 25 are discovered', () => {
+    it('finds the nearest undiscovered landmark or shelter until all wonders are discovered', () => {
       const s = startPlaying();
       // At (0, -10), Moon Shrine (0, -92) is distance 82, closer than any outer shelter
       const fromCenter = findNearestUndiscoveredWonder({ x: 0, z: -10 }, s);
@@ -572,7 +599,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
       expect(nearEast!.icon).toBe('💎');
       expect(nearEast!.distance).toBeCloseTo(10, 5);
 
-      // All 12 shelters + 14 landmarks (26 wonders) discovered -> null
+      // All 13 shelters and 18 landmarks are discovered.
       const completed = findNearestUndiscoveredWonder(
         { x: 0, z: 0 },
         {
@@ -582,7 +609,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
           discoveredLandmarkIds: s.landmarks.map((lm) => lm.id),
         },
       );
-      expect(s.shelters.length + s.landmarks.length).toBe(26);
+      expect(s.shelters.length + s.landmarks.length).toBe(31);
       expect(completed).toBeNull();
     });
 
@@ -602,8 +629,8 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
     });
   });
 
-  describe('8-Region Climate Model (REGION_CLIMATES, getClimateForRegion, getClimateAt)', () => {
-    it('defines distinct climates with complete metadata for all 8 kingdom regions', () => {
+  describe('Region climate model', () => {
+    it('defines distinct climates with complete metadata for all nine kingdom regions', () => {
       const expectedClimates: Readonly<Record<AdventureRegionId, BiomeClimateId>> = {
         royal_citadel: 'temperate_sunny',
         fairy_realm: 'enchanted_twilight',
@@ -613,10 +640,11 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
         mermaid_lagoon: 'tropical_lagoon',
         candy_highlands: 'golden_highlands',
         starlight_peaks: 'aurora_peaks',
+        noel_village: 'winter_noel',
       };
 
       const regionIds = Object.keys(ADVENTURE_REGIONS) as AdventureRegionId[];
-      expect(Object.keys(REGION_CLIMATES)).toHaveLength(8);
+      expect(Object.keys(REGION_CLIMATES)).toHaveLength(9);
 
       const seenClimateIds = new Set<BiomeClimateId>();
       for (const regionId of regionIds) {
@@ -631,11 +659,12 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
         expect(climate.accentHex).toBeGreaterThan(0);
         seenClimateIds.add(climate.id);
       }
-      expect(seenClimateIds.size).toBe(8);
+      expect(seenClimateIds.size).toBe(9);
 
       // Cold alpine/aurora regions stay below 0°C while tropical lagoon is warmest
       expect(getClimateForRegion('crystal_sanctum').temperatureC).toBeLessThan(0);
       expect(getClimateForRegion('starlight_peaks').temperatureC).toBeLessThan(0);
+      expect(getClimateForRegion('noel_village').temperatureC).toBeLessThan(0);
       expect(getClimateForRegion('mermaid_lagoon').temperatureC).toBeGreaterThan(
         getClimateForRegion('royal_citadel').temperatureC,
       );
@@ -655,6 +684,7 @@ describe('Colossal Open-World Adventure (src/core/adventure.ts)', () => {
         { pos: { x: -180, z: 120 }, regionId: 'mermaid_lagoon', climateId: 'tropical_lagoon' },
         { pos: { x: 180, z: -120 }, regionId: 'candy_highlands', climateId: 'golden_highlands' },
         { pos: { x: 120, z: 180 }, regionId: 'starlight_peaks', climateId: 'aurora_peaks' },
+        { pos: { x: 34, z: -221 }, regionId: 'noel_village', climateId: 'winter_noel' },
       ];
 
       for (const sample of samples) {

@@ -1,3 +1,7 @@
+import { ADVENTURE_REGIONS, DEFAULT_LANDMARKS } from '../core/adventure';
+import { canRespawnAtCastle } from '../core/castleRespawn';
+import { AGE_PROFILE_NAMES } from '../core/config';
+import { DEFAULT_SHELTERS } from '../core/shelter';
 import type { AgeProfile, Difficulty, GameMode, GameState, VisualTheme } from '../core/types';
 import type { ControllerStatus } from '../input/controls';
 import { el } from './dom';
@@ -30,6 +34,7 @@ const CONTROL_ICONS: readonly ControlIconItem[] = [
 ];
 
 const DEFAULT_PLAYER_NAME = 'Bé Tiên';
+const READY_SUBTITLE = `Phiêu lưu ${Object.keys(ADVENTURE_REGIONS).length} vùng đất • ${DEFAULT_SHELTERS.length} nơi trú ẩn • ${DEFAULT_LANDMARKS.length} kỳ quan`;
 
 export interface OverlayThemeSync {
   onThemeChanged(theme: VisualTheme): void;
@@ -76,6 +81,7 @@ export class GameOverlay {
   private selectedTheme: VisualTheme;
   private selectedAgeProfile: AgeProfile;
   private currentPhase: GameState['phase'] = 'ready';
+  private recoveringAtCastle = false;
   private stateMode: GameMode = 'adventure';
   private stateDifficulty: Difficulty = 'normal';
   private statePlayerName = DEFAULT_PLAYER_NAME;
@@ -97,7 +103,7 @@ export class GameOverlay {
     });
     this.subtitleEl = el('p', {
       className: 'overlay-subtitle',
-      text: '8 Vùng Đất Kỳ Diệu • 12 Lâu Đài & 14 Kỳ Quan Khổng Lồ • Săn Bot 360°',
+      text: READY_SUBTITLE,
     });
     this.praiseEl = el('p', { className: 'overlay-praise hidden' });
     this.eatenByBannerEl = el('p', { className: 'overlay-eaten-banner hidden' });
@@ -111,18 +117,18 @@ export class GameOverlay {
     });
     this.huntTipEl = el('div', {
       className: 'overlay-hunt-tip',
-      text: '🧭 Theo La Bàn khám phá 8 Vùng Đất, 12 Lâu Đài & 14 Kỳ Quan Đồ Sộ • 🧚‍♀️ Vương Quốc Thần Tiên!',
+      text: '🗺️ Mở Bản đồ (I) để tìm trò chơi ngoài trời, Đường Sao và kỳ quan!',
     });
 
     // --- Age Profile Cards ---
+    const { age6: bayName, age9: gaoName } = AGE_PROFILE_NAMES;
     const age6Card = el('button', {
       className: 'age-profile-card',
       type: 'button',
-      ariaLabel: '🐣 Bé 6 Tuổi — Chữ & Hình',
+      ariaLabel: `🐣 ${bayName} — Chữ & Hình`,
     });
     age6Card.dataset['ageProfile'] = 'age6';
-    age6Card.innerHTML =
-      '<span class="age-card-icon">🐣</span><span class="age-card-label">Bé 6 Tuổi</span><span class="age-card-sub">🔤 Chữ & Hình ➔ 🔮</span>';
+    age6Card.innerHTML = `<span class="age-card-icon">🐣</span><span class="age-card-label">${bayName}</span><span class="age-card-sub">🔤 Chữ & Hình ➔ 🔮</span>`;
     age6Card.addEventListener('click', () => {
       this.selectedAgeProfile = 'age6';
       this.renderAgeCards();
@@ -132,11 +138,10 @@ export class GameOverlay {
     const age9Card = el('button', {
       className: 'age-profile-card',
       type: 'button',
-      ariaLabel: '🚀 Bé 9 Tuổi — Ghép Từ & Phép',
+      ariaLabel: `🚀 ${gaoName} — Ghép Từ & Phép`,
     });
     age9Card.dataset['ageProfile'] = 'age9';
-    age9Card.innerHTML =
-      '<span class="age-card-icon">🚀</span><span class="age-card-label">Bé 9 Tuổi</span><span class="age-card-sub">📝 Ghép Từ & Phép ➔ ⚡</span>';
+    age9Card.innerHTML = `<span class="age-card-icon">🚀</span><span class="age-card-label">${gaoName}</span><span class="age-card-sub">📝 Ghép Từ & Phép ➔ ⚡</span>`;
     age9Card.addEventListener('click', () => {
       this.selectedAgeProfile = 'age9';
       this.renderAgeCards();
@@ -167,21 +172,21 @@ export class GameOverlay {
     const chip6 = el('button', {
       className: 'nickname-chip',
       type: 'button',
-      text: '🐣 Bé 6T',
-      ariaLabel: 'Đặt biệt danh Bé 6T',
+      text: `🐣 ${bayName}`,
+      ariaLabel: `Đặt biệt danh ${bayName}`,
     });
     chip6.addEventListener('click', () => {
-      this.playerNameInput.value = 'Bé 6T';
+      this.playerNameInput.value = bayName;
     });
 
     const chip9 = el('button', {
       className: 'nickname-chip',
       type: 'button',
-      text: '🚀 Bé 9T',
-      ariaLabel: 'Đặt biệt danh Bé 9T',
+      text: `🚀 ${gaoName}`,
+      ariaLabel: `Đặt biệt danh ${gaoName}`,
     });
     chip9.addEventListener('click', () => {
-      this.playerNameInput.value = 'Bé 9T';
+      this.playerNameInput.value = gaoName;
     });
 
     const chipPrincess = el('button', {
@@ -394,8 +399,7 @@ export class GameOverlay {
     this.rootEl.dataset['difficulty'] = this.selectedDifficulty;
     this.rootEl.dataset['ageProfile'] = this.selectedAgeProfile;
     this.titleEl.textContent = '✨ Vương Quốc Rắn Phép Thuật 3D';
-    this.subtitleEl.textContent =
-      'Phiêu Lưu 8 Vùng Đất • 12 Lâu Đài & 14 Kỳ Quan Khổng Lồ cùng DualSense';
+    this.subtitleEl.textContent = READY_SUBTITLE;
     this.subtitleEl.classList.remove('hidden');
     this.praiseEl.classList.add('hidden');
     this.eatenByBannerEl.classList.add('hidden');
@@ -443,13 +447,17 @@ export class GameOverlay {
 
   showGameOver(state: GameState, isNewBest: boolean): void {
     this.currentPhase = 'gameover';
+    this.recoveringAtCastle = canRespawnAtCastle(state);
     this.stateMode = state.mode;
     this.stateDifficulty = state.difficulty;
     this.statePlayerName = state.playerName;
     this.selectedMode = state.mode;
     this.selectedDifficulty = state.difficulty;
 
-    if (state.won) {
+    if (this.recoveringAtCastle) {
+      this.titleEl.textContent = '✨ Đang hồi sinh';
+      this.praiseEl.textContent = 'Bé sẽ tỉnh dậy ở một lâu đài ngẫu nhiên với đầy tim.';
+    } else if (state.won) {
       this.titleEl.textContent = '👑 Chiến Thắng Vương Quốc!';
       this.praiseEl.textContent = 'Bé đã hoàn thành 5 Phút Phiêu Lưu Phép Thuật tuyệt vời!';
     } else if (isNewBest) {
@@ -473,7 +481,10 @@ export class GameOverlay {
     }
 
     this.subtitleEl.classList.add('hidden');
-    this.newBestBadge.classList.toggle('hidden', !isNewBest && !state.won);
+    this.newBestBadge.classList.toggle(
+      'hidden',
+      this.recoveringAtCastle || (!isNewBest && !state.won),
+    );
     this.newBestBadge.textContent = state.won ? '👑 CHIẾN THẮNG TOÀN BỘ! 👑' : '★ KỶ LỤC MỚI! ★';
 
     this.rankValEl.textContent = `#${state.playerRank}`;
@@ -482,18 +493,22 @@ export class GameOverlay {
     this.questsValEl.textContent = String(state.questsSolved);
     this.scoreSublineEl.textContent = `✨ ${state.score} • 🏆 ${state.best}`;
 
-    this.statsGrid.classList.remove('hidden');
-    this.scoreSublineEl.classList.remove('hidden');
+    this.statsGrid.classList.toggle('hidden', this.recoveringAtCastle);
+    this.scoreSublineEl.classList.toggle('hidden', this.recoveringAtCastle);
     this.praiseEl.classList.remove('hidden');
     this.controllerLine.classList.add('hidden');
     this.huntTipEl.classList.add('hidden');
-    this.ageCardsRow.classList.remove('hidden');
-    this.nicknameRow.classList.remove('hidden');
-    this.setupSection.classList.remove('hidden');
+    this.ageCardsRow.classList.toggle('hidden', this.recoveringAtCastle);
+    this.nicknameRow.classList.toggle('hidden', this.recoveringAtCastle);
+    this.setupSection.classList.toggle('hidden', this.recoveringAtCastle);
     this.guideSection.classList.add('hidden');
     this.secondaryBtn.classList.add('hidden');
-    this.primaryBtn.textContent = '🔄 Chơi Lại Ngay (✕)';
-    this.ctaHintEl.textContent = 'Bấm ✕ trên DualSense hoặc Enter để chơi ván mới!';
+    this.primaryBtn.textContent = this.recoveringAtCastle
+      ? '✨ Hồi Sinh Ngay'
+      : '🔄 Chơi Lại Ngay (✕)';
+    this.ctaHintEl.textContent = this.recoveringAtCastle
+      ? 'Tự hồi sinh sau vài giây • Bấm ✕ hoặc Enter để hồi sinh ngay'
+      : 'Bấm ✕ trên DualSense hoặc Enter để chơi ván mới!';
     this.renderSelections();
     this.renderAgeCards();
     this.rootEl.classList.remove('hidden');
@@ -511,6 +526,10 @@ export class GameOverlay {
   private handlePrimaryClick(): void {
     if (this.currentPhase === 'paused') {
       this.callbacks.onResumeGame();
+      return;
+    }
+    if (this.currentPhase === 'gameover' && this.recoveringAtCastle) {
+      this.callbacks.onRespawnAtCastle();
       return;
     }
     const playerName = this.getSelectedPlayerName();

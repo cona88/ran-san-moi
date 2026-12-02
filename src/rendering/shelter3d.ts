@@ -29,6 +29,13 @@ import type {
   ShelterHouse,
 } from '../core/types';
 import { cellToWorld } from './world';
+import { createPrincessPalaceExterior } from './princessPalaceExterior3d';
+import {
+  createAcornLodge,
+  createMushroomTowerCourt,
+  createPrismTwinTowers,
+  createSnowflakeCathedral,
+} from './castleVariantExteriors3d';
 import {
   animateCastlePrecinct,
   attachCastlePrecinct,
@@ -409,6 +416,7 @@ interface ShelterVisualEntry {
  */
 function createMushroomHouse(shelter: ShelterHouse): Group {
   const house = new Group();
+  house.name = 'mushroom-cottage-exterior';
   const capColor = shelter.colorHex;
 
   // 1. Mushroom Stem / Stalk (tapered rounded ivory cylinder with subtle organic bark grain)
@@ -720,7 +728,6 @@ function createMushroomHouse(shelter: ShelterHouse): Group {
     house.add(spore);
   }
 
-  attachCastlePrecinct(house, shelter);
   return house;
 }
 
@@ -1233,6 +1240,7 @@ function createCastleHouse(shelter: ShelterHouse): Group {
  */
 function createCrystalSanctuary(shelter: ShelterHouse): Group {
   const house = new Group();
+  house.name = 'crystal-geode-exterior';
   const crystalColor = shelter.colorHex;
 
   const daisMat = pbrMat(
@@ -1379,7 +1387,6 @@ function createCrystalSanctuary(shelter: ShelterHouse): Group {
   runeRing.position.y = 1.09;
   house.add(runeRing);
 
-  attachCastlePrecinct(house, shelter);
   return house;
 }
 
@@ -3032,11 +3039,21 @@ export function createShelterVisual(shelter: ShelterHouse): ShelterVisualEntry {
     case 'fairy':
       houseGroup = createFairyQueenPalace(shelter);
       break;
+    case 'princess':
+      houseGroup = createPrincessPalaceExterior();
+      break;
     case 'mushroom':
-      houseGroup = createMushroomHouse(shelter);
+      if (shelter.id === 'shelter-mushroom-south') houseGroup = createAcornLodge(shelter);
+      else if (shelter.id === 'shelter-mushroom-nw') {
+        houseGroup = createMushroomTowerCourt(shelter);
+      } else houseGroup = createMushroomHouse(shelter);
+      attachCastlePrecinct(houseGroup, shelter);
       break;
     case 'crystal':
-      houseGroup = createCrystalSanctuary(shelter);
+      if (shelter.id === 'shelter-crystal-west') houseGroup = createSnowflakeCathedral(shelter);
+      else if (shelter.id === 'shelter-crystal-se') houseGroup = createPrismTwinTowers(shelter);
+      else houseGroup = createCrystalSanctuary(shelter);
+      attachCastlePrecinct(houseGroup, shelter);
       break;
     case 'mermaid':
       houseGroup = createMermaidPalace(shelter);
@@ -3711,7 +3728,7 @@ function buildWaystonesInto(group: Group, shelters: readonly ShelterHouse[]): vo
  * 3D Rendering Controller for Snake Shelters (Fairy Houses) and the Sky Monster Calamity.
  *
  * Responsibilities:
- * - Renders 11 Grand Sanctuary Castles, Palaces & Fairy Houses with lush fairytale architecture.
+ * - Renders 13 Grand Sanctuary Castles, Palaces & Fairy Houses with lush fairytale architecture.
  * - Renders decorative enchanted waystone arches along royal avenues toward the grand palaces.
  * - Smoothly manages the glowing protective domes, ground boundary rings, and soothing entrance auras.
  * - Renders the Sky Monster Calamity: soaring across clouds during warning, casting moving ground shadows,

@@ -90,6 +90,15 @@ import {
   stepRoamingMonsters,
 } from './shelter';
 import { createInitialLandmarks, stepAdventure } from './adventure';
+import { respawnAtCastle } from './castleRespawn';
+import {
+  cancelOutdoorActivity,
+  createOutdoorActivities,
+  interactOutdoorActivity,
+  outdoorSpeedMultiplier,
+  stepOutdoorActivities,
+} from './outdoorActivities';
+import { createInitialStarTrails, stepStarTrails } from './starTrails';
 import {
   castleInteract,
   createInitialWardrobe,
@@ -97,6 +106,8 @@ import {
   enterCastle,
   equipCastleItem,
   exitCastle,
+  fitPrincessStyle,
+  setMermaidStory,
   steerCastleInterior,
   stepCastleInterior,
   turnCastleInterior,
@@ -337,6 +348,11 @@ function freshBoard(
     bots: botRes.bots,
     activeBossId: null,
   });
+  const sameWorldRadius = config.worldRadius === state.config.worldRadius;
+  const landmarks =
+    (sameWorldRadius ? state.landmarks : undefined) ?? createInitialLandmarks(config.worldRadius);
+  const shelters =
+    (sameWorldRadius ? state.shelters : undefined) ?? createInitialShelters(config.worldRadius);
 
   return withStarterQuest({
     phase,
@@ -414,19 +430,18 @@ function freshBoard(
     lightningBolts: [],
     aoeBlasts: [],
     frostZones: [],
-    shelters: state.shelters ?? createInitialShelters(config.worldRadius),
+    shelters,
     discoveredShelterIds: ['shelter-castle-center'],
-    landmarks:
-      state.landmarks && config.worldRadius === state.config.worldRadius
-        ? state.landmarks
-        : createInitialLandmarks(config.worldRadius),
+    landmarks,
     discoveredLandmarkIds: [],
     currentLandmarkId: null,
     visitedRegionIds: ['royal_citadel'],
     currentRegionId: 'royal_citadel',
     adventureChapter: 0,
+    starTrails: createInitialStarTrails(config, landmarks),
+    outdoorActivities: createOutdoorActivities(config),
     roamingMonsters:
-      state.roamingMonsters && state.roamingMonsters.length > 0
+      sameWorldRadius && state.roamingMonsters && state.roamingMonsters.length > 0
         ? state.roamingMonsters
         : createInitialRoamingMonsters(5, config.worldRadius),
     monsterEvent: createInitialMonsterEvent(config),
@@ -489,6 +504,7 @@ export function createInitialState(options: NewGameOptions = {}): GameState {
     bots: botRes.bots,
     activeBossId: null,
   });
+  const landmarks = createInitialLandmarks(config.worldRadius);
 
   return withStarterQuest({
     phase: 'ready',
@@ -568,12 +584,14 @@ export function createInitialState(options: NewGameOptions = {}): GameState {
     frostZones: [],
     shelters: createInitialShelters(config.worldRadius),
     discoveredShelterIds: ['shelter-castle-center'],
-    landmarks: createInitialLandmarks(config.worldRadius),
+    landmarks,
     discoveredLandmarkIds: [],
     currentLandmarkId: null,
     visitedRegionIds: ['royal_citadel'],
     currentRegionId: 'royal_citadel',
     adventureChapter: 0,
+    starTrails: createInitialStarTrails(config, landmarks),
+    outdoorActivities: createOutdoorActivities(config),
     roamingMonsters: createInitialRoamingMonsters(5, config.worldRadius),
     monsterEvent: createInitialMonsterEvent(config),
     inShelter: false,
@@ -683,6 +701,7 @@ function step(state: GameState): GameState {
   if (state.playerSlowTicks > 0 && !isAirborne) {
     moveSpeed *= FROST_SLOW_MULT;
   }
+  moveSpeed *= outdoorSpeedMultiplier(state);
 
   const safeRadius = Math.max(2, config.worldRadius - WORLD_EDGE_PAD);
   const rawNext: Vec2 = {
@@ -837,6 +856,10 @@ function step(state: GameState): GameState {
   for (const orb of working.orbs) {
     const dx = nextHead.x - orb.x;
     const dz = nextHead.z - orb.z;
+    if (Math.abs(dx) > magnetRadius || Math.abs(dz) > magnetRadius) {
+      remainingOrbs.push(orb);
+      continue;
+    }
     const dist = Math.hypot(dx, dz);
     if (dist <= magnetRadius) {
       const pull =
@@ -1266,6 +1289,10 @@ function step(state: GameState): GameState {
   working = applyDifficultyMagicRecovery(working);
   working = stepSilkWebs(working);
   working = stepAdventure(working);
+  if (working.outdoorActivities.active === null) {
+    working = stepStarTrails(working, working.prevSnake[0]);
+  }
+  working = stepOutdoorActivities(working, working.prevSnake[0]);
   working = syncSnakeLengthToLevel(working);
 
   if (working.castleInterior === null) {
@@ -1415,10 +1442,19 @@ export const SHELTER_HEAL_FIRST_TICK = 15;
 export const SHELTER_HEAL_INTERVAL_TICKS = 20;
 
 function clearOnGameover(next: GameState): GameState {
-  return next.phase === 'gameover' &&
-    (next.hostileProjectiles.length > 0 || next.playerSlowTicks > 0)
-    ? { ...next, hostileProjectiles: [], playerSlowTicks: 0 }
-    : next;
+  if (next.phase !== 'gameover') return next;
+  next = cancelOutdoorActivity(next);
+  const trails = next.starTrails;
+  const hasTrailInProgress = trails.active !== null || trails.retryBlockedId !== null;
+  if (next.hostileProjectiles.length === 0 && next.playerSlowTicks === 0 && !hasTrailInProgress) {
+    return next;
+  }
+  return {
+    ...next,
+    hostileProjectiles: [],
+    playerSlowTicks: 0,
+    starTrails: hasTrailInProgress ? { ...trails, active: null, retryBlockedId: null } : trails,
+  };
 }
 
 export function reduce(state: GameState, action: GameAction): GameState {
@@ -1600,6 +1636,9 @@ export function reduce(state: GameState, action: GameAction): GameState {
     case 'resume':
       return state.phase === 'paused' ? { ...state, phase: 'playing', events: [] } : state;
 
+    case 'respawn_at_castle':
+      return respawnAtCastle(state);
+
     case 'reset':
       return freshBoard(
         state,
@@ -1621,6 +1660,9 @@ export function reduce(state: GameState, action: GameAction): GameState {
           state.difficulty,
           action.ageProfile,
         );
+        if (config.worldRadius !== state.config.worldRadius) {
+          return freshBoard(next, 'ready');
+        }
         if (config !== state.config) {
           next = { ...next, config, hearts: config.initialHearts, maxHearts: config.maxHearts };
         }
@@ -1662,8 +1704,10 @@ export function reduce(state: GameState, action: GameAction): GameState {
       }
       return togglePrincess(state);
 
-    case 'enter_castle':
-      return enterCastle(state, action.shelterId);
+    case 'enter_castle': {
+      const next = enterCastle(state, action.shelterId);
+      return next.castleInterior ? cancelOutdoorActivity(next) : next;
+    }
 
     case 'exit_castle':
       return exitCastle(state);
@@ -1671,7 +1715,21 @@ export function reduce(state: GameState, action: GameAction): GameState {
     case 'equip_castle_item':
       return equipCastleItem(state, action.slot, action.kind);
 
+    case 'fit_princess_style':
+      return fitPrincessStyle(state, action.styleKind);
+
+    case 'set_mermaid_story':
+      return setMermaidStory(state, action.open);
+
     case 'castle_interact':
       return castleInteract(state, action.activity);
+
+    case 'outdoor_interact': {
+      const next = interactOutdoorActivity(state, action.activityId);
+      return next.level !== state.level ? syncSnakeLengthToLevel(next) : next;
+    }
+
+    case 'outdoor_cancel':
+      return state.phase === 'playing' ? cancelOutdoorActivity(state) : state;
   }
 }

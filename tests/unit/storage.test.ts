@@ -58,7 +58,7 @@ describe('storage: settings', () => {
     });
   });
 
-  it('round-trips a full settings object including honeycomb_arena and playerName', () => {
+  it('round-trips a full settings object including playerName and ageProfile', () => {
     const custom = {
       mode: 'cozy' as const,
       difficulty: 'hard' as const,
@@ -98,36 +98,21 @@ describe('storage: settings', () => {
     expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
   });
 
-  it('sanitizes unknown mode, difficulty, theme, and blank playerName values', () => {
+  it('uses defaults for invalid settings fields', () => {
     localStorage.setItem(
       'neonSnakeSettings',
       JSON.stringify({
         mode: 'ultra',
         difficulty: 'extreme',
         theme: 'cyberpunk',
-        sound: true,
+        sound: 'yes',
         music: 'yes',
         vibration: 1,
         playerName: '   ',
+        ageProfile: 'age12',
       }),
     );
     expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
-  });
-
-  it('falls back ageProfile to age6 when missing or invalid in old saved JSON', () => {
-    localStorage.setItem(
-      'neonSnakeSettings',
-      JSON.stringify({ mode: 'adventure', difficulty: 'normal' }),
-    );
-    expect(loadSettings().ageProfile).toBe('age6');
-
-    localStorage.setItem('neonSnakeSettings', JSON.stringify({ ageProfile: 'age12' }));
-    expect(loadSettings().ageProfile).toBe('age6');
-  });
-
-  it('round-trips ageProfile = age9', () => {
-    saveSettings({ ...DEFAULT_SETTINGS, ageProfile: 'age9' });
-    expect(loadSettings().ageProfile).toBe('age9');
   });
 });
 
@@ -138,16 +123,24 @@ describe('storage: player identity', () => {
     expect(loadPlayerId()).toBe(id);
   });
 
-  it('nickname defaults to null until set', () => {
-    expect(loadNickname()).toBeNull();
-  });
-
   it('round-trips a nickname, capped at 16 chars', () => {
     saveNickname('A Very Long Nickname Indeed');
     expect(loadNickname()).toBe('A Very Long Nick'.slice(0, 16));
   });
 
+  it.each([
+    ['Bé 6T', 'bé Bay'],
+    ['Bé 9T', 'Bé Gao'],
+  ])('renames the saved preset %s to %s', (oldName, newName) => {
+    localStorage.setItem('neonSnakeNickname', oldName);
+    localStorage.setItem('neonSnakeSettings', JSON.stringify({ playerName: oldName }));
+
+    expect(loadNickname()).toBe(newName);
+    expect(loadSettings().playerName).toBe(newName);
+  });
+
   it('loadOrCreateNickname persists default Bé Tiên when none is set', () => {
+    expect(loadNickname()).toBeNull();
     const first = loadOrCreateNickname();
     expect(first).toBe('Bé Tiên');
     expect(loadNickname()).toBe('Bé Tiên');

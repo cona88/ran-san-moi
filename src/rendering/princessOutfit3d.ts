@@ -159,13 +159,13 @@ export function buildFairyWing(upper: boolean, membraneMat: Material, veinMat: M
   const positions: number[] = [center.x * span, center.y * chord, surfaceZ(center.x, center.y)];
   const colors: number[] = [];
   const indices: number[] = [];
-  const aqua = new Color(upper ? 0x81e5ee : 0x95f3d0);
-  const rose = new Color(upper ? 0xd8a8ee : 0xffb9d5);
-  const shell = new Color(0xfff6d9);
+  const iceBlue = new Color(upper ? 0x70c5ff : 0x77e3f1);
+  const violet = new Color(upper ? 0xc4b4f5 : 0xaab9fa);
+  const frost = new Color(0xeffbff);
   const tint = new Color();
   const pushColor = (x: number, t: number): void => {
-    tint.copy(aqua).lerp(rose, Math.max(0, (x - 0.33) / 0.67) * 0.92);
-    tint.lerp(shell, t ** 5 * 0.43);
+    tint.copy(iceBlue).lerp(violet, Math.max(0, (x - 0.33) / 0.67) * 0.92);
+    tint.lerp(frost, t ** 5 * 0.43);
     colors.push(tint.r, tint.g, tint.b, 0.23 + 0.46 * t ** 3);
   };
   pushColor(center.x, 0);

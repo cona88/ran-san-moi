@@ -1,5 +1,6 @@
 /** Public API of the pure open-world game core. */
 export { SNAKE_FORMS } from './types';
+export { getCastleTreasure, type CastleTreasure } from './castleTreasures';
 export type {
   AbsorbedBotPower,
   AdventureRegion,
@@ -64,6 +65,9 @@ export type {
   SkyLightningBolt,
   SnakeForm,
   SprayKind,
+  StarTrailRoute,
+  StarTrailRun,
+  StarTrailsState,
   Vec2,
   VisualTheme,
   WorldLandmark,
@@ -212,6 +216,7 @@ export {
   createInitialMonsterEvent,
   createInitialRoamingMonsters,
   createInitialShelters,
+  PRINCESS_PALACE_SHELTER_ID,
   DEFAULT_MONSTER_SPEED,
   DEFAULT_ROAMING_MONSTERS,
   DEFAULT_SHELTERS,
@@ -313,6 +318,11 @@ export {
   type NearestWonderTarget,
 } from './adventure';
 export {
+  createInitialStarTrails,
+  STAR_TRAIL_CHECKPOINT_RADIUS,
+  stepStarTrails,
+} from './starTrails';
+export {
   ACTIVITY_ZONE_RADIUS,
   CASTLE_ACTIVITIES,
   CASTLE_ACTIVITY_KINDS,
@@ -321,6 +331,7 @@ export {
   CASTLE_ROYAL_SETS,
   CASTLE_ZONE_ACTIVITY,
   canTalkToFairyGuide,
+  canTalkToMermaidHost,
   castleActivityApproachT,
   castleActivityPerformTicks,
   castleInteract,
@@ -332,10 +343,14 @@ export {
   EXIT_GATE_RADIUS,
   exitCastle,
   FAIRY_GUIDE_NAME_VI,
+  MERMAID_HOST_NAME_VI,
+  MERMAID_STORY_VI,
   FAIRY_TOUR_ARRIVAL,
   FAIRY_TOUR_STOPS,
   FAIRY_TOUR_WELCOME,
+  fitPrincessStyle,
   FURNITURE_ZONE_RADIUS,
+  findNearbyPrincessGuest,
   getAdjacentSignatureShelterId,
   INTERIOR_BOUNDS,
   INTERIOR_DASH_SPEED,
@@ -343,6 +358,7 @@ export {
   INTERIOR_TURN_RATE,
   INTERIOR_WALK_SPEED,
   PEDESTAL_AUTO_EQUIP_RADIUS,
+  PRINCESS_PALACE_GUESTS,
   SIGNATURE_PALACE_KINDS,
   SIGNATURE_PALACE_SHELTER_IDS,
   steerCastleInterior,
@@ -350,4 +366,5 @@ export {
   turnCastleInterior,
   type CastleActivitySpec,
   type EnterCastleOptions,
+  type PrincessPalaceGuest,
 } from './castleInterior';

@@ -1,0 +1,117 @@
+.outdoor-activities {
+  --outdoor-accent: #a2e9e8;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  width: min(460px, 100%);
+  padding: 7px 9px;
+  background: linear-gradient(115deg, #172d44f5, #1c1a37f5 70%);
+  border: 1px solid color-mix(in srgb, var(--outdoor-accent) 68%, #1e2546);
+  border-radius: 11px;
+  box-shadow: 0 5px 15px #10072172;
+  color: #fffbf1;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.outdoor-activity-info {
+  min-width: 0;
+}
+
+.outdoor-activity-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.outdoor-activity-title {
+  color: var(--outdoor-accent);
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.outdoor-activity-counter {
+  color: #fff4d0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.outdoor-activities.is-urgent .outdoor-activity-counter {
+  color: #ffabc2;
+}
+
+.outdoor-activity-hint {
+  margin: 2px 0 0;
+  color: #e4e7f3;
+  font-size: 11px;
+}
+
+.outdoor-activity-arrow {
+  display: inline-block;
+  margin-inline-end: 5px;
+  color: var(--outdoor-accent);
+}
+
+.outdoor-activity-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.outdoor-activity-primary,
+.outdoor-activity-cancel {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid #ffffff4d;
+  border-radius: 7px;
+  background: #2d4562;
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.outdoor-activity-primary:hover,
+.outdoor-activity-primary:focus-visible,
+.outdoor-activity-cancel:hover,
+.outdoor-activity-cancel:focus-visible,
+.outdoor-activity-primary.is-ready {
+  border-color: var(--outdoor-accent);
+  background: var(--outdoor-accent);
+  color: #121d31;
+}
+
+.outdoor-activity-cancel {
+  min-width: 32px;
+  background: #2d2945;
+}
+
+@media (max-width: 430px) {
+  .outdoor-activities {
+    padding: 5px 7px;
+    gap: 4px;
+  }
+
+  .outdoor-activity-hint {
+    line-height: 1.2;
+  }
+
+  .outdoor-activity-primary,
+  .outdoor-activity-cancel {
+    min-height: 40px;
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+
+  .outdoor-activity-cancel {
+    min-width: 36px;
+  }
+}

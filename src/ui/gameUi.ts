@@ -1,4 +1,5 @@
 import { ADVENTURE_REGIONS, CASTLE_ACTIVITIES, CASTLE_ROYAL_SETS, findLandmarkById } from '../core';
+import { getCastleTreasure } from '../core/castleTreasures';
 import { FORM_METADATA } from '../core/config';
 import type {
   AgeProfile,
@@ -23,8 +24,10 @@ import { CrownRadarArrow } from './crownArrow';
 import { el } from './dom';
 import { FairySkillButtons } from './fairySkills';
 import { HudBar } from './hud';
+import { KingdomAtlas } from './kingdomAtlas';
 import { LeaderboardPanel } from './leaderboard';
 import { MagicBar } from './magicBar';
+import { OutdoorActivitiesUI } from './outdoorActivities';
 import { GameOverlay } from './overlay';
 import { ScorePopups } from './popups';
 import { PrincessButton } from './princessButton';
@@ -108,6 +111,8 @@ export class GameUI {
   private readonly princessButton: PrincessButton;
   private readonly castleInteriorUi: CastleInteriorUI;
   private readonly survivalFx: SurvivalFx;
+  private readonly atlas: KingdomAtlas;
+  private readonly outdoorActivities: OutdoorActivitiesUI;
 
   private readonly adventureCrestEl: HTMLElement;
   private readonly adventureCrestKicker: HTMLElement;
@@ -131,7 +136,6 @@ export class GameUI {
   private lastPhase: GamePhase | '' = '';
   private bestAtRunStart = 0;
   private wasControllerConnected = false;
-  private lastButterflyKey = '';
   private lastEffectsKey = '';
   private lastFrostPopupMs = -Infinity;
   private readonly flashTimers = new Map<
@@ -173,6 +177,14 @@ export class GameUI {
     this.bossBar = new BossBar(this.topStackEl);
     this.absorbedPower = new AbsorbedPowerBanner(this.topStackEl);
     this.questBanner = new QuestBanner(this.topStackEl, callbacks);
+    this.atlas = new KingdomAtlas(
+      this.shellEl,
+      this.topStackEl,
+      callbacks.onToggleAtlas,
+      callbacks.onCloseAtlas,
+      callbacks.onSpeakLandmark,
+    );
+    this.outdoorActivities = new OutdoorActivitiesUI(this.topStackEl, callbacks);
     this.leaderboard = new LeaderboardPanel(this.hud.getRightDock());
     this.boosters = new BoosterButtons(this.shellEl, callbacks);
     this.crownArrow = new CrownRadarArrow(this.shellEl);
@@ -274,7 +286,17 @@ export class GameUI {
     return this.overlay;
   }
 
+  openAtlas(state: GameState): boolean {
+    return this.atlas.open(state);
+  }
+
+  closeAtlas(): boolean {
+    return this.atlas.close();
+  }
+
   syncState(state: GameState): void {
+    this.atlas.sync(state);
+    this.outdoorActivities.syncState(state);
     this.hud.syncState(state);
     this.bossBar.syncState(state);
     this.absorbedPower.syncState(state);
@@ -297,29 +319,13 @@ export class GameUI {
       this.shellEl.classList.toggle('in-castle-interior', inCastleInterior);
       this.shellEl.classList.toggle('butterfly-flying', isFlying);
       this.shellEl.classList.toggle('spraying', isSpraying);
-      const fairyDock = this.shellEl.querySelector<HTMLElement>('#fairy-skills');
-      fairyDock?.classList.toggle('butterfly-flying', isFlying);
-    }
-
-    const butterflyKey = `${state.butterflyStage}/${state.butterflyCharge >= 100 ? 1 : 0}`;
-    if (butterflyKey !== this.lastButterflyKey) {
-      this.lastButterflyKey = butterflyKey;
-      const butterflyBtn = this.shellEl.querySelector<HTMLElement>(
-        '#fairy-skills [data-skill="butterfly"]',
-      );
-      if (butterflyBtn) {
-        butterflyBtn.classList.toggle(
-          'is-butterfly-ready',
-          state.butterflyStage === 'caterpillar' && state.butterflyCharge >= 100,
-        );
-        butterflyBtn.classList.toggle('is-cocoon', state.butterflyStage === 'cocoon');
-      }
     }
 
     if (state.phase !== this.lastPhase) {
       if (
         state.phase === 'playing' &&
-        (this.lastPhase === 'ready' || this.lastPhase === 'gameover' || this.lastPhase === '')
+        (this.lastPhase === 'ready' || this.lastPhase === 'gameover' || this.lastPhase === '') &&
+        !state.events.some((event) => event.kind === 'castle_respawn')
       ) {
         this.bestAtRunStart = state.best;
       }
@@ -350,6 +356,7 @@ export class GameUI {
   syncController(status: ControllerStatus): void {
     this.hud.syncController(status);
     this.overlay.syncController(status);
+    this.outdoorActivities.syncController(status.connected);
 
     if (!this.wasControllerConnected && status.connected) {
       this.wasControllerConnected = true;
@@ -629,6 +636,10 @@ export class GameUI {
       case 'gameover':
         break;
 
+      case 'castle_respawn':
+        this.showToast('Hồi sinh tại lâu đài', event.messageVi ?? 'Bé đã hồi phục đầy tim!', '🏰');
+        break;
+
       case 'flower_bloom': {
         if (screenPos) {
           this.popups.spawnCelebration(screenPos.x, screenPos.y, '🌸 Nở Hoa!', '#ff7ac6');
@@ -825,7 +836,10 @@ export class GameUI {
             variant: 'region',
             kicker: '✦ VÙNG ĐẤT MỚI ✦',
             title: reg?.nameVi ?? '🗺️ Vùng Đất Huyền Thoại',
-            subtitle: 'Khám phá vùng đất mới của Vương Quốc ✨',
+            subtitle:
+              reg?.id === 'mermaid_lagoon'
+                ? 'Theo lối đèn vỏ sò để đến cung điện của Ngọc Trai.'
+                : 'Khám phá vùng đất mới của Vương Quốc ✨',
             durationMs: 2600,
           });
         }
@@ -998,6 +1012,89 @@ export class GameUI {
         break;
       }
 
+      case 'outdoor_progress': {
+        const activity = state.outdoorActivities.sites.find(
+          ({ id }) => id === event.outdoorActivityId,
+        );
+        if (screenPos && activity) {
+          const progress = state.outdoorActivities.active?.nextCheckpointIndex ?? 0;
+          this.popups.spawnCelebration(
+            screenPos.x,
+            screenPos.y,
+            `${activity.icon} ${progress}/${activity.checkpoints.length}`,
+            `#${activity.colorHex.toString(16).padStart(6, '0')}`,
+          );
+        }
+        break;
+      }
+
+      case 'outdoor_complete':
+      case 'outdoor_timeout': {
+        const activity = state.outdoorActivities.sites.find(
+          ({ id }) => id === event.outdoorActivityId,
+        );
+        if (activity) {
+          const complete = event.kind === 'outdoor_complete';
+          this.showToast(
+            activity.nameVi,
+            event.messageVi ?? '',
+            complete ? '🏆' : '⏳',
+          );
+          if (complete && screenPos && event.points) {
+            this.popups.spawnCelebration(
+              screenPos.x,
+              screenPos.y,
+              `🏆 +${event.points}`,
+              '#ffd866',
+            );
+          }
+        }
+        break;
+      }
+
+      case 'star_trail_start': {
+        const trail = state.starTrails.routes.find((item) => item.id === event.trailId);
+        if (trail) this.showToast(trail.nameVi, event.messageVi ?? '', trail.icon);
+        break;
+      }
+
+      case 'star_trail_progress': {
+        const run = state.starTrails.active;
+        if (screenPos && run) {
+          const trail = state.starTrails.routes.find((item) => item.id === event.trailId);
+          const item = trail?.collectibles?.[run.nextCheckpointIndex - 2];
+          this.popups.spawnCelebration(
+            screenPos.x,
+            screenPos.y,
+            item ? `${item.icon} ${item.nameVi}` : `⭐ ${run.nextCheckpointIndex - 1}`,
+            '#ffe6a0',
+          );
+        }
+        break;
+      }
+
+      case 'star_trail_complete': {
+        const trail = state.starTrails.routes.find((item) => item.id === event.trailId);
+        if (screenPos) {
+          this.popups.spawnCelebration(
+            screenPos.x,
+            screenPos.y,
+            `🏆 +${event.points ?? 0}`,
+            '#ffd866',
+          );
+        }
+        const title = trail?.collectibles ? `${trail.nameVi} hoàn thành!` : 'Chinh phục Đường Sao!';
+        this.showToast(title, event.messageVi ?? '', '🏆');
+        break;
+      }
+
+      case 'star_trail_timeout': {
+        const trail = state.starTrails.routes.find((item) => item.id === event.trailId);
+        const title = trail?.collectibles ? trail.nameVi : 'Đường Sao';
+        this.showToast(`${title} đã hết giờ`, event.messageVi ?? '', '⏳');
+        break;
+      }
+
       case 'castle_enter_interior': {
         const interior = state.castleInterior;
         const set = interior ? CASTLE_ROYAL_SETS[interior.shelterKind] : null;
@@ -1047,6 +1144,11 @@ export class GameUI {
         const act = event.activity;
         if (!act) break;
         const spec = CASTLE_ACTIVITIES[act];
+        if (act === 'open_chest' && event.shelterId && event.shelterKind) {
+          const treasure = getCastleTreasure(event.shelterId, event.shelterKind);
+          this.showToast('Bảo vật lâu đài', event.messageVi ?? treasure.nameVi, treasure.emoji);
+          break;
+        }
         if (act === 'eat_cake' && screenPos) {
           this.popups.spawnCelebration(
             screenPos.x,
@@ -1242,6 +1344,8 @@ export class GameUI {
     this.princessButton.dispose();
     this.castleInteriorUi.dispose();
     this.survivalFx.dispose();
+    this.atlas.dispose();
+    this.outdoorActivities.dispose();
     this.adventureCrestEl.remove();
     this.topStackEl.remove();
     this.shellEl.remove();

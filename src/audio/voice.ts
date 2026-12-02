@@ -1,4 +1,5 @@
 import { findLandmarkById, getLandmarkNarrationVi } from '../core/adventure';
+import { getCastleTreasure } from '../core/castleTreasures';
 import type { AgeProfile, BrainQuest, GameEvent, GameState, WorldLandmark } from '../core/types';
 
 const SAME_WONDER_DISCOVERY_GUARD_MS = 2000;
@@ -223,6 +224,12 @@ export class VoiceHelper {
         }
         break;
       }
+      case 'castle_respawn': {
+        const shelter = state.shelters.find((candidate) => candidate.id === event.shelterId);
+        const name = shelter?.nameVi.replace(/^\S+\s/u, '') ?? 'lâu đài';
+        this.speak(`Bé đã hồi sinh tại ${name} với đầy tim!`);
+        break;
+      }
       case 'castle_item_equipped': {
         if (state.events.some((e) => e.kind === 'castle_activity_complete')) break;
         const nowMs = Date.now();
@@ -236,6 +243,15 @@ export class VoiceHelper {
         const nowMs = Date.now();
         if (nowMs - this.lastActivityVoiceMs > 2500 && event.activity) {
           this.lastActivityVoiceMs = nowMs;
+          if (event.activity === 'open_chest' && event.shelterId && event.shelterKind) {
+            const { nameVi } = getCastleTreasure(event.shelterId, event.shelterKind);
+            this.speak(
+              event.points
+                ? `Bé đã tìm thấy ${nameVi}!`
+                : `${nameVi} đã có trong bộ sưu tập của bé.`,
+            );
+            break;
+          }
           const lineMap: Record<typeof event.activity, string> = {
             eat_cake: 'Chúc mừng sinh nhật bé! Bánh ngon quá!',
             makeup: 'Bé trang điểm xinh quá!',

@@ -1,21 +1,27 @@
 import {
   BoxGeometry,
   CircleGeometry,
+  Color,
   ConeGeometry,
   CylinderGeometry,
   DodecahedronGeometry,
   DoubleSide,
+  Float32BufferAttribute,
   Group,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   OctahedronGeometry,
+  Quaternion,
   RingGeometry,
+  Shape,
+  ShapeGeometry,
   SphereGeometry,
   TorusGeometry,
   Vector3,
   type BufferGeometry,
 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ShelterHouse, ShelterKind } from '../core/types';
 import {
   applyPbrSurface,
@@ -1672,12 +1678,188 @@ function buildCrystalTundraPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
   return ctx.handle;
 }
 
+/** Shallow reefs on either side of the mermaid causeway, batched into a single mesh. */
+function addMermaidReefGardens(parent: Group, radius: number): void {
+  function unindex(indexed: BufferGeometry): BufferGeometry {
+    const geometry = indexed.toNonIndexed();
+    indexed.dispose();
+    return geometry;
+  }
+
+  const reefParts: BufferGeometry[] = [];
+  const rock = new DodecahedronGeometry(1, 0);
+  const stem = unindex(new CylinderGeometry(0.67, 1, 1, 6));
+  const shelf = unindex(new CylinderGeometry(0.98, 0.74, 0.18, 10));
+  const sponge = unindex(new CylinderGeometry(1, 0.52, 1, 8, 1, true));
+  const spongeLip = unindex(new TorusGeometry(1, 0.13, 5, 9)).rotateX(-Math.PI / 2);
+  const tip = unindex(new SphereGeometry(1, 6, 4));
+  const bladeProfile = new Shape();
+  bladeProfile.moveTo(-0.025, 0);
+  bladeProfile.quadraticCurveTo(-0.22, 0.68, 0.28, 1.3);
+  bladeProfile.quadraticCurveTo(-0.03, 0.62, 0.055, 0);
+  const blade = unindex(new ShapeGeometry(bladeProfile, 5));
+  const tint = new Color();
+  const direction = new Vector3();
+  const facing = new Quaternion();
+
+  function addPart(geometry: BufferGeometry, hex: number): void {
+    tint.setHex(hex);
+    const count = geometry.getAttribute('position').count;
+    const colors = new Float32BufferAttribute(new Float32Array(count * 3), 3);
+    for (let i = 0; i < count; i++) colors.setXYZ(i, tint.r, tint.g, tint.b);
+    geometry.setAttribute('color', colors);
+    reefParts.push(geometry);
+  }
+
+  function branch(start: Vector3, end: Vector3, width: number, hex: number): void {
+    direction.subVectors(end, start);
+    const length = direction.length();
+    facing.setFromUnitVectors(UP_AXIS, direction.multiplyScalar(1 / length));
+    addPart(
+      stem
+        .clone()
+        .scale(width, length, width)
+        .applyQuaternion(facing)
+        .translate((start.x + end.x) * 0.5, (start.y + end.y) * 0.5, (start.z + end.z) * 0.5),
+      hex,
+    );
+  }
+
+  const beds = [
+    { x: -9.7, z: 12.7, turn: -0.18, size: 1.07, coral: 0xff6486, shelf: 0xf7b577 },
+    { x: 10.1, z: 12.0, turn: 0.4, size: 1.12, coral: 0xd986dc, shelf: 0xf3a680 },
+    { x: -13.7, z: radius + 2.3, turn: 0.48, size: 1.25, coral: 0xc581dc, shelf: 0xf7a183 },
+    { x: 13.3, z: radius + 3.9, turn: -0.47, size: 1.18, coral: 0xff6f8e, shelf: 0xfacc8c },
+    { x: -9.5, z: radius + 6.4, turn: -0.33, size: 0.71, coral: 0xfb9e7b, shelf: 0xe995c6 },
+    { x: 16.1, z: radius - 4.5, turn: 0.17, size: 0.82, coral: 0xff9782, shelf: 0xf6c48e },
+  ];
+
+  for (const [index, bed] of beds.entries()) {
+    const { x, z, size, turn } = bed;
+    const mirror = x < 0 ? -1 : 1;
+    const cos = Math.cos(turn) * size;
+    const sin = Math.sin(turn) * size;
+    const point = (px: number, py: number, pz: number): Vector3 =>
+      new Vector3(x + px * cos + pz * sin, py * size, z - px * sin + pz * cos);
+
+    // Broken gray-green reef ledges beneath the brighter coral and sponge forms.
+    for (let j = 0; j < 5; j++) {
+      const angle = j * 2.4 + turn;
+      const spread = j === 0 ? 0 : 1.45 + (j % 3) * 0.46;
+      const rockPos = point(Math.cos(angle) * spread, 0.1, Math.sin(angle) * spread * 0.7);
+      const width = (j === 0 ? 1.55 : 0.48 + hash01(index * 19 + j) * 0.44) * size;
+      addPart(
+        rock
+          .clone()
+          .scale(width, width * 0.33, width * 0.81)
+          .rotateY(angle)
+          .translate(rockPos.x, rockPos.y, rockPos.z),
+        j % 2 === 0 ? 0x6e9093 : 0x496b7d,
+      );
+    }
+
+    // Broad fans traced with tapering branches. The exposed tips form a scalloped edge.
+    const coralBase = point(-0.16, 0.16, -0.2);
+    const coralCrown = point(0.1, 0.82, -0.24);
+    const spread = index % 2 === 0 ? 1.12 : 0.84;
+    const crownHeight = index % 2 === 0 ? 0.85 : 1.08;
+    branch(coralBase, coralCrown, 0.22 * size, bed.coral);
+    for (let j = -2; j <= 2; j++) {
+      const fanRoot = j % 2 === 0 ? coralCrown : coralBase;
+      const unevenGrowth = hash01(index * 13 + j + 8) * 0.34;
+      const elbow = point(j * 0.39 * spread, 1.18 + (2 - Math.abs(j)) * 0.12, -0.13);
+      const end = point(
+        j * 0.63 * spread + 0.13,
+        (1.75 + unevenGrowth + (2 - Math.abs(j)) * 0.25) * crownHeight,
+        -0.28,
+      );
+      branch(fanRoot, elbow, 0.13 * size, bed.coral);
+      branch(elbow, end, 0.098 * size, bed.coral);
+      const fork = point(j * 0.63 + (j < 0 ? 0.42 : -0.36), 1.76 + (2 - Math.abs(j)) * 0.17, 0.18);
+      branch(elbow, fork, 0.072 * size, bed.coral);
+      addPart(
+        tip
+          .clone()
+          .scale(0.105 * size, 0.12 * size, 0.105 * size)
+          .translate(end.x, end.y, end.z),
+        bed.coral,
+      );
+    }
+
+    // Layered plate corals and a cluster of open barrel sponges at the foot of the fan.
+    for (let j = 0; j < 3; j++) {
+      const edge = (0.92 - j * 0.17) * size;
+      const center = point(-1.34 * mirror + j * 0.17 * mirror, 0.21 + j * 0.23, 0.28 - j * 0.2);
+      addPart(
+        shelf
+          .clone()
+          .scale(edge, size, edge * 0.78)
+          .rotateZ(0.11 * mirror)
+          .translate(center.x, center.y, center.z),
+        bed.shelf,
+      );
+
+      const tubeWidth = (0.16 + j * 0.035) * size;
+      const tubeHeight = (0.44 + j * 0.22) * size;
+      const base = point((1.09 + j * 0.34) * mirror, 0.04, 0.62 - j * 0.15);
+      const tubeColor = j % 2 === 0 ? 0xf7ba70 : 0xf69f71;
+      addPart(
+        sponge
+          .clone()
+          .scale(tubeWidth, tubeHeight, tubeWidth)
+          .translate(base.x, base.y + tubeHeight * 0.5, base.z),
+        tubeColor,
+      );
+      addPart(
+        spongeLip
+          .clone()
+          .scale(tubeWidth, tubeWidth, tubeWidth)
+          .translate(base.x, base.y + tubeHeight * 0.98, base.z),
+        tubeColor,
+      );
+      addPart(
+        tip
+          .clone()
+          .scale(tubeWidth * 0.8, 0.025, tubeWidth * 0.8)
+          .translate(base.x, base.y + tubeHeight * 0.85, base.z),
+        0xa96166,
+      );
+    }
+
+    // Eelgrass fills the gaps between the rocks and the brighter coral silhouettes.
+    const grassPos = point(mirror * 0.95, 0.06, 1.28);
+    for (let j = 0; j < 5; j++) {
+      const height = (0.73 + hash01(index * 17 + j) * 0.45) * size;
+      addPart(
+        blade
+          .clone()
+          .scale(0.9 * size, height, 1)
+          .rotateY(j * 2.4 + turn)
+          .translate(grassPos.x, grassPos.y, grassPos.z),
+        j % 2 === 0 ? 0x35ac91 : 0x4ab8aa,
+      );
+    }
+  }
+
+  for (const shape of [rock, stem, shelf, sponge, spongeLip, tip, blade]) shape.dispose();
+  const geometry = mergeGeometries(reefParts);
+  for (const part of reefParts) part.dispose();
+  const material = new MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.71,
+    side: DoubleSide,
+  });
+  const gardens = markGroundOverlay(new Mesh(geometry, material));
+  gardens.name = 'mermaidReefGardens';
+  parent.add(gardens);
+}
+
 /**
  * 4. `mermaid` (-180,120 — Tropical Coastal Lagoon Cove):
  * Golden sandy beach terrace surrounded by shallow crystal-turquoise lagoon water with
  * animated foam wave ring, weathered sea-rocks & tide-pools, curved coastal palm trees
- * framing the back arc, swaying kelp/sea-fan clusters, giant pearl shells, coral-arch
- * entrance pillars.
+ * framing the back arc, shallow reef gardens, and a pearl causeway leading through
+ * the coral-arch entrance.
  */
 function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle {
   const group = new Group();
@@ -1953,6 +2135,81 @@ function buildMermaidLagoonPrecinct(shelter: ShelterHouse): CastlePrecinctHandle
       );
     }
   }
+
+  // Low nacre stepping stones carry the +Z approach across the lagoon to the coral gate.
+  const causeway = new Group();
+  causeway.name = 'mermaidPearlCauseway';
+  const stepShape = new CylinderGeometry(1, 1, 0.075, 12);
+  const steps: BufferGeometry[] = [];
+  const edgePearls: BufferGeometry[] = [];
+  const stepCount = 8;
+  for (let i = 0; i < stepCount; i++) {
+    const t = i / (stepCount - 1);
+    const x = Math.sin(t * Math.PI) * 0.45;
+    const z = 12.9 + (R + 8.8 - 12.9) * t;
+    const width = 1.95 + t * 0.38;
+    steps.push(stepShape.clone().scale(width, 1, 0.64).translate(x, 0.07, z));
+    for (const side of [-1, 1]) {
+      edgePearls.push(
+        pearlOrbGeo
+          .clone()
+          .scale(0.68, 0.68, 0.68)
+          .translate(x + side * (width + 0.2), 0.18, z),
+      );
+    }
+  }
+  stepShape.dispose();
+  const stepGeometry = mergeGeometries(steps);
+  const edgeGeometry = mergeGeometries(edgePearls);
+  for (const part of [...steps, ...edgePearls]) part.dispose();
+  causeway.add(
+    markGroundOverlay(new Mesh(boxUv(stepGeometry, 2.2), shellMat)),
+    markGlowDecor(new Mesh(edgeGeometry, pearlOrbMat)),
+  );
+
+  // Open scallops on the shoreline hold two beacon pearls outside the walking line.
+  const ribShape = new SphereGeometry(1, 10, 8);
+  const shellRibs: BufferGeometry[] = [];
+  for (let rib = -4; rib <= 4; rib++) {
+    const angle = rib * 0.23;
+    const length = 1.29 - Math.abs(rib) * 0.045;
+    shellRibs.push(
+      ribShape
+        .clone()
+        .scale(0.34, length, 0.21)
+        .rotateZ(-angle)
+        .translate(Math.sin(angle) * 1.02, Math.cos(angle) * 1.02, 0),
+    );
+  }
+  ribShape.dispose();
+  const scallopFan = boxUv(mergeGeometries(shellRibs), 2.0);
+  for (const rib of shellRibs) rib.dispose();
+  const basinRing = new TorusGeometry(1.69, 0.08, 6, 24);
+  for (const side of [-1, 1]) {
+    const lantern = new Group();
+    lantern.position.set(side * 6.1, 0.03, R + 2.0);
+    lantern.rotation.y = side * -0.24;
+
+    const base = new Mesh(shellCupGeo, shellMat);
+    base.scale.set(2.32, 1.42, 2.5);
+    base.rotation.x = Math.PI;
+    base.position.y = 0.36;
+    const rim = new Mesh(basinRing, shellMat);
+    rim.rotation.x = -Math.PI / 2;
+    rim.scale.set(1.05, 0.96, 1);
+    rim.position.y = 0.29;
+    const fan = new Mesh(scallopFan, shellMat);
+    fan.position.set(0, 0.35, -0.54);
+    fan.rotation.x = -0.4;
+    const pearl = markGlowDecor(new Mesh(pearlOrbGeo, pearlOrbMat));
+    pearl.scale.setScalar(2.2);
+    pearl.position.set(0, 0.94, 0.28);
+    ctx.bobItems.push({ mesh: pearl, baseY: 0.94, amplitude: 0.11, speed: 2.0, phase: side });
+    lantern.add(base, rim, fan, pearl);
+    causeway.add(lantern);
+  }
+  group.add(causeway);
+  addMermaidReefGardens(group, R);
 
   // Floating glowing sea-lotus lanterns bobbing on the turquoise Mermaid cove
   const covePadMat = new MeshStandardMaterial({

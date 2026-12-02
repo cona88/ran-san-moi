@@ -44,7 +44,7 @@ function heartsOverTime(s0: GameState, ticks: number): { hearts: number; toasts:
 }
 
 describe('shelter heart regeneration', () => {
-  it('heals first at tick 15 then every 20 ticks until max (normal mode)', () => {
+  it('heals at tick 15 then every 20 ticks until max, with a toast only on the first heal', () => {
     const tl = heartsOverTime(sheltered({ seed: 3 }, 1), 120);
     const first = tl.findIndex((x) => x.hearts > 1) + 1;
     expect(first).toBeGreaterThanOrEqual(SHELTER_HEAL_FIRST_TICK - 1);
@@ -52,15 +52,7 @@ describe('shelter heart regeneration', () => {
     expect(tl[first - 1]!.hearts).toBe(2);
     const second = tl.findIndex((x) => x.hearts > 2) + 1;
     expect(second - first).toBe(SHELTER_HEAL_INTERVAL_TICKS);
-    expect(tl[tl.length - 1]!.hearts).toBe(5); // capped at maxHearts
-  });
-
-  it('only the first heal of a visit carries a toast message', () => {
-    const tl = heartsOverTime(sheltered({ seed: 3 }, 1), 100);
-    const t = tl[tl.length - 1]!.toasts;
-    expect(t.length).toBeGreaterThan(2);
-    expect(t[0]).toBe(1);
-    expect(t.slice(1).every((x) => x === 0)).toBe(true);
+    expect(tl.at(-1)).toEqual({ hearts: 5, toasts: [1, 0, 0, 0] });
   });
 
   it('refills a survival-challenge boy to 10 hearts in a few seconds', () => {

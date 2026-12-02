@@ -90,6 +90,13 @@ Mỗi ván chơi bé khởi đầu với `x1` lượt miễn phí cho cả 3 Boo
 | **Nghiêng góc nhìn 3D**                     | `Right Stick`                                      | —                                          |
 | **Bắt đầu / Chơi lại**                      | `✕`                                                | `Enter` (hoặc bấm nút trên màn hình)       |
 | **Tạm dừng / Tiếp tục**                     | `Options`                                          | `P` hoặc `Esc`                             |
+| **Bản đồ Vương Quốc**                       | —                                                  | `I`                                        |
+
+Nhấn `I` hoặc chạm nút 🗺️ ngoài trời để xem trò chơi, Đường Sao, kỳ quan và nơi trú ẩn. Chọn một điểm đến rồi bấm **Ghim dẫn đường** để hiện mũi tên chỉ hướng trong lúc chơi. Nếu bé đã tạm dừng ván trước khi mở bản đồ, ván vẫn dừng sau khi đóng bản đồ.
+
+Trong mục **Trò chơi**, chọn một hoạt động và đi tới điểm xuất phát. Chạm nút hoạt động, nhấn `Y` hoặc nút `✕` trên tay cầm để bắt đầu và thao tác theo hướng dẫn. Nhấn `U` hoặc chạm nút **Dừng trò chơi** để rời hoạt động đang chơi.
+
+Để thăm **Vịnh Tiên Cá Ngọc Bích**, hãy ghim cung điện trong mục **Nơi trú ẩn** và tìm lối đi có đèn vỏ sò. Trong cung điện, chọn **Gặp Nàng Tiên Cá** hoặc đến gần Ngọc Trai rồi nhấn `Space` / `✕`. Nàng sẽ kể về ngôi nhà của mình, và nút **Nghe Ngọc Trai kể** đọc lời chào bằng tiếng Việt khi thiết bị hỗ trợ giọng đọc.
 
 ---
 
@@ -132,11 +139,11 @@ Bé sở hữu bảng **6 phép thuật Fairy Magic (`2 × 3`)** ở cạnh trá
   - **🍭 Đảo Kẹo Ngọt** — Hồng đào bạc hà ngọt ngào tươi sáng.
 - **🏷️ Biệt Danh Rắn Tiên**: Bé có thể đặt biệt danh tùy thích trên màn hình bắt đầu (mặc định **`Bé Tiên`**) để tỏa sáng trên Bảng Xếp Hạng Trực Tiếp!
 
-### 🧒 Hai Chế Độ Tuổi: `🐣 Bé 6 Tuổi` & `🚀 Bé 9 Tuổi`
+### 🧒 Hai chế độ chơi cho `🐣 bé Bay` và `🚀 Bé Gao`
 
-- **🐣 Bé 6 Tuổi** (`Chữ & Hình`): Nhiệm vụ **nhận dạng chữ cái** (`letter_match`) — bé ăn ngọc chứa chữ cái khổng lồ kèm hình ảnh minh hoạ (🐉, ❄️, ⚡), giúp bé làm quen với bảng chữ cái tiếng Việt một cách trực quan nhất!
-- **🚀 Bé 9 Tuổi** (`Ghép Từ & Phép`): Nhiệm vụ **ghép từ tiếng Việt** (`word_spell`) — bé ăn các chữ cái theo đúng thứ tự để ghép thành từ hoàn chỉnh (Rồng, Sét, Lửa...), kết hợp câu đố toán và nguyên tố thử thách hơn!
-- Chuyển đổi ngay trên màn hình bắt đầu hoặc bấm pill `🐣 6T` / `🚀 9T` trên HUD khi đang chơi!
+- **🐣 bé Bay (6 tuổi)** chơi `Chữ & Hình`. Bé nhận dạng chữ cái (`letter_match`) bằng cách ăn ngọc có chữ cái lớn và hình minh hoạ (🐉, ❄️, ⚡).
+- **🚀 Bé Gao (9 tuổi)** chơi `Ghép Từ & Phép`. Bé ăn các chữ cái theo thứ tự để ghép từ tiếng Việt (`word_spell`), chẳng hạn như Rồng, Sét và Lửa, rồi thử sức với câu đố toán và nguyên tố.
+- Chọn tên trên màn hình bắt đầu hoặc bấm nút `🐣 bé Bay` / `🚀 Bé Gao` trên HUD khi đang chơi.
 
 ### 🔊 Giọng Đọc Tiếng Việt Offline
 

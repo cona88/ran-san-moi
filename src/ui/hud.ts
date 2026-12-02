@@ -7,7 +7,7 @@ import {
   type LandmarkKind,
 } from '../core';
 import { isSurvivalChallenge } from '../core/botMagic';
-import { DEFAULT_SESSION_DURATION_MS, FORM_METADATA } from '../core/config';
+import { AGE_PROFILE_NAMES, DEFAULT_SESSION_DURATION_MS, FORM_METADATA } from '../core/config';
 import type {
   AgeProfile,
   GameConfig,
@@ -26,6 +26,10 @@ import {
 } from './types';
 
 const LIVE_BUTTONS = ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'L3', 'R3', 'Create'] as const;
+const AGE_PROFILE_PILL_TEXT: Readonly<Record<AgeProfile, string>> = {
+  age6: `🐣 ${AGE_PROFILE_NAMES.age6}`,
+  age9: `🚀 ${AGE_PROFILE_NAMES.age9}`,
+};
 
 export interface HudNotifyHandler {
   onWebHidResult(connected: boolean): void;
@@ -48,6 +52,8 @@ function formatMatchClock(elapsedTicks: number, config: GameConfig): string {
 
 function shelterRadarInfo(kind: string): { icon: string; shortName: string } {
   switch (kind) {
+    case 'princess':
+      return { icon: '👑', shortName: 'Cung Điện Công Chúa' };
     case 'fairy':
       return { icon: '🧚‍♀️', shortName: 'Lâu Đài Nữ Hoàng Tiên' };
     case 'mermaid':
@@ -105,6 +111,8 @@ function landmarkShortName(kind: LandmarkKind | string, fallbackNameVi: string):
 
 function formatDiscoveryToast(kind: string, nameVi: string): string {
   switch (kind) {
+    case 'princess':
+      return '✨ KHÁM PHÁ CUNG ĐIỆN CÔNG CHÚA! 👑 (+150đ) ✨';
     case 'fairy':
       return '✨ KHÁM PHÁ CUNG ĐIỆN MỚI! 🧚‍♀️ Lâu Đài Nữ Hoàng Tiên! (+150đ) ✨';
     case 'mermaid':
@@ -459,14 +467,14 @@ export class HudBar {
     const agePill = el('button', {
       className: 'hud-pill hud-age-pill',
       type: 'button',
-      text: this.activeAgeProfile === 'age6' ? '🐣 6T' : '🚀 9T',
+      text: AGE_PROFILE_PILL_TEXT[this.activeAgeProfile],
       ariaLabel: 'Chuyển đổi lứa tuổi',
     });
     agePill.dataset['action'] = 'age-profile';
     agePill.addEventListener('click', () => {
       const next: AgeProfile = this.activeAgeProfile === 'age6' ? 'age9' : 'age6';
       this.activeAgeProfile = next;
-      agePill.textContent = next === 'age6' ? '🐣 6T' : '🚀 9T';
+      agePill.textContent = AGE_PROFILE_PILL_TEXT[next];
       this.callbacks.onSelectAgeProfile(next);
     });
 
@@ -635,7 +643,7 @@ export class HudBar {
       this.activeAgeProfile = state.ageProfile;
       const agePill = this.rootEl.querySelector<HTMLElement>('.hud-age-pill');
       if (agePill) {
-        agePill.textContent = state.ageProfile === 'age6' ? '🐣 6T' : '🚀 9T';
+        agePill.textContent = AGE_PROFILE_PILL_TEXT[state.ageProfile];
       }
     }
 
@@ -1027,6 +1035,9 @@ export class HudBar {
         const currentHouse = (state.shelters ?? []).find((s) => s.id === currentId);
         const k = (currentHouse?.kind as string) ?? '';
         switch (k) {
+          case 'princess':
+            this.safeShelterText.textContent = '👑 ĐÃ TRÚ ẨN AN TOÀN TRONG CUNG ĐIỆN CÔNG CHÚA ✨';
+            break;
           case 'fairy':
             this.safeShelterText.textContent =
               '🧚‍♀️ ĐÃ TRÚ ẨN AN TOÀN TRONG CUNG ĐIỆN NỮ HOÀNG TIÊN ✨';
@@ -1063,7 +1074,7 @@ export class HudBar {
     // 3. Adventure & Shelter Compass / Radar Arrow + Regional Climate Pill
     const head = state.snake[0];
     if (head) {
-      const curRegion = getRegionAt(head);
+      const curRegion = getRegionAt(head, state.config.worldRadius);
       const climate = getClimateForRegion(curRegion.id);
       const climateKey = `${curRegion.id}|${climate.id}`;
       if (climateKey !== this.lastClimateKey) {
@@ -1102,7 +1113,7 @@ export class HudBar {
     const discoveredSheltersCount = discovered.length > 0 ? discovered.length : inShelter ? 1 : 0;
     const discoveredWondersCount = discoveredSheltersCount + discoveredLandmarks.length;
 
-    const region = getRegionAt(head);
+    const region = getRegionAt(head, state.config.worldRadius);
     const regionId: AdventureRegionId = region.id;
     const isMonsterActive = isWarning || isStrike;
     const isDanger = isMonsterActive && !inShelter;

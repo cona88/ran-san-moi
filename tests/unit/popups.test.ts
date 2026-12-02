@@ -12,8 +12,11 @@ function makeNoopUiCallbacks(): GameUICallbacks {
   return {
     onStartGame: () => {},
     onResumeGame: () => {},
+    onRespawnAtCastle: () => {},
     onRestartGame: () => {},
     onTogglePause: () => {},
+    onToggleAtlas: () => {},
+    onCloseAtlas: () => {},
     onSelectForm: () => {},
     onActivateBooster: () => {},
     onSelectTheme: () => {},
@@ -38,30 +41,19 @@ afterEach(() => {
 });
 
 describe('ScorePopups', () => {
-  it('mounts a popup layer into the root', () => {
-    expect(root.querySelector('#popups')).not.toBeNull();
-  });
-
-  it('spawns a "+1" popup at the given viewport position', () => {
+  it('positions score popups and removes only the popup whose animation ends', () => {
     popups.spawn(120, 340);
-    const node = root.querySelector<HTMLElement>('.score-popup');
-    expect(node).not.toBeNull();
-    expect(node!.textContent).toBe('+1');
-    expect(node!.style.left).toBe('120px');
-    expect(node!.style.top).toBe('340px');
-  });
+    popups.spawn(50, 70, '+10');
 
-  it('removes the popup when its animation ends', () => {
-    popups.spawn(0, 0);
-    const node = root.querySelector<HTMLElement>('.score-popup')!;
-    node.dispatchEvent(new Event('animationend'));
-    expect(root.querySelector('.score-popup')).toBeNull();
-  });
+    const nodes = root.querySelectorAll<HTMLElement>('#popups .score-popup');
+    expect(nodes).toHaveLength(2);
+    const first = nodes[0]!;
+    expect(first.textContent).toBe('+1');
+    expect(first.style.left).toBe('120px');
+    expect(first.style.top).toBe('340px');
 
-  it('supports several popups in flight at once', () => {
-    popups.spawn(1, 1);
-    popups.spawn(2, 2);
-    expect(root.querySelectorAll('.score-popup')).toHaveLength(2);
+    first.dispatchEvent(new Event('animationend'));
+    expect([...root.querySelectorAll('#popups .score-popup')]).toEqual([nodes[1]]);
   });
 
   it('spawns a chomp popup with score-popup chomp-popup classes, styling, and content', () => {

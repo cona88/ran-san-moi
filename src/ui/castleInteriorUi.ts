@@ -4,9 +4,16 @@ import {
   CASTLE_ROYAL_SETS,
   CASTLE_ZONE_ACTIVITY,
   canTalkToFairyGuide,
+  canTalkToMermaidHost,
   castleActivityPerformTicks,
   FAIRY_GUIDE_NAME_VI,
+  findNearbyPrincessGuest,
+  MERMAID_HOST_NAME_VI,
+  MERMAID_STORY_VI,
+  PRINCESS_PALACE_GUESTS,
+  PRINCESS_PALACE_SHELTER_ID,
 } from '../core';
+import { getCastleTreasure } from '../core/castleTreasures';
 import type {
   CastleCosmeticSlot,
   CastleInteractionKind,
@@ -71,6 +78,7 @@ const PALACE_QUICK_TABS: ReadonlyArray<{
   { kind: 'crystal', shelterId: 'shelter-crystal-east', emoji: '💎', shortVi: 'Pha Lê' },
   { kind: 'starlight', shelterId: 'shelter-starlight-se', emoji: '⭐', shortVi: 'Sao' },
   { kind: 'mushroom', shelterId: 'shelter-mushroom-north', emoji: '🍄', shortVi: 'Nấm' },
+  { kind: 'princess', shelterId: PRINCESS_PALACE_SHELTER_ID, emoji: '👑', shortVi: 'Công Chúa' },
 ];
 
 const FAIRY_TOUR_LINES = [
@@ -79,6 +87,15 @@ const FAIRY_TOUR_LINES = [
   'Mình đi men theo Suối Cầu Vồng nào.',
   'Tủ Váy Hoa ở ngay phía trước rồi!',
 ] as const;
+
+const LOCAL_HALL_SUBTITLES = new Map([
+  ['shelter-mushroom-north', 'Rừng nấm hồng và đèn bào tử'],
+  ['shelter-mushroom-south', 'Sảnh gỗ sồi với vòm gỗ và đèn hổ phách'],
+  ['shelter-mushroom-nw', 'Nhà kính dây leo và đèn đom đóm'],
+  ['shelter-crystal-east', 'Đại sảnh băng lam và dãy tháp tinh thể'],
+  ['shelter-crystal-west', 'Sảnh băng tím với cửa kính bông tuyết'],
+  ['shelter-crystal-se', 'Hành lang lăng kính và những cột ngọc lục bảo'],
+]);
 
 function zonePromptVi(zone: CastleInteriorZone | null): string {
   switch (zone) {
@@ -92,8 +109,6 @@ function zonePromptVi(zone: CastleInteriorZone | null): string {
       return '👗 Tủ Quần Áo Thần Kỳ • Bấm để thay váy!';
     case 'harp':
       return '🎵 Đàn Hạc Vàng • Bấm để đánh đàn!';
-    case 'chest':
-      return '💎 Rương Báu • Bấm để mở!';
     case 'swing':
       return '🌸 Xích Đu Hoa • Bấm để chơi đu!';
     case 'spellbook':
@@ -183,7 +198,7 @@ export class CastleInteriorUI {
   private readonly collectorBadgeEl: HTMLElement;
   private readonly exitBtnEl: HTMLButtonElement;
   private readonly palaceTabBtns: ReadonlyArray<{
-    readonly kind: ShelterKind;
+    readonly shelterId: string;
     readonly btnEl: HTMLButtonElement;
   }>;
   private readonly prevCastleBtnEl: HTMLButtonElement;
@@ -193,16 +208,26 @@ export class CastleInteriorUI {
   private readonly zonePromptEl: HTMLElement;
   private readonly interactBtnEl: HTMLButtonElement;
   private readonly interactLabelEl: HTMLElement;
+  private readonly mermaidStoryBtn: HTMLButtonElement;
+  private readonly mermaidStory: HTMLElement;
   private readonly activityChips: ReadonlyArray<{
     readonly kind: CastleInteractionKind;
     readonly btnEl: HTMLButtonElement;
   }>;
   private readonly boutiqueBarEl: HTMLElement;
+  private readonly fashionDock: HTMLElement;
+  private readonly princessHeader: HTMLElement;
+  private readonly princessSelection: HTMLElement;
+  private readonly customizeBtn: HTMLButtonElement;
+  private readonly princessStyles: HTMLElement;
+  private readonly styleBtns: ReadonlyArray<{ kind: ShelterKind; button: HTMLButtonElement }>;
   private readonly slotCards: readonly SlotCardRefs[];
 
   private lastEnterKey = '';
   private lastInteriorKey = '';
   private activeShelterId: string | null = null;
+  private customizingPrincess = false;
+  private currentWardrobe: RoyalWardrobeState | null = null;
   private browsableOptions: readonly (ShelterKind | null)[] = ['castle', null];
 
   constructor(
@@ -238,7 +263,6 @@ export class CastleInteriorUI {
     // 2. Palace Interior HUD (#castle-interior-hud)
     this.collectorBadgeEl = el('span', {
       className: 'castle-collector-badge',
-      text: '🏛️ Đã thăm 1/12 Lâu Đài',
     });
     this.exitBtnEl = el('button', {
       id: 'exit-castle-btn',
@@ -272,20 +296,19 @@ export class CastleInteriorUI {
         ev.stopPropagation();
         this.callbacks.onSelectCastle?.(tab.shelterId);
       });
-      return { kind: tab.kind, btnEl };
+      return { shelterId: tab.shelterId, btnEl };
     });
     const palaceTabsEl = el(
-      'div',
+      'nav',
       {
         id: 'castle-palace-tabs',
         className: 'castle-palace-tabs',
-        ariaLabel: 'Chọn nhanh 8 Lâu Đài Hoàng Gia',
+        ariaLabel: 'Chọn nhanh Lâu Đài Hoàng Gia',
       },
       ...this.palaceTabBtns.map((t) => t.btnEl),
     );
-    palaceTabsEl.setAttribute('role', 'tablist');
 
-    this.titleEl = el('div', { className: 'castle-header-title', text: '' });
+    this.titleEl = el('h2', { className: 'castle-header-title' });
     this.prevCastleBtnEl = el('button', {
       id: 'prev-castle-btn',
       className: 'castle-switch-btn',
@@ -365,6 +388,48 @@ export class CastleInteriorUI {
       },
       ...this.activityChips.map((c) => c.btnEl),
     );
+    this.mermaidStoryBtn = el('button', {
+      id: 'mermaid-story-btn',
+      className: 'castle-interact-btn hidden',
+      type: 'button',
+      text: '🧜‍♀️ Gặp Nàng Tiên Cá',
+    });
+    const storyTitle = el('h3', { id: 'mermaid-story-title', text: MERMAID_HOST_NAME_VI });
+    const closeStory = el('button', {
+      className: 'mermaid-story-close',
+      text: '✕',
+      ariaLabel: 'Đóng lời chào',
+      type: 'button',
+    });
+    closeStory.addEventListener('click', () => this.callbacks.onSetMermaidStory?.(false));
+    const speakStory = el('button', {
+      className: 'mermaid-story-speak',
+      text: '🔊 Nghe Ngọc Trai kể',
+      type: 'button',
+    });
+    speakStory.addEventListener('click', () => this.callbacks.onSpeakMermaidStory?.());
+    this.mermaidStory = el(
+      'section',
+      { id: 'mermaid-story', className: 'mermaid-story hidden' },
+      storyTitle,
+      closeStory,
+      ...MERMAID_STORY_VI.map((text) => el('p', { text })),
+      speakStory,
+    );
+    this.mermaidStory.setAttribute('aria-labelledby', storyTitle.id);
+    this.mermaidStory.tabIndex = -1;
+    this.mermaidStory.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.callbacks.onSetMermaidStory?.(false);
+    });
+    this.mermaidStoryBtn.setAttribute('aria-controls', this.mermaidStory.id);
+    this.mermaidStoryBtn.addEventListener('click', () => {
+      this.callbacks.onSetMermaidStory?.(
+        this.mermaidStoryBtn.getAttribute('aria-expanded') !== 'true',
+      );
+    });
 
     this.headerEl = el(
       'div',
@@ -376,6 +441,7 @@ export class CastleInteriorUI {
       this.zonePromptEl,
       this.interactBtnEl,
       activityRowEl,
+      this.mermaidStoryBtn,
     );
 
     const slots: readonly CastleCosmeticSlot[] = ['outfit', 'makeup', 'weapon'];
@@ -384,6 +450,63 @@ export class CastleInteriorUI {
       'div',
       { id: 'castle-boutique-bar', className: 'castle-boutique-bar' },
       ...this.slotCards.map((c) => c.cardEl),
+    );
+    this.princessSelection = el('span', { className: 'princess-style-current' });
+    this.princessSelection.setAttribute('role', 'status');
+    this.customizeBtn = el('button', { className: 'princess-style-customize', type: 'button' });
+    this.customizeBtn.setAttribute('aria-controls', this.boutiqueBarEl.id);
+    this.customizeBtn.addEventListener('click', () => {
+      this.customizingPrincess = !this.customizingPrincess;
+      const wardrobe = this.currentWardrobe;
+      if (this.customizingPrincess && wardrobe) {
+        for (const card of this.slotCards) card.selectedKind = equippedForSlot(wardrobe, card.slot);
+        this.renderBoutiqueCards(wardrobe);
+      }
+      this.showWardrobe(true);
+    });
+    this.princessHeader = el(
+      'div',
+      { className: 'princess-style-header hidden' },
+      el(
+        'div',
+        { className: 'princess-style-info' },
+        el('h2', { text: 'Phòng thử đồ' }),
+        this.princessSelection,
+      ),
+      this.customizeBtn,
+    );
+    this.styleBtns = PRINCESS_PALACE_GUESTS.map((guest) => {
+      const set = CASTLE_ROYAL_SETS[guest.styleKind];
+      const swatch = el('span', { className: 'princess-style-swatch' });
+      swatch.setAttribute('aria-hidden', 'true');
+      const button = el(
+        'button',
+        {
+          className: 'princess-style-chip',
+          type: 'button',
+          title: set.outfitNameVi,
+          ariaLabel: `Thử phong cách ${guest.nameVi}`,
+        },
+        swatch,
+        el('span', { text: guest.nameVi.replace(/^Công chúa\s+/u, '') }),
+      );
+      button.dataset.styleKind = guest.styleKind;
+      button.style.setProperty('--look-color', hexToCss(set.gownPrimaryHex));
+      button.style.setProperty('--look-accent', hexToCss(set.gownSecondaryHex));
+      button.addEventListener('click', () => this.callbacks.onFitPrincessStyle?.(guest.styleKind));
+      return { kind: guest.styleKind, button };
+    });
+    this.princessStyles = el(
+      'div',
+      { className: 'princess-style-grid hidden', ariaLabel: 'Phong cách của các công chúa' },
+      ...this.styleBtns.map(({ button }) => button),
+    );
+    this.fashionDock = el(
+      'div',
+      { className: 'castle-fashion-dock' },
+      this.princessHeader,
+      this.princessStyles,
+      this.boutiqueBarEl,
     );
 
     this.hudRootEl = el(
@@ -394,7 +517,8 @@ export class CastleInteriorUI {
         ariaLabel: 'Đại Sảnh Nội Thất Lâu Đài & Tủ Đồ Hoàng Gia',
       },
       this.headerEl,
-      this.boutiqueBarEl,
+      this.fashionDock,
+      this.mermaidStory,
     );
     parent.appendChild(this.hudRootEl);
   }
@@ -430,13 +554,17 @@ export class CastleInteriorUI {
     }
 
     const wardrobe = state.wardrobe;
+    this.currentWardrobe = wardrobe;
     const unlockedKey = wardrobe.unlockedKinds.join(',');
     const visitedCount = wardrobe.visitedInteriorIds.length;
     const totalShelters = state.shelters.length;
+    const collectedIds = wardrobe.collectedTreasureShelterIds ?? [];
+    const hasTreasure = collectedIds.includes(interior.shelterId);
 
     // When entering a palace, focus all 3 boutique cards on this palace's signature Royal Set.
     if (this.activeShelterId !== interior.shelterId) {
       this.activeShelterId = interior.shelterId;
+      this.customizingPrincess = false;
       for (const card of this.slotCards) {
         card.selectedKind = interior.shelterKind;
       }
@@ -455,6 +583,11 @@ export class CastleInteriorUI {
     const doneActivities = interior.doneActivities ?? [];
     const doneKey = doneActivities.join(',');
     const tour = interior.fairyTour;
+    const nearbyPrincess =
+      !activity && !interior.nearZone ? findNearbyPrincessGuest(interior) : null;
+    const inMermaidPalace = interior.shelterKind === 'mermaid';
+    const mermaidStoryOpen = inMermaidPalace && Boolean(interior.mermaidStoryOpen);
+    const nearbyMermaid = !activity && canTalkToMermaidHost(interior);
     const guiding = tour?.status === 'guiding';
     let guidePrompt = '';
     let guideAction = '';
@@ -481,7 +614,12 @@ export class CastleInteriorUI {
       isHold ? 1 : 0,
       guidePrompt,
       guideAction,
+      nearbyPrincess?.id ?? '',
+      nearbyMermaid,
+      mermaidStoryOpen,
       doneKey,
+      hasTreasure,
+      collectedIds.length,
       visitedCount,
       totalShelters,
       unlockedKey,
@@ -499,25 +637,42 @@ export class CastleInteriorUI {
     this.hudRootEl.dataset.palaceKind = interior.shelterKind;
 
     const royalSet = CASTLE_ROYAL_SETS[interior.shelterKind];
-    this.titleEl.textContent = interior.shelterNameVi || royalSet.themeTitleVi;
-    this.subtitleEl.textContent = royalSet.interiorSubtitleVi;
-    let prompt = zonePromptVi(actSpec?.zone ?? interior.nearZone);
+    const title = interior.shelterNameVi || royalSet.themeTitleVi;
+    if (this.titleEl.textContent !== title) this.titleEl.textContent = title;
+    this.subtitleEl.textContent =
+      LOCAL_HALL_SUBTITLES.get(interior.shelterId) ?? royalSet.interiorSubtitleVi;
+    const treasure = getCastleTreasure(interior.shelterId, interior.shelterKind);
+    const chestLabel = hasTreasure ? 'Mở lại rương' : 'Mở rương';
+    const zone = actSpec?.zone ?? interior.nearZone;
+    let prompt =
+      zone === 'chest'
+        ? `${treasure.emoji} ${treasure.nameVi} · ${hasTreasure ? 'Đã thu thập' : 'Trong rương báu'}`
+        : zonePromptVi(zone);
     if (guidePrompt) {
       prompt = `${FAIRY_GUIDE_NAME_VI} · ${guidePrompt}`;
     } else if (interior.shelterKind === 'fairy' && interior.nearZone === null) {
       prompt = `🧚 ${FAIRY_GUIDE_NAME_VI} đang đợi ở lối vào.`;
+    } else if (interior.shelterKind === 'princess' && interior.nearZone === null) {
+      prompt = nearbyPrincess?.nameVi ?? '👗 Chạm vào công chúa để thử đồ • V / □ đổi bộ';
+    } else if (nearbyMermaid) {
+      prompt = `🧜‍♀️ ${MERMAID_HOST_NAME_VI} • Space / ✕ để trò chuyện`;
     }
     if (this.zonePromptEl.textContent !== prompt) this.zonePromptEl.textContent = prompt;
     this.zonePromptEl.classList.toggle('has-fairy-guide', Boolean(guidePrompt));
-    this.collectorBadgeEl.textContent = `🏛️ Đã thăm ${visitedCount}/${totalShelters} Lâu Đài`;
+    this.collectorBadgeEl.textContent = `🏛️ ${visitedCount}/${totalShelters} đã thăm · 💎 ${collectedIds.length}/${totalShelters} bảo vật`;
 
     let actionLabel = '';
     const busy = Boolean(activity && !isHold);
     if (activity && actSpec) {
-      actionLabel = isHold ? '🙋 Đứng Dậy' : `${actSpec.emoji} ${actSpec.busyVi}…`;
-      if (isApproaching && !isHold) actionLabel = `${actSpec.emoji} Đang di chuyển…`;
+      const emoji = activity.kind === 'open_chest' ? treasure.emoji : actSpec.emoji;
+      actionLabel = isHold ? '🙋 Đứng Dậy' : `${emoji} ${actSpec.busyVi}…`;
+      if (isApproaching && !isHold) actionLabel = `${emoji} Đang di chuyển…`;
     } else if (guideAction) {
       actionLabel = guideAction;
+    } else if (nearbyPrincess) {
+      actionLabel = '👗 Thử phong cách';
+    } else if (interior.nearZone === 'chest') {
+      actionLabel = `${treasure.emoji} ${chestLabel} · ${treasure.nameVi}`;
     } else {
       const zoneActKind = interior.nearZone ? CASTLE_ZONE_ACTIVITY[interior.nearZone] : undefined;
       if (zoneActKind) {
@@ -540,19 +695,36 @@ export class CastleInteriorUI {
 
     for (const chip of this.activityChips) {
       const isAct = activity?.kind === chip.kind;
-      const isDone = doneActivities.includes(chip.kind);
+      const isChest = chip.kind === 'open_chest';
+      const isDone = isChest ? hasTreasure : doneActivities.includes(chip.kind);
+      if (isChest) {
+        const label = `${chestLabel} · ${treasure.nameVi}${hasTreasure ? ' · Đã thu thập' : ''}`;
+        if (chip.btnEl.textContent !== treasure.emoji) chip.btnEl.textContent = treasure.emoji;
+        chip.btnEl.title = label;
+        chip.btnEl.setAttribute('aria-label', label);
+      }
       chip.btnEl.classList.toggle('is-active', isAct);
       chip.btnEl.classList.toggle('is-done', isDone);
       chip.btnEl.setAttribute('aria-pressed', String(isAct));
       chip.btnEl.setAttribute('aria-disabled', String(busy));
     }
 
+    this.mermaidStoryBtn.classList.toggle('hidden', !inMermaidPalace);
+    this.mermaidStoryBtn.setAttribute('aria-expanded', String(mermaidStoryOpen));
+    if (this.mermaidStory.classList.contains('hidden') === mermaidStoryOpen) {
+      const hadFocus = this.mermaidStory.contains(document.activeElement);
+      this.mermaidStory.classList.toggle('hidden', !mermaidStoryOpen);
+      if (mermaidStoryOpen) this.mermaidStory.focus({ preventScroll: true });
+      else if (hadFocus && inMermaidPalace) this.mermaidStoryBtn.focus({ preventScroll: true });
+    }
+
     for (const tab of this.palaceTabBtns) {
-      const isActive = tab.kind === interior.shelterKind;
-      const isVisited = wardrobe.unlockedKinds.includes(tab.kind);
+      const isActive = tab.shelterId === interior.shelterId;
+      const isVisited = wardrobe.visitedInteriorIds.includes(tab.shelterId);
       tab.btnEl.classList.toggle('is-active', isActive);
       tab.btnEl.classList.toggle('is-visited', isVisited);
-      tab.btnEl.setAttribute('aria-selected', String(isActive));
+      if (isActive) tab.btnEl.setAttribute('aria-current', 'location');
+      else tab.btnEl.removeAttribute('aria-current');
     }
 
     const kinds: ShelterKind[] = [interior.shelterKind];
@@ -561,7 +733,30 @@ export class CastleInteriorUI {
     }
     this.browsableOptions = [...kinds, null];
 
+    const isPrincessPalace = interior.shelterKind === 'princess';
+    this.showWardrobe(isPrincessPalace);
+    if (isPrincessPalace) {
+      const selection = wardrobe.equippedOutfit
+        ? CASTLE_ROYAL_SETS[wardrobe.equippedOutfit].outfitNameVi
+        : 'Chọn một phong cách để mặc thử';
+      if (this.princessSelection.textContent !== selection) {
+        this.princessSelection.textContent = selection;
+      }
+      for (const { kind, button } of this.styleBtns) {
+        const isEquipped = wardrobe.equippedOutfit === kind && wardrobe.equippedMakeup === kind;
+        button.setAttribute('aria-pressed', String(isEquipped));
+      }
+    }
     this.renderBoutiqueCards(wardrobe);
+  }
+
+  private showWardrobe(isPrincessPalace: boolean): void {
+    this.fashionDock.classList.toggle('is-princess', isPrincessPalace);
+    this.princessHeader.classList.toggle('hidden', !isPrincessPalace);
+    this.princessStyles.classList.toggle('hidden', !isPrincessPalace || this.customizingPrincess);
+    this.boutiqueBarEl.classList.toggle('hidden', isPrincessPalace && !this.customizingPrincess);
+    this.customizeBtn.textContent = this.customizingPrincess ? '← Các công chúa' : 'Phối riêng';
+    this.customizeBtn.setAttribute('aria-expanded', String(this.customizingPrincess));
   }
 
   dispose(): void {

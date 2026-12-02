@@ -12,6 +12,7 @@ import {
   Quaternion,
   Euler,
   Shape,
+  Sphere,
   TorusGeometry,
   Vector3,
   type Scene,
@@ -21,13 +22,12 @@ import { THEMES } from './palette';
 import { cellToWorld } from './world';
 
 const MAX_WORLD_ORBS = 1500;
+const ORB_CHUNK_SIZE = 56;
 
-interface SyncedOrb {
-  id: number;
-  x: number;
-  z: number;
-  colorHex: number;
-  isLoot: boolean;
+interface OrbChunk {
+  readonly center: Vector3;
+  readonly orbs: WorldOrb[];
+  mesh?: InstancedMesh;
 }
 
 function createStarGeometry(outerR: number, innerR: number, points = 5): ExtrudeGeometry {
@@ -54,8 +54,8 @@ function createStarGeometry(outerR: number, innerR: number, points = 5): Extrude
 }
 
 /**
- * Renders up to 260 open-world golden energy orbs & high-value loot jewels via a
- * single `InstancedMesh` draw call, plus the dazzling Rainbow Star-Crown `bonusFood`.
+ * Spatially batched orbs can be culled independently by the view and shadow cameras.
+ * The Rainbow Star-Crown bonus remains a separate animated mesh and light.
  */
 export class FoodView {
   private readonly orbGeometry = new IcosahedronGeometry(0.24, 1);
@@ -66,9 +66,7 @@ export class FoodView {
     metalness: 0.18,
     roughness: 0.24,
   });
-  private readonly orbMesh: InstancedMesh;
-  private readonly orbBuffer: SyncedOrb[] = [];
-  private orbCount = 0;
+  private readonly orbChunks = new Map<string, OrbChunk>();
 
   private readonly starGeometry = createStarGeometry(0.42, 0.2, 5);
   private readonly crownRingGeometry = new TorusGeometry(0.46, 0.045, 8, 28);
@@ -81,7 +79,6 @@ export class FoodView {
   private bonusTicksLeft = 0;
 
   private lastOrbsRef: readonly WorldOrb[] | null = null;
-  private lastBonusFoodRef: GameState['bonusFood'] = null;
 
   private readonly scratchMatrix = new Matrix4();
   private readonly scratchPos = new Vector3();
@@ -95,17 +92,6 @@ export class FoodView {
     private readonly half: number,
   ) {
     const initial = THEMES.honeycomb_arena;
-
-    this.orbMesh = new InstancedMesh(this.orbGeometry, this.orbMaterial, MAX_WORLD_ORBS);
-    this.orbMesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.orbMesh.frustumCulled = false;
-    this.orbMesh.count = 0;
-    this.scratchColor.setHex(0xffd43b);
-    for (let i = 0; i < MAX_WORLD_ORBS; i++) {
-      this.orbMesh.setColorAt(i, this.scratchColor);
-      this.orbBuffer.push({ id: 0, x: 0, z: 0, colorHex: 0xffd43b, isLoot: false });
-    }
-    this.scene.add(this.orbMesh);
 
     this.bonusRingMaterial = new MeshStandardMaterial({
       color: 0xffffff,
@@ -148,69 +134,11 @@ export class FoodView {
   sync(state: GameState): void {
     if (state.orbs !== this.lastOrbsRef) {
       this.lastOrbsRef = state.orbs;
-      const total = state.orbs.length;
-
-      // Prioritize loot orbs first if total ever exceeds MAX_WORLD_ORBS.
-      let count = 0;
-      if (total <= MAX_WORLD_ORBS) {
-        for (let i = 0; i < total; i++) {
-          const orb = state.orbs[i];
-          if (!orb) continue;
-          const slot = this.orbBuffer[count];
-          if (!slot) break;
-          slot.id = orb.id;
-          slot.x = orb.x;
-          slot.z = orb.z;
-          slot.colorHex = orb.colorHex;
-          slot.isLoot = orb.isLoot;
-          this.scratchColor.setHex(orb.colorHex);
-          this.orbMesh.setColorAt(count, this.scratchColor);
-          count++;
-        }
-      } else {
-        for (let i = 0; i < total && count < MAX_WORLD_ORBS; i++) {
-          const orb = state.orbs[i];
-          if (!orb || !orb.isLoot) continue;
-          const slot = this.orbBuffer[count];
-          if (!slot) break;
-          slot.id = orb.id;
-          slot.x = orb.x;
-          slot.z = orb.z;
-          slot.colorHex = orb.colorHex;
-          slot.isLoot = true;
-          this.scratchColor.setHex(orb.colorHex);
-          this.orbMesh.setColorAt(count, this.scratchColor);
-          count++;
-        }
-        for (let i = 0; i < total && count < MAX_WORLD_ORBS; i++) {
-          const orb = state.orbs[i];
-          if (!orb || orb.isLoot) continue;
-          const slot = this.orbBuffer[count];
-          if (!slot) break;
-          slot.id = orb.id;
-          slot.x = orb.x;
-          slot.z = orb.z;
-          slot.colorHex = orb.colorHex;
-          slot.isLoot = false;
-          this.scratchColor.setHex(orb.colorHex);
-          this.orbMesh.setColorAt(count, this.scratchColor);
-          count++;
-        }
-      }
-
-      this.orbCount = count;
-      this.orbMesh.count = count;
-      if (this.orbMesh.instanceColor) {
-        this.orbMesh.instanceColor.needsUpdate = true;
-      }
-    }
-
-    if (state.bonusFood !== this.lastBonusFoodRef) {
-      this.lastBonusFoodRef = state.bonusFood;
+      this.syncOrbs(state.orbs);
     }
 
     if (state.bonusFood) {
-      const bw = cellToWorld(state.bonusFood.x, state.bonusFood.z, this.half);
+      const bw = cellToWorld(state.bonusFood.x, state.bonusFood.z, this.half, this.scratchPos);
       this.bonusGroup.position.set(bw.x, 0, bw.z);
       this.bonusLight.position.set(bw.x, 0.8, bw.z);
       this.bonusGroup.visible = true;
@@ -223,36 +151,100 @@ export class FoodView {
     }
   }
 
-  /** Animate all instanced orbs and bonus star smoothly at 60fps. */
-  animate(elapsed: number, delta: number, state?: GameState): void {
-    if (state) {
-      this.sync(state);
-    }
-
-    for (let i = 0; i < this.orbCount; i++) {
-      const orb = this.orbBuffer[i];
-      if (!orb) continue;
-
-      const phase = (orb.id % 97) * 0.45;
-      if (orb.isLoot) {
-        const y = -0.05 + Math.sin(elapsed * 4.5 + phase) * 0.11;
-        const s = 1.65 + Math.sin(elapsed * 7.2 + phase) * 0.22;
-        this.scratchPos.set(orb.x, y, orb.z);
-        this.scratchEuler.set(elapsed * 1.4, elapsed * 2.8 + phase, 0);
-        this.scratchQuat.setFromEuler(this.scratchEuler);
-        this.scratchScale.set(s, s, s);
-      } else {
-        const y = -0.18 + Math.sin(elapsed * 3.1 + phase) * 0.06;
-        const s = 0.94 + Math.sin(elapsed * 4.2 + phase) * 0.09;
-        this.scratchPos.set(orb.x, y, orb.z);
-        this.scratchEuler.set(0, elapsed * 1.5 + phase, 0);
-        this.scratchQuat.setFromEuler(this.scratchEuler);
-        this.scratchScale.set(s, s, s);
+  private syncOrbs(orbs: readonly WorldOrb[]): void {
+    for (const chunk of this.orbChunks.values()) chunk.orbs.length = 0;
+    if (orbs.length <= MAX_WORLD_ORBS) {
+      for (const orb of orbs) this.addOrb(orb);
+    } else {
+      // Keep the existing cap and award visual priority to dropped loot.
+      let count = 0;
+      for (const loot of [true, false]) {
+        for (const orb of orbs) {
+          if (count === MAX_WORLD_ORBS) break;
+          if (orb.isLoot !== loot) continue;
+          this.addOrb(orb);
+          count++;
+        }
       }
-      this.scratchMatrix.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
-      this.orbMesh.setMatrixAt(i, this.scratchMatrix);
     }
-    this.orbMesh.instanceMatrix.needsUpdate = true;
+
+    for (const [key, chunk] of this.orbChunks) {
+      const count = chunk.orbs.length;
+      if (count === 0) {
+        this.removeOrbMesh(chunk.mesh);
+        this.orbChunks.delete(key);
+        continue;
+      }
+
+      let mesh = chunk.mesh;
+      if (!mesh || mesh.instanceMatrix.count < count) {
+        this.removeOrbMesh(mesh);
+        const capacity = Math.max(8, 2 ** Math.ceil(Math.log2(count)));
+        mesh = new InstancedMesh(this.orbGeometry, this.orbMaterial, capacity);
+        mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+        // Bound the whole tile plus room for orb scale and bob, regardless of the current animation frame.
+        mesh.boundingSphere = new Sphere(chunk.center, ORB_CHUNK_SIZE / Math.SQRT2 + 1);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        this.scene.add(mesh);
+        chunk.mesh = mesh;
+      }
+      mesh.count = count;
+      for (let i = 0; i < count; i++) {
+        this.scratchColor.setHex(chunk.orbs[i]!.colorHex);
+        mesh.setColorAt(i, this.scratchColor);
+      }
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private addOrb(orb: WorldOrb): void {
+    const x = Math.floor(orb.x / ORB_CHUNK_SIZE);
+    const z = Math.floor(orb.z / ORB_CHUNK_SIZE);
+    const key = `${x},${z}`;
+    let chunk = this.orbChunks.get(key);
+    if (!chunk) {
+      chunk = {
+        center: new Vector3((x + 0.5) * ORB_CHUNK_SIZE, 0, (z + 0.5) * ORB_CHUNK_SIZE),
+        orbs: [],
+      };
+      this.orbChunks.set(key, chunk);
+    }
+    chunk.orbs.push(orb);
+  }
+
+  private removeOrbMesh(mesh: InstancedMesh | undefined): void {
+    if (!mesh) return;
+    this.scene.remove(mesh);
+    mesh.dispose();
+  }
+
+  /** Animate instanced orbs and the bonus star between simulation ticks. */
+  animate(elapsed: number, delta: number): void {
+    for (const { orbs, mesh } of this.orbChunks.values()) {
+      if (!mesh) continue;
+      for (let i = 0; i < orbs.length; i++) {
+        const { id, x, z, isLoot } = orbs[i]!;
+        const phase = (id % 97) * 0.45;
+        const y = isLoot
+          ? -0.05 + Math.sin(elapsed * 4.5 + phase) * 0.11
+          : -0.18 + Math.sin(elapsed * 3.1 + phase) * 0.06;
+        const scale = isLoot
+          ? 1.65 + Math.sin(elapsed * 7.2 + phase) * 0.22
+          : 0.94 + Math.sin(elapsed * 4.2 + phase) * 0.09;
+        this.scratchPos.set(x, y, z);
+        this.scratchEuler.set(
+          isLoot ? elapsed * 1.4 : 0,
+          elapsed * (isLoot ? 2.8 : 1.5) + phase,
+          0,
+        );
+        this.scratchQuat.setFromEuler(this.scratchEuler);
+        this.scratchScale.setScalar(scale);
+        this.scratchMatrix.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
+        mesh.setMatrixAt(i, this.scratchMatrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
 
     if (this.bonusGroup.visible) {
       this.bonusStar.rotation.y += delta * 3.0;
@@ -271,7 +263,8 @@ export class FoodView {
   }
 
   dispose(): void {
-    this.scene.remove(this.orbMesh);
+    for (const chunk of this.orbChunks.values()) this.removeOrbMesh(chunk.mesh);
+    this.orbChunks.clear();
     this.scene.remove(this.bonusGroup);
     this.scene.remove(this.bonusLight);
 

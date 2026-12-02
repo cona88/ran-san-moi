@@ -39,6 +39,8 @@ import {
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DEFAULT_LANDMARKS, getRegionAt } from '../core/adventure';
+import { DEFAULT_CONFIG } from '../core/config';
+import { createOutdoorActivities } from '../core/outdoorActivities';
 import { DEFAULT_SHELTERS } from '../core/shelter';
 import type {
   AdventureRegionId,
@@ -55,6 +57,8 @@ import {
   type BiomePropKind,
   type FoliageTextureKind,
 } from './biomeProps3d';
+import { populateFantasyVista } from './fantasyVistas3d';
+import { populateNoelVillage } from './noelVillage3d';
 import { applyPbrSurface, generateBoxUVs } from './pbrMaterials';
 import {
   createRealisticWaterMaterial,
@@ -406,6 +410,7 @@ interface LandmarkVisual {
   readonly spotlightItems: readonly WonderSpotlightItem[];
   readonly swayItems: readonly WonderSwayItem[];
   readonly glideItems: readonly WonderGlideItem[];
+  readonly animateVista: readonly ((elapsed: number) => void)[];
   readonly beaconBeam: Mesh;
   readonly beaconMat: MeshBasicMaterial;
   readonly groundRing: Mesh;
@@ -631,7 +636,7 @@ export class WorldScenery3DView {
       cit.mistRingInner.scale.setScalar(0.62 + ((mistWave + 0.5) % 1) * 0.85);
     }
 
-    // 5. 14 Colossal Landmarks (6 Fantasy + 8 Real-World Wonders): beacons + distance-culled fine animations
+    // Discovery beacons and distance-culled landmark animations.
     const fx = focusPos.x;
     const fz = focusPos.z;
     for (let i = 0; i < this.landmarks.length; i++) {
@@ -657,6 +662,7 @@ export class WorldScenery3DView {
       const near = distSq <= LANDMARK_DETAIL_CULL_DIST_SQ;
       if (near) {
         if (!lm.detailGroup.parent) lm.root.add(lm.detailGroup);
+        for (const animate of lm.animateVista) animate(elapsed);
         for (let s = 0; s < lm.spinItems.length; s++) {
           const item = lm.spinItems[s]!;
           const dir = s % 2 === 0 ? 1 : -1;
@@ -781,7 +787,7 @@ export class WorldScenery3DView {
     this.buildFloatingSkyCitadels(worldRadius);
     const { riverSegments, lakes } = this.buildStarlightRiversAndLakes(worldRadius);
     const roadSegments = this.buildRoyalAvenuesAndBridges(worldRadius, shelters, landmarks);
-    this.buildColossalLandmarks(landmarks);
+    this.buildColossalLandmarks(landmarks, worldRadius);
     this.buildBiomeEcosystem(worldRadius, shelters, landmarks, roadSegments, riverSegments, lakes);
     this.setTheme(this.currentTheme);
   }
@@ -2398,7 +2404,7 @@ export class WorldScenery3DView {
       }
     }
 
-    // Connect outer Real-World Wonders to their closest closer shelter or inner landmark
+    // Connect outer landmarks to their closest shelter or inner landmark.
     for (let i = 0; i < outerLandmarks.length; i++) {
       const lm = outerLandmarks[i]!;
       const lmDist = Math.hypot(lm.x, lm.z);
@@ -2645,10 +2651,10 @@ export class WorldScenery3DView {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. 14 Colossal Landmarks (6 Fantasy Wonders + 8 Iconic Real-World Wonders!)
+  // Colossal landmarks and world wonders
   // ---------------------------------------------------------------------------
 
-  private buildColossalLandmarks(landmarks: readonly WorldLandmark[]): void {
+  private buildColossalLandmarks(landmarks: readonly WorldLandmark[], worldRadius: number): void {
     const monumentMat = new MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.4,
@@ -2662,6 +2668,7 @@ export class WorldScenery3DView {
     for (let i = 0; i < landmarks.length; i++) {
       const lm = landmarks[i]!;
       const root = new Group();
+      root.name = lm.id;
       root.position.set(lm.x, 0, lm.z);
 
       const detailGroup = new Group();
@@ -2674,6 +2681,7 @@ export class WorldScenery3DView {
       const spotlightItems: WonderSpotlightItem[] = [];
       const swayItems: WonderSwayItem[] = [];
       const glideItems: WonderGlideItem[] = [];
+      const animateVista: ((elapsed: number) => void)[] = [];
       const staticParts: BufferGeometry[] = [];
 
       switch (lm.kind) {
@@ -2722,6 +2730,28 @@ export class WorldScenery3DView {
             pulseRings,
             glowDetailMat,
           );
+          break;
+        case 'aurora_palace':
+        case 'skywater_isles':
+        case 'moonlit_mushrooms':
+          populateFantasyVista(lm.kind, {
+            root,
+            details: detailGroup,
+            ground: staticParts,
+            geometries: this.worldGeos,
+            materials: this.worldMats,
+            animate: animateVista,
+          });
+          break;
+        case 'noel_village':
+          populateNoelVillage({
+            root,
+            details: detailGroup,
+            geometries: this.worldGeos,
+            materials: this.worldMats,
+            animate: animateVista,
+            scale: worldRadius / 280,
+          });
           break;
         case 'eiffel_tower':
         case 'great_pyramid':
@@ -2805,6 +2835,7 @@ export class WorldScenery3DView {
         spotlightItems,
         swayItems,
         glideItems,
+        animateVista,
         beaconBeam,
         beaconMat,
         groundRing,
@@ -3940,6 +3971,20 @@ uniform float uWindSpanY;`,
     lakes: readonly LakeCircle2D[],
   ): void {
     const archetypes: readonly BiomePropArchetype[] = buildBiomePropArchetypes();
+    const waterCourseViews = createOutdoorActivities({ ...DEFAULT_CONFIG, worldRadius })
+      .sites.filter((site) => site.regionId === 'mermaid_lagoon')
+      .map((site) => {
+        const points = [site.start, ...site.checkpoints];
+        const xs = points.map((point) => point.x);
+        const zs = points.map((point) => point.z);
+        // Give palm canopies clearance on the south side, where the camera follows the player.
+        return {
+          minX: Math.min(...xs) - 11,
+          maxX: Math.max(...xs) + 11,
+          minZ: Math.min(...zs) - 8,
+          maxZ: Math.max(...zs) + 23,
+        };
+      });
     const propTex = getBiomePropTextures();
     const kindToIdx = new Map<BiomePropKind, number>();
     const buckets: {
@@ -4189,7 +4234,7 @@ uniform float uWindSpanY;`,
       if (overlapsHill) continue;
 
       hillocks.push({ x, z, r: effR });
-      const regionId = getRegionAt({ x, z }).id;
+      const regionId = getRegionAt({ x, z }, worldRadius).id;
       pushProp(
         x,
         z,
@@ -4217,6 +4262,14 @@ uniform float uWindSpanY;`,
       riverPad = 5.0,
       lakePad = 2.6,
     ): boolean => {
+      if (
+        kind === 'coconut_palm' &&
+        waterCourseViews.some(
+          ({ minX, maxX, minZ, maxZ }) => x > minX && x < maxX && z > minZ && z < maxZ,
+        )
+      ) {
+        return false;
+      }
       const lmPad = minGap >= 1.9 ? 10 : 8;
       if (!isClearZone(x, z, margin, 26, 10, lmPad, 5.5, riverPad, lakePad)) return false;
       if (avoidHillockFactor > 0 && insideHillockCore(x, z, avoidHillockFactor)) return false;
@@ -4299,7 +4352,7 @@ uniform float uWindSpanY;`,
       if (tooCloseGrove) continue;
 
       groveCenters.push({ x: gx, z: gz });
-      const regId = getRegionAt({ x: gx, z: gz }).id;
+      const regId = getRegionAt({ x: gx, z: gz }, worldRadius).id;
       if (regId === 'royal_citadel') citadelSeeded++;
       if (regId === 'crystal_sanctum') crystalSeeded++;
     }
@@ -4307,7 +4360,7 @@ uniform float uWindSpanY;`,
     // Populate each organic grove with layered Hero Trees (B), Mid-Story Flora (C), and Understory Tufts (D)
     for (let gi = 0; gi < groveCenters.length; gi++) {
       const g = groveCenters[gi]!;
-      const regId = getRegionAt({ x: g.x, z: g.z }).id;
+      const regId = getRegionAt({ x: g.x, z: g.z }, worldRadius).id;
 
       // Layer B: 3–5 Towering Biome Hero Trees / Palms / Glaciers / Monoliths
       const groveHeroes = 3 + Math.floor(rng.next() * 3);
@@ -4316,7 +4369,7 @@ uniform float uWindSpanY;`,
         const dist = h === 0 ? 0 : 4.2 + rng.next() * 7.2;
         const px = g.x + Math.cos(a) * dist;
         const pz = g.z + Math.sin(a) * dist;
-        const pReg = getRegionAt({ x: px, z: pz }).id;
+        const pReg = getRegionAt({ x: px, z: pz }, worldRadius).id;
         const kind = this.pickHeroProp(pReg, rng);
         const sc = 0.85 + rng.next() * 0.52;
         const tint = this.heroColorTempTint(pReg, rng);
@@ -4332,7 +4385,7 @@ uniform float uWindSpanY;`,
         const dist = 4.6 + rng.next() * 10.5;
         const px = g.x + Math.cos(a) * dist;
         const pz = g.z + Math.sin(a) * dist;
-        const pReg = getRegionAt({ x: px, z: pz }).id;
+        const pReg = getRegionAt({ x: px, z: pz }, worldRadius).id;
         const spec = this.pickMidProp(pReg, rng);
         if (tryPlaceProp(px, pz, spec.kind, spec.scale, spec.gap, spec.tint, 0.85)) {
           midCount++;
@@ -4346,7 +4399,7 @@ uniform float uWindSpanY;`,
         const dist = 3.2 + rng.next() * 13.0;
         const px = g.x + Math.cos(a) * dist;
         const pz = g.z + Math.sin(a) * dist;
-        const pReg = getRegionAt({ x: px, z: pz }).id;
+        const pReg = getRegionAt({ x: px, z: pz }, worldRadius).id;
         const spec = this.pickGroundProp(pReg, rng);
         if (tryPlaceProp(px, pz, spec.kind, spec.scale, 1.45, spec.tint, 0.45)) {
           groundCount++;
@@ -4369,7 +4422,7 @@ uniform float uWindSpanY;`,
       fillAttempts++;
       const x = (rng.next() * 2 - 1) * margin;
       const z = (rng.next() * 2 - 1) * margin;
-      const pReg = getRegionAt({ x, z }).id;
+      const pReg = getRegionAt({ x, z }, worldRadius).id;
       const kind = this.pickHeroProp(pReg, rng);
       const sc = 0.82 + rng.next() * 0.52;
       if (tryPlaceProp(x, z, kind, sc, 4.0, this.heroColorTempTint(pReg, rng), 0.74)) {
@@ -4382,7 +4435,7 @@ uniform float uWindSpanY;`,
       fillAttempts++;
       const x = (rng.next() * 2 - 1) * margin;
       const z = (rng.next() * 2 - 1) * margin;
-      const pReg = getRegionAt({ x, z }).id;
+      const pReg = getRegionAt({ x, z }, worldRadius).id;
       const spec = this.pickMidProp(pReg, rng);
       if (tryPlaceProp(x, z, spec.kind, spec.scale, spec.gap, spec.tint, 0.85)) {
         midCount++;
@@ -4407,7 +4460,7 @@ uniform float uWindSpanY;`,
       const px = bx + (-rdz / rlen) * side * off;
       const pz = bz + (rdx / rlen) * side * off;
 
-      const pReg = getRegionAt({ x: px, z: pz }).id;
+      const pReg = getRegionAt({ x: px, z: pz }, worldRadius).id;
       const isRiverRock = rng.next() < 0.16;
       const kind: BiomePropKind = isRiverRock ? 'rock_outcrop' : 'river_reed_tuft';
       const sc = isRiverRock ? 0.34 + rng.next() * 0.2 : 0.74 + rng.next() * 0.38; // 1.48..2.24u tall
@@ -4429,7 +4482,7 @@ uniform float uWindSpanY;`,
         const r = lk.r + 1.6 + rng.next() * 2.2;
         const px = lk.x + Math.cos(a) * r;
         const pz = lk.z + Math.sin(a) * r;
-        const pReg = getRegionAt({ x: px, z: pz }).id;
+        const pReg = getRegionAt({ x: px, z: pz }, worldRadius).id;
         const sc = 0.76 + rng.next() * 0.34;
         if (
           tryPlaceProp(
@@ -4480,7 +4533,7 @@ uniform float uWindSpanY;`,
         pz = (rng.next() * 2 - 1) * margin;
       }
 
-      const pReg = getRegionAt({ x: px, z: pz }).id;
+      const pReg = getRegionAt({ x: px, z: pz }, worldRadius).id;
       const spec = this.pickGroundProp(pReg, rng);
       if (tryPlaceProp(px, pz, spec.kind, spec.scale, 1.35, spec.tint, 0.42)) {
         groundCount++;
@@ -4562,6 +4615,8 @@ uniform float uWindSpanY;`,
         return rng.next() < 0.78 ? 'weeping_sakura' : 'bamboo_grove';
       case 'crystal_sanctum':
         return rng.next() < 0.68 ? 'snow_spruce' : 'glacial_crag';
+      case 'noel_village':
+        return 'snow_spruce';
       case 'mermaid_lagoon':
         return rng.next() < 0.78 ? 'coconut_palm' : 'coastal_coral_rock';
       case 'candy_highlands':
@@ -4673,6 +4728,14 @@ uniform float uWindSpanY;`,
           scale: 0.52 + rng.next() * 0.2,
           gap: 2.8,
           tint: 0xf2faff,
+        };
+
+      case 'noel_village':
+        return {
+          kind: r < 0.62 ? 'snow_spruce' : 'rock_outcrop',
+          scale: 0.48 + rng.next() * 0.22,
+          gap: 2.6,
+          tint: 0xe2f3ff,
         };
 
       case 'mermaid_lagoon':
@@ -4793,6 +4856,9 @@ uniform float uWindSpanY;`,
       case 'crystal_sanctum':
         tint = r < 0.5 ? 0xe4f7ff : 0xf6fcff;
         break;
+      case 'noel_village':
+        tint = r < 0.5 ? 0xd6eeff : 0xedfbff;
+        break;
       case 'mermaid_lagoon':
         tint = r < 0.5 ? 0x7affd2 : 0xd8ffea;
         break;
@@ -4824,6 +4890,8 @@ uniform float uWindSpanY;`,
       case 'crystal_sanctum':
         // Sparkling frost-white & crystalline glacial blue-white
         return v < 0.34 ? 0xffffff : v < 0.68 ? 0xedf9ff : 0xf6f4ff;
+      case 'noel_village':
+        return v < 0.5 ? 0xffffff : 0xe1f2eb;
       case 'mermaid_lagoon':
         // Sunlit tropical emerald-aqua & warm golden breeze
         return v < 0.34 ? 0xffffff : v < 0.68 ? 0xfff8de : 0xdffff8;
@@ -4849,6 +4917,8 @@ uniform float uWindSpanY;`,
         return warm ? 0xdce2d6 : 0xead6e4;
       case 'crystal_sanctum':
         return warm ? 0xe2f2ff : 0xd0e8ff;
+      case 'noel_village':
+        return warm ? 0xf0f6fb : 0xd1e9f4;
       case 'mermaid_lagoon':
         return warm ? 0xf0e2c4 : 0xcce8e2;
       case 'candy_highlands':
@@ -4864,6 +4934,7 @@ uniform float uWindSpanY;`,
     const alt = rng.next() < 0.5;
     switch (regionId) {
       case 'crystal_sanctum':
+      case 'noel_village':
         return alt ? 0xdcf4ff : 0xf0faff;
       case 'starlight_peaks':
         return alt ? 0xc8d4ff : 0xdce4ff;
@@ -4889,6 +4960,8 @@ uniform float uWindSpanY;`,
         return alt ? 0x96e484 : 0xcce4a4;
       case 'crystal_sanctum':
         return alt ? 0xe2f4ff : 0xf4fbff;
+      case 'noel_village':
+        return alt ? 0xd6eaf5 : 0xf1f8ff;
       case 'mermaid_lagoon':
         return alt ? 0xf0dc9e : 0xa8e8a4;
       case 'candy_highlands':

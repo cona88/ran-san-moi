@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialBoosters, createInitialState, reduce } from '../../src/core';
+import { createInitialState, reduce } from '../../src/core';
 import { configFor, difficultyTuningFor } from '../../src/core/config';
 import type { FairySkillKind, GameState } from '../../src/core/types';
 
@@ -8,30 +8,18 @@ function startPlaying(options?: Parameters<typeof createInitialState>[0]): GameS
 }
 
 describe('starter all-effects setup & easy preset tuning', () => {
-  it('preserves level 5 and level booster charge=1 while giving speed=2 and magnet=2', () => {
-    const boosters = createInitialBoosters();
-    expect(boosters.level.charges).toBe(1);
-    expect(boosters.speed.charges).toBe(2);
-    expect(boosters.magnet.charges).toBe(2);
-
-    const ready = createInitialState({ difficulty: 'easy', seed: 10 });
-    expect(ready.level).toBe(5);
-    expect(ready.boosters.level.charges).toBe(1);
-    expect(ready.boosters.speed.charges).toBe(2);
-    expect(ready.boosters.magnet.charges).toBe(2);
-
-    // Using level booster once still jumps Lv.5 -> Lv.15 and empties charges to 0
-    const playing = reduce(ready, { type: 'start' });
-    const leveled = reduce(playing, { type: 'activate_booster', booster: 'level' });
-    expect(leveled.level).toBe(15);
-    expect(leveled.boosters.level.charges).toBe(0);
-    expect(leveled.boosters.speed.charges).toBe(2);
-    expect(leveled.boosters.magnet.charges).toBe(2);
-  });
-
   it('starts with full butterflyCharge=100, dashEnergy=100, and all 6 fairy skills at 0 cooldown', () => {
     const ready = createInitialState({ difficulty: 'easy', seed: 3 });
     const playing = startPlaying({ difficulty: 'easy', seed: 3 });
+
+    expect(ready).toMatchObject({
+      level: 5,
+      boosters: {
+        level: { charges: 1 },
+        speed: { charges: 2 },
+        magnet: { charges: 2 },
+      },
+    });
 
     for (const s of [ready, playing]) {
       expect(s.butterflyStage).toBe('caterpillar');

@@ -54,7 +54,10 @@ const BIOME_ORDER: readonly AdventureRegionId[] = [
   'candy_highlands',
   'starlight_peaks',
   'fairy_realm',
+  'noel_village',
 ];
+
+const NOEL_BIOME: BiomeSpec = { baseHex: 0xe9f4ff, altHex: 0x9bb9d4, detailHex: 0xfff5e8 };
 
 const ICE_POND_PATCHES: readonly BasinPatch[] = [
   { x: 122, z: -16, rx: 24, rz: 16, rot: 0.32 },
@@ -116,6 +119,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         candy_highlands: { baseHex: 0x6ebe82, altHex: 0xdcaab6, detailHex: 0x92d49a },
         starlight_peaks: { baseHex: 0x5466ac, altHex: 0x8690d6, detailHex: 0xc8dcff },
         fairy_realm: { baseHex: 0xb87ed8, altHex: 0xf09ce2, detailHex: 0xbcf6e8 },
+        noel_village: NOEL_BIOME,
       };
     case 'starlight_galaxy':
       return {
@@ -127,6 +131,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         candy_highlands: { baseHex: 0x5ea886, altHex: 0xc89cb6, detailHex: 0x7ec4a0 },
         starlight_peaks: { baseHex: 0x485ca8, altHex: 0x788cd4, detailHex: 0xbcd8ff },
         fairy_realm: { baseHex: 0xa46ec8, altHex: 0xe08cd8, detailHex: 0xaef0e4 },
+        noel_village: NOEL_BIOME,
       };
     case 'candy_island':
       return {
@@ -138,6 +143,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         candy_highlands: { baseHex: 0xb0e27c, altHex: 0xffcba8, detailHex: 0x88e48e },
         starlight_peaks: { baseHex: 0x7a88cc, altHex: 0xb2a6ec, detailHex: 0xe4ecff },
         fairy_realm: { baseHex: 0xf4b6e6, altHex: 0xdcb6ff, detailHex: 0xc8fce8 },
+        noel_village: NOEL_BIOME,
       };
     case 'honeycomb_arena':
     default:
@@ -150,6 +156,7 @@ function getBiomePalette(theme: VisualTheme): Readonly<Record<AdventureRegionId,
         candy_highlands: { baseHex: 0x9ed96b, altHex: 0xf7be76, detailHex: 0x6ed878 },
         starlight_peaks: { baseHex: 0x6678b8, altHex: 0x8c96e0, detailHex: 0xdce8ff },
         fairy_realm: { baseHex: 0xeba4de, altHex: 0xd2a8fa, detailHex: 0xbef8e2 },
+        noel_village: NOEL_BIOME,
       };
   }
 }
@@ -950,6 +957,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
     if (!posAttr) return geo;
 
     const biomePalette = getBiomePalette(theme);
+    const worldRadius = this.currentSize / 2;
     const count = posAttr.count;
     const colors = new Float32Array(count * 3);
     const splats = new Float32Array(count * 4);
@@ -963,6 +971,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       candy_highlands: new Color(biomePalette.candy_highlands.baseHex),
       starlight_peaks: new Color(biomePalette.starlight_peaks.baseHex),
       fairy_realm: new Color(biomePalette.fairy_realm.baseHex),
+      noel_village: new Color(biomePalette.noel_village.baseHex),
     };
     const regionAltColors: Record<AdventureRegionId, Color> = {
       royal_citadel: new Color(biomePalette.royal_citadel.altHex),
@@ -973,6 +982,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       candy_highlands: new Color(biomePalette.candy_highlands.altHex),
       starlight_peaks: new Color(biomePalette.starlight_peaks.altHex),
       fairy_realm: new Color(biomePalette.fairy_realm.altHex),
+      noel_village: new Color(biomePalette.noel_village.altHex),
     };
     const regionDetailColors: Record<AdventureRegionId, Color> = {
       royal_citadel: new Color(biomePalette.royal_citadel.detailHex),
@@ -983,6 +993,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       candy_highlands: new Color(biomePalette.candy_highlands.detailHex),
       starlight_peaks: new Color(biomePalette.starlight_peaks.detailHex),
       fairy_realm: new Color(biomePalette.fairy_realm.detailHex),
+      noel_village: new Color(biomePalette.noel_village.detailHex),
     };
 
     const desertTint = new Color(getDesertApronTintHex(theme));
@@ -1009,6 +1020,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
       candy_highlands: 0,
       starlight_peaks: 0,
       fairy_realm: 0,
+      noel_village: 0,
     };
 
     const samplePos = { x: 0, z: 0 };
@@ -1045,7 +1057,7 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
         const kp = kernel[k]!;
         samplePos.x = sx + kp.ox;
         samplePos.z = sz + kp.oz;
-        const reg = getRegionAt(samplePos);
+        const reg = getRegionAt(samplePos, worldRadius);
         weights[reg.id] += kp.w;
         totalW += kp.w;
       }
@@ -1103,6 +1115,12 @@ roughnessFactor = clamp( roughnessFactor * splatRoughness - crystalGlint + ( 0.5
           regionCol.lerp(detail, iceVein * 0.62);
           regionCol.lerp(alt, clamp01(iceRidge) * 0.68);
           rt = clamp01(iceRidge) * 0.34;
+          rn = 1 - rt;
+        } else if (id === 'noel_village') {
+          const packedSnow = smoothstep(0.38, 0.72, nCoarse);
+          regionCol.lerp(alt, packedSnow * 0.28);
+          regionCol.lerp(detail, nFine * 0.28);
+          rt = 0.06 + packedSnow * 0.15;
           rn = 1 - rt;
         } else if (id === 'mushroom_woods') {
           const deepMoss =

@@ -139,30 +139,6 @@ describe('4 magical continuous weapons and projectile_step', () => {
     expect(s.projectiles[0]!.z).toBe(pBefore.z);
   });
 
-  it('phoenix shoots 3 fan rays (-0.28, 0, +0.28 rad) and freezes hit bots & hazards', () => {
-    let s = startPlaying({ seed: 1 });
-    s = reduce(s, { type: 'morph', form: 'phoenix' });
-    const bot = makeBot({ id: 55, level: 8, head: { x: 3.4, z: 0 }, spine: [{ x: 3.4, z: 0 }] });
-    const sideHazard = makeHazard({ id: 56, cell: { x: 3.4, z: 1.0 }, hp: 2 });
-    s = { ...s, bots: [bot], hazards: [sideHazard] };
-
-    s = reduce(s, { type: 'shoot' });
-    expect(s.projectiles).toHaveLength(3);
-    const angles = s.projectiles.map((p) => Math.atan2(p.dz, p.dx)).sort((a, b) => a - b);
-    expect(angles[0]).toBeCloseTo(-0.28, 4);
-    expect(angles[1]).toBeCloseTo(0, 4);
-    expect(angles[2]).toBeCloseTo(0.28, 4);
-
-    s = reduce(s, { type: 'projectile_step' }); // 1.15
-    s = reduce(s, { type: 'projectile_step' }); // 2.30
-    s = reduce(s, { type: 'projectile_step' }); // 3.45 -> center hits bot, side hits hazard!
-    const updatedBot = s.bots.find((b) => b.id === 55)!;
-    expect(updatedBot.level).toBe(6); // -2 levels
-    expect(updatedBot.frozenTicks).toBeGreaterThan(0);
-    expect(s.hazards.find((h) => h.id === 56)!.frozenTicks).toBeGreaterThan(0);
-    expect(s.events.some((e) => e.kind === 'bot_hit')).toBe(true);
-  });
-
   it('unicorn shoots homing piercing bolts and expands orb magnet radius to 3.2', () => {
     let s = startPlaying({ seed: 1 });
     s = reduce(s, { type: 'morph', form: 'unicorn' });
@@ -376,7 +352,7 @@ describe('Elemental spray powers, knockback, and SilkWebZone', () => {
     expect(pushed.spine[0]!.x).toBeCloseTo(54.8, 5);
   });
 
-  it('deep-freezes bots and hazards (frozenTicks >= 24) on Phoenix ice 3-stream hit', () => {
+  it('fires three Phoenix ice rays in a fan and deep-freezes bots and hazards on hit', () => {
     let s = startPlaying({ seed: 1 });
     s = reduce(s, { type: 'morph', form: 'phoenix' });
     const bot = makeBot({
@@ -390,6 +366,12 @@ describe('Elemental spray powers, knockback, and SilkWebZone', () => {
     s = { ...s, bots: [bot], hazards: [hazard] };
 
     s = reduce(s, { type: 'shoot' });
+    expect(s.projectiles).toHaveLength(3);
+    const angles = s.projectiles.map((p) => Math.atan2(p.dz, p.dx)).sort((a, b) => a - b);
+    expect(angles[0]).toBeCloseTo(-0.28, 4);
+    expect(angles[1]).toBeCloseTo(0, 4);
+    expect(angles[2]).toBeCloseTo(0.28, 4);
+
     s = reduce(s, { type: 'projectile_step' }); // 1.15
     s = reduce(s, { type: 'projectile_step' }); // 2.30
     s = reduce(s, { type: 'projectile_step' }); // 3.45 -> center hits bot, side hits hazard

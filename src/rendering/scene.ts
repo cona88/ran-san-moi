@@ -177,6 +177,17 @@ const CLIMATE_LIGHTING: Readonly<Record<AdventureRegionId, ClimateLightingSpec>>
     fogFarMult: 1.08,
     tintStrength: 0.72,
   },
+  noel_village: {
+    dirTint: 0xffead6,
+    dirIntensityMult: 0.9,
+    hemiSky: 0x9ccaff,
+    hemiGround: 0x7898ac,
+    hemiIntensity: 0.48,
+    fogTint: 0xb3d2ed,
+    fogNearMult: 0.94,
+    fogFarMult: 0.92,
+    tintStrength: 0.76,
+  },
 };
 
 interface SkyEnvPalette {

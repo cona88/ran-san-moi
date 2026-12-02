@@ -127,6 +127,13 @@ const RUMBLE_PRESETS: Readonly<Partial<Record<GameEventKind, RumbleSpec>>> = {
   region_discovered: { duration: 120, weakMagnitude: 0.48, strongMagnitude: 0.2 },
   landmark_discovered: { duration: 240, weakMagnitude: 0.82, strongMagnitude: 0.58 },
   chapter_complete: { duration: 310, weakMagnitude: 0.92, strongMagnitude: 0.72 },
+  star_trail_start: { duration: 70, weakMagnitude: 0.34, strongMagnitude: 0.15 },
+  star_trail_progress: { duration: 38, weakMagnitude: 0.31, strongMagnitude: 0.08 },
+  star_trail_complete: { duration: 135, weakMagnitude: 0.57, strongMagnitude: 0.28 },
+  star_trail_timeout: { duration: 36, weakMagnitude: 0.2, strongMagnitude: 0.05 },
+  outdoor_action: { duration: 48, weakMagnitude: 0.36, strongMagnitude: 0.1 },
+  outdoor_progress: { duration: 50, weakMagnitude: 0.39, strongMagnitude: 0.11 },
+  outdoor_complete: { duration: 150, weakMagnitude: 0.58, strongMagnitude: 0.3 },
   castle_enter_interior: { duration: 180, weakMagnitude: 0.65, strongMagnitude: 0.36 },
   castle_exit_interior: { duration: 120, weakMagnitude: 0.42, strongMagnitude: 0.18 },
   castle_item_equipped: { duration: 95, weakMagnitude: 0.52, strongMagnitude: 0.22 },
@@ -246,6 +253,12 @@ const LIGHTBAR_EVENT_FLASHES: Readonly<Partial<Record<GameEventKind, LightbarFla
   region_discovered: { rgb: PIXIE_LEAF_MINT_RGB, durationMs: 380 },
   landmark_discovered: { rgb: PIXIE_GOLD_RGB, durationMs: 580 },
   chapter_complete: { rgb: [255, 214, 64], durationMs: 780 },
+  star_trail_start: { rgb: BUTTERFLY_ICE_CYAN_RGB, durationMs: 340 },
+  star_trail_progress: { rgb: [164, 214, 255], durationMs: 180 },
+  star_trail_complete: { rgb: PIXIE_GOLD_RGB, durationMs: 540 },
+  star_trail_timeout: { rgb: [172, 140, 235], durationMs: 280 },
+  outdoor_progress: { rgb: BUTTERFLY_ICE_CYAN_RGB, durationMs: 210 },
+  outdoor_complete: { rgb: PIXIE_GOLD_RGB, durationMs: 540 },
   castle_enter_interior: { rgb: PIXIE_GOLD_RGB, durationMs: 480 },
   castle_exit_interior: { rgb: BUTTERFLY_ICE_CYAN_RGB, durationMs: 320 },
   castle_item_equipped: { rgb: PIXIE_ROSE_RGB, durationMs: 360 },
@@ -441,6 +454,7 @@ export class DualSenseManager {
   private prevFlowerPressed = false;
   private flowerHoldMs = 0;
   private dashActive = false;
+  private crossUsedOutdoors = false;
   private butterflyHoldActive = false;
   private r1PendingMs = 0;
   private princessChordLatched = false;
@@ -760,7 +774,9 @@ export class DualSenseManager {
       this.handlers.togglePause();
     }
 
-    // 9. Cross confirms menus, interacts in the palace, or dashes outdoors. L2 always dashes.
+    // 9. Cross interacts in context and otherwise dashes. L2 always dashes.
+    const crossHeld = this.isPressed(BTN_CROSS);
+    if (!crossHeld) this.crossUsedOutdoors = false;
     if (state.phase !== 'playing') {
       if (this.dashActive) {
         this.dashActive = false;
@@ -770,11 +786,15 @@ export class DualSenseManager {
         this.handlers.primary();
       }
     } else {
-      if (state.castleInterior !== null && this.justPressed(BTN_CROSS)) {
-        this.handlers.castleInteract?.();
+      if (this.justPressed(BTN_CROSS)) {
+        if (state.castleInterior !== null) this.handlers.castleInteract?.();
+        else if (!this.isPressed(BTN_L2)) {
+          this.crossUsedOutdoors = this.handlers.outdoorInteract?.() ?? false;
+        }
       }
       const nextDash =
-        this.isPressed(BTN_L2) || (state.castleInterior === null && this.isPressed(BTN_CROSS));
+        this.isPressed(BTN_L2) ||
+        (state.castleInterior === null && crossHeld && !this.crossUsedOutdoors);
       if (nextDash !== this.dashActive) {
         this.dashActive = nextDash;
         this.handlers.setDash(nextDash);
@@ -1422,6 +1442,7 @@ export class DualSenseManager {
 
   private resetInputOnDisconnect(): void {
     this.prevButtons.fill(false);
+    this.crossUsedOutdoors = false;
     this.prevShootPressed = false;
     this.shootHoldMs = 0;
     this.prevFlowerPressed = false;

@@ -1,4 +1,7 @@
 import '../styles/style.css';
+import '../styles/kingdomAtlas.css';
+import '../styles/princessPalace.css';
+import '../styles/outdoorActivities.css';
 
 import type {
   AgeProfile,
@@ -15,6 +18,7 @@ import type {
   GuardianFairyKind,
   GuardianFairyState,
   Hazard,
+  OutdoorActivityId,
   QuestKind,
   ShelterKind,
   SnakeForm,
@@ -29,8 +33,10 @@ import {
   euclideanDistance,
   findLandmarkById,
   getAdjacentSignatureShelterId,
+  MERMAID_STORY_VI,
   normalizeAngle,
   powerFormForSkin,
+  PRINCESS_PALACE_GUESTS,
   reduce,
   SEGMENT_SPACING,
   targetBotSpineLength,
@@ -52,6 +58,7 @@ import {
   loadOrCreateNickname,
   loadPlayerId,
   loadSettings,
+  normalizePlayerName,
   saveBest,
   saveNickname,
   saveSettings,
@@ -67,6 +74,7 @@ import {
 } from '../platform/achievements';
 import { spawnQuest } from '../core/quests';
 import { spawnGuardianFairyNow } from '../core/guardianFairy';
+import { canRespawnAtCastle } from '../core/castleRespawn';
 
 /** Fraction of a tick after which a fresh turn snaps forward for crisp steering. */
 const STEP_AHEAD = 0.5;
@@ -76,6 +84,7 @@ const PROJECTILE_STEP_MS = 55;
 const MAX_FRAME_DELTA_MS = 250;
 /** Cap logic simulation steps per animation frame to prevent spiral-of-death stalls. */
 const MAX_STEPS_PER_FRAME = 4;
+const CASTLE_RESPAWN_DELAY_MS = 2000;
 
 /** Public E2E/debug bridge exposed on `window.__snakeGame`. */
 export interface SnakeGameTestHook {
@@ -139,14 +148,11 @@ function bootstrap(): void {
   let acc = 0;
   let projAcc = 0;
   let lastHandledEventId = 0;
+  let atlasPausedGame = false;
+  let castleRespawnAtMs: number | null = null;
 
   /** Simulation runs at fixed 50ms ticks (`config.baseTick`) alongside 55ms projectile steps. */
   const effectiveTickInterval = (): number => Math.max(45, state.tickInterval);
-
-  const sanitizePlayerName = (name?: string): string => {
-    const trimmed = name?.trim().slice(0, 16) ?? '';
-    return trimmed.length > 0 ? trimmed : DEFAULT_PLAYER_NAME;
-  };
 
   const persistSelection = (
     mode: GameMode,
@@ -154,7 +160,7 @@ function bootstrap(): void {
     playerName?: string,
     ageProfile?: AgeProfile,
   ): string => {
-    const cleanName = sanitizePlayerName(playerName);
+    const cleanName = normalizePlayerName(playerName) ?? DEFAULT_PLAYER_NAME;
     const age = ageProfile ?? currentSettings.ageProfile;
     if (
       currentSettings.mode !== mode ||
@@ -220,6 +226,43 @@ function bootstrap(): void {
     return true;
   }
 
+  function interactOutdoors(activityId?: OutdoorActivityId): boolean {
+    const previous = state;
+    dispatch({ type: 'outdoor_interact', activityId });
+    if (state !== previous) return true;
+    const activeId = state.outdoorActivities.active?.siteId;
+    return (
+      state.phase === 'playing' &&
+      activeId !== undefined &&
+      state.outdoorActivities.sites.some((site) => site.id === activeId && site.actionLabelVi)
+    );
+  }
+
+  function cancelOutdoor(): void {
+    dispatch({ type: 'outdoor_cancel' });
+  }
+
+  function pauseGame(): void {
+    keyboard.release();
+    const interior = state.castleInterior;
+    if (state.targetHeading !== null || (interior && interior.targetHeading !== null)) {
+      dispatch({ type: 'steer', angle: null });
+    }
+    if (state.isDashing || interior?.isDashing) dispatch({ type: 'dash', active: false });
+    if (state.butterflyHold) dispatch({ type: 'set_butterfly_hold', active: false });
+    dispatch({ type: 'pause' });
+  }
+
+  function fitPrincessStyle(kind: ShelterKind): void {
+    sound.unlock();
+    dispatch({ type: 'fit_princess_style', styleKind: kind });
+  }
+
+  function setMermaidStory(open: boolean): void {
+    sound.unlock();
+    dispatch({ type: 'set_mermaid_story', open });
+  }
+
   // --- Controls (DualSense + Keyboard + Touch) -------------------------------
   const controls: ControlHandlers = {
     steer(angle) {
@@ -236,6 +279,7 @@ function bootstrap(): void {
       if (acc >= stepTick * STEP_AHEAD) acc = stepTick;
     },
     primary() {
+      if (ui.closeAtlas()) return;
       if (interactInCastle()) return;
       sound.unlock();
       if (state.phase === 'ready') {
@@ -248,28 +292,35 @@ function bootstrap(): void {
       } else if (state.phase === 'paused') {
         dispatch({ type: 'resume' });
       } else if (state.phase === 'gameover') {
-        restartFromSelection(
-          ui.getSelectedMode(),
-          ui.getSelectedDifficulty(),
-          ui.getSelectedPlayerName(),
-          ui.getSelectedAgeProfile(),
-        );
+        if (canRespawnAtCastle(state)) {
+          dispatch({ type: 'respawn_at_castle' });
+        } else {
+          restartFromSelection(
+            ui.getSelectedMode(),
+            ui.getSelectedDifficulty(),
+            ui.getSelectedPlayerName(),
+            ui.getSelectedAgeProfile(),
+          );
+        }
       }
     },
     togglePause() {
+      if (ui.closeAtlas()) return;
       sound.unlock();
-      if (state.phase === 'playing') {
-        if (state.butterflyHold) {
-          dispatch({ type: 'set_butterfly_hold', active: false });
-        }
-        dispatch({ type: 'pause' });
-      } else if (state.phase === 'paused') dispatch({ type: 'resume' });
+      if (state.phase === 'playing') pauseGame();
+      else if (state.phase === 'paused') dispatch({ type: 'resume' });
+    },
+    toggleAtlas() {
+      if (ui.closeAtlas() || !ui.openAtlas(state)) return;
+      atlasPausedGame = state.phase === 'playing';
+      if (atlasPausedGame) pauseGame();
     },
     shoot() {
-      if (state.phase !== 'playing' || state.castleInterior !== null) return;
+      if (state.phase !== 'playing' || state.castleInterior !== null) return false;
       sound.unlock();
       dispatch({ type: 'shoot' });
       ui.flashControlFeedback('shoot', state.form);
+      return true;
     },
     morphNext() {
       sound.unlock();
@@ -322,6 +373,15 @@ function bootstrap(): void {
       if (state.castleInterior !== null) {
         if (skill === 'flower') {
           const kind = state.castleInterior.shelterKind;
+          if (kind === 'princess') {
+            const guests = PRINCESS_PALACE_GUESTS;
+            const current = guests.findIndex(
+              (guest) => guest.styleKind === state.wardrobe.equippedOutfit,
+            );
+            const next = guests[(current + 1) % guests.length];
+            if (next) fitPrincessStyle(next.styleKind);
+            return;
+          }
           dispatch({ type: 'equip_castle_item', slot: 'outfit', kind });
           dispatch({ type: 'equip_castle_item', slot: 'makeup', kind });
           dispatch({ type: 'equip_castle_item', slot: 'weapon', kind });
@@ -362,6 +422,8 @@ function bootstrap(): void {
       }
     },
     castleInteract: interactInCastle,
+    outdoorInteract: interactOutdoors,
+    outdoorCancel: cancelOutdoor,
     cameraLook(nx: number, ny: number) {
       renderer.setCameraLook(nx, ny);
     },
@@ -406,6 +468,10 @@ function bootstrap(): void {
       sound.unlock();
       dispatch({ type: 'resume' });
     },
+    onRespawnAtCastle() {
+      sound.unlock();
+      dispatch({ type: 'respawn_at_castle' });
+    },
     onRestartGame() {
       sound.unlock();
       restartFromSelection(
@@ -417,6 +483,13 @@ function bootstrap(): void {
     },
     onTogglePause() {
       controls.togglePause();
+    },
+    onToggleAtlas() {
+      controls.toggleAtlas?.();
+    },
+    onCloseAtlas() {
+      if (atlasPausedGame && state.phase === 'paused') dispatch({ type: 'resume' });
+      atlasPausedGame = false;
     },
     onSelectForm(form) {
       sound.unlock();
@@ -512,7 +585,16 @@ function bootstrap(): void {
         dispatch({ type: 'equip_castle_item', slot, kind });
       }
     },
+    onFitPrincessStyle: fitPrincessStyle,
+    onSetMermaidStory: setMermaidStory,
+    onSpeakMermaidStory() {
+      if (state.phase === 'playing' && state.castleInterior?.mermaidStoryOpen) {
+        voice.speak(MERMAID_STORY_VI.join(' '));
+      }
+    },
     onCastleInteract: interactInCastle,
+    onOutdoorInteract: interactOutdoors,
+    onOutdoorCancel: cancelOutdoor,
   };
 
   const ui = new GameUI(uiRoot, uiCallbacks, currentSettings);
@@ -524,6 +606,21 @@ function bootstrap(): void {
 
   // --- Side-effecting reducer dispatch --------------------------------------
   function onStateChange(prev: GameState, next: GameState): void {
+    const reachedGameOver = next.phase === 'gameover' && prev.phase !== 'gameover';
+    const recovering = canRespawnAtCastle(next);
+    if (!recovering) {
+      castleRespawnAtMs = null;
+    } else if (reachedGameOver) {
+      keyboard.release();
+      castleRespawnAtMs = performance.now() + CASTLE_RESPAWN_DELAY_MS;
+    }
+    if (
+      prev.phase === 'playing' &&
+      prev.castleInterior?.mermaidStoryOpen &&
+      (!next.castleInterior?.mermaidStoryOpen || next.phase !== 'playing')
+    ) {
+      voice.cancel();
+    }
     for (const ev of next.events) {
       if (ev.id <= lastHandledEventId) continue;
       lastHandledEventId = ev.id;
@@ -547,11 +644,11 @@ function bootstrap(): void {
     sound.updateMusicState(next);
     achievementTracker.onStateChange(prev, next);
 
-    if (next.best > prev.best || (next.phase === 'gameover' && prev.phase !== 'gameover')) {
+    if (next.best > prev.best || reachedGameOver) {
       saveBest(next.best);
     }
 
-    if (next.phase === 'gameover' && prev.phase !== 'gameover') {
+    if (reachedGameOver && !recovering) {
       const nickname = next.playerName || loadOrCreateNickname();
       void submitScore('alltime', next.difficulty, next.score, {
         id: playerId,
@@ -621,12 +718,14 @@ function bootstrap(): void {
   }
 
   // --- Attach input adapters & initial paint --------------------------------
-  const detachKeyboard = attachKeyboard(controls);
+  const keyboard = attachKeyboard(controls);
   const detachTouch = createTouchControls(uiRoot, controls);
   const detachSwipe = attachSwipe(appRoot, controls, (x, y) => {
     if (state.phase !== 'playing' || state.castleInterior === null) return;
-    const activity = renderer.pickCastleActivity(x, y);
-    if (activity) interactInCastle(activity);
+    const pick = renderer.pickCastleInteraction(x, y);
+    if (pick?.kind === 'style') fitPrincessStyle(pick.styleKind);
+    if (pick?.kind === 'mermaid') setMermaidStory(true);
+    if (pick?.kind === 'activity') interactInCastle(pick.activity);
   });
 
   const unlockAudioOnGesture = (): void => {
@@ -977,6 +1076,8 @@ function bootstrap(): void {
         alpha = Math.min(1, acc / effectiveTickInterval());
         projectileAlpha = Math.min(1, projAcc / PROJECTILE_STEP_MS);
       }
+    } else if (castleRespawnAtMs !== null && now >= castleRespawnAtMs) {
+      dispatch({ type: 'respawn_at_castle' });
     }
 
     renderer.draw(alpha, projectileAlpha, now / 1000, dtMs / 1000, state);
@@ -999,7 +1100,7 @@ function bootstrap(): void {
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('orientationchange', handleResize);
     window.visualViewport?.removeEventListener('resize', handleResize);
-    detachKeyboard();
+    keyboard.dispose();
     detachTouch();
     detachSwipe();
     dualsense.dispose();

@@ -3687,6 +3687,16 @@ canvas {
   display: none !important;
 }
 
+@media (min-width: 961px) {
+  .magic-ui-shell.in-castle-interior .hud-actions-group {
+    gap: 3px;
+  }
+
+  .magic-ui-shell.in-castle-interior .hud-actions-group .hud-icon-btn {
+    width: 26px;
+  }
+}
+
 #castle-interior-hud {
   --palace-accent: #ffd166;
   position: fixed;
@@ -3702,9 +3712,9 @@ canvas {
 #castle-interior-header {
   position: fixed;
   top: max(10px, env(safe-area-inset-top));
-  left: calc(50% + 48px);
+  left: calc(50% + 36px);
   transform: translateX(-50%);
-  width: min(550px, calc(100vw - 670px));
+  width: min(576px, calc(100vw - 698px));
   padding: 8px 10px 9px;
   border-radius: 20px;
   background: linear-gradient(
@@ -3779,9 +3789,9 @@ canvas {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   width: 100%;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .castle-palace-tab {
@@ -3799,8 +3809,7 @@ canvas {
   font-weight: 800;
   line-height: 1.15;
   white-space: nowrap;
-  flex-shrink: 1;
-  min-width: 0;
+  flex: 0 0 auto;
   cursor: pointer;
   transition:
     background 0.14s ease,
@@ -3868,15 +3877,22 @@ canvas {
   transform: scale(0.95);
 }
 
+.castle-palace-tab:focus-visible,
+.castle-switch-btn:focus-visible,
+#exit-castle-btn:focus-visible {
+  outline: 2px solid #baf3e8;
+  outline-offset: 2px;
+}
+
 .castle-header-title {
+  min-width: 0;
   font-size: 15.5px;
   font-weight: 900;
+  line-height: 1.2;
   color: #fffdf4;
   letter-spacing: 0.25px;
   text-shadow: 0 2px 10px rgba(10, 6, 28, 0.8);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: balance;
 }
 
 .castle-header-subtitle {
@@ -4090,9 +4106,6 @@ canvas {
     top: calc(max(10px, env(safe-area-inset-top)) + 86px);
     left: 50%;
     width: min(540px, calc(100vw - 28px));
-  }
-  .castle-palace-tabs {
-    flex-wrap: wrap;
   }
   #castle-boutique-bar {
     width: min(660px, calc(100vw - 20px));
@@ -4491,6 +4504,87 @@ canvas {
   border-color: #efffdc;
   background: linear-gradient(135deg, #b5f7cd, #fff1af 58%, #ffbde5);
   color: #251639;
+}
+
+#mermaid-story-btn {
+  min-height: 38px;
+  padding: 5px 15px;
+  border-color: #d0fffa;
+  background: linear-gradient(135deg, #89ebed, #cef6e6 65%, #fff1d0);
+  color: #113a47;
+  font-size: 14px;
+  box-shadow: 0 4px 20px #49dcdc38;
+  animation: none;
+}
+
+.mermaid-story {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 19px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  pointer-events: auto;
+  border: 1px solid #91e7e4;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at top left, #21576b, transparent 75%), #122e48;
+  color: #f1fffd;
+  box-shadow: 0 12px 42px #051322bf;
+}
+
+.mermaid-story h3 {
+  margin: 0 38px 12px 0;
+  color: #c7fff5;
+  font-size: clamp(18px, 5vw, 24px);
+  line-height: 1.2;
+}
+
+.mermaid-story p {
+  margin: 0 0 11px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.mermaid-story button {
+  min-height: 40px;
+  border: 1px solid #70c9c8;
+  border-radius: 14px;
+  background: #244c61;
+  color: #f1fffd;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.mermaid-story-close {
+  position: absolute;
+  inset: 9px 9px auto auto;
+  width: 40px;
+}
+
+.mermaid-story-speak {
+  padding-inline: 13px;
+}
+
+#ui:has(#castle-interior-hud:not(.hidden) .mermaid-story:not(.hidden)) #popups {
+  visibility: hidden;
+}
+
+@media (min-width: 1000px) {
+  .mermaid-story {
+    right: max(18px, env(safe-area-inset-right));
+    left: auto;
+    transform: translateY(-50%);
+    width: 340px;
+  }
+}
+
+#mermaid-story-btn:focus-visible,
+.mermaid-story button:focus-visible {
+  outline: 2px solid #d0fffa;
+  outline-offset: 3px;
 }
 
 .castle-interact-btn.is-busy {

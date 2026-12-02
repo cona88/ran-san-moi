@@ -20,13 +20,13 @@ import { appendEvents, applyXpAndScore, type EventDraft } from './quests';
 import { scatterLootOrbs } from './systems/food';
 import { nextFloat } from './rng';
 
-/**
- * 11 Sanctuary Fairy Houses & Palaces distributed across the 560x560 arena (-280 .. +280):
- * - 1 Central Royal Castle (Radius 16)
- * - 4 Regional Cardinal Sanctuaries (Radius 14: North & South Mushrooms, East & West Crystals)
- * - 2 Regional Diagonal Sanctuaries (Radius 13: NW Mushroom & SE Crystal)
- * - 4 Wonder Exploration Palaces for girls (Radius 14-15: Mermaid Palace, Candy Castle, Blossom Sanctuary, Starlight Palace)
- */
+export const PRINCESS_PALACE_SHELTER_ID = 'shelter-princess-palace';
+
+export function getShelterEntrance(shelter: ShelterHouse): Vec2 {
+  return { x: shelter.x, z: shelter.z + shelter.radius * 0.4 };
+}
+
+/** Sanctuary houses and palaces across the 560×560 open world. */
 export const DEFAULT_SHELTERS: readonly ShelterHouse[] = [
   {
     id: 'shelter-castle-center',
@@ -135,6 +135,15 @@ export const DEFAULT_SHELTERS: readonly ShelterHouse[] = [
     radius: 18,
     nameVi: '🧚‍♀️ Lâu Đài Nữ Hoàng Tiên',
     colorHex: 0xff9cf5,
+  },
+  {
+    id: PRINCESS_PALACE_SHELTER_ID,
+    kind: 'princess',
+    x: 48,
+    z: 64,
+    radius: 15,
+    nameVi: '👑 Cung Điện Công Chúa',
+    colorHex: 0xf39abf,
   },
 ];
 

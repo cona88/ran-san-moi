@@ -6,11 +6,14 @@ import {
   createInitialState,
   DEFAULT_SHELTERS,
   detectInteriorZone,
+  findNearbyPrincessGuest,
   getAdjacentSignatureShelterId,
   INTERIOR_BOUNDS,
   INTERIOR_DASH_SPEED,
   INTERIOR_SPOTS,
   INTERIOR_WALK_SPEED,
+  PRINCESS_PALACE_GUESTS,
+  PRINCESS_PALACE_SHELTER_ID,
   reduce,
   SIGNATURE_PALACE_KINDS,
   SIGNATURE_PALACE_SHELTER_IDS,
@@ -35,7 +38,7 @@ function startPlaying(opts?: Parameters<typeof createInitialState>[0]): GameStat
 }
 
 describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInterior.ts)', () => {
-  it('defines all 8 luxury CastleRoyalSets, unique SignatureWeapons, and valid INTERIOR_SPOTS', () => {
+  it('defines nine royal sets, their signature weapons, and valid interior spots', () => {
     const kinds: readonly ShelterKind[] = [
       'castle',
       'fairy',
@@ -45,6 +48,7 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
       'crystal',
       'starlight',
       'mushroom',
+      'princess',
     ];
     expect(SIGNATURE_PALACE_KINDS).toEqual(kinds);
     const weaponKinds = new Set<string>();
@@ -60,11 +64,38 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
     }
     expect(weaponKinds.size).toBe(8);
     expect(CASTLE_ROYAL_SETS.fairy.weaponKind).toBe('fairy_queen_wand');
+    expect(CASTLE_ROYAL_SETS.princess.weaponKind).toBe('starlight_wand');
 
     for (const spot of Object.values(INTERIOR_SPOTS)) {
       expect(Math.abs(spot.x)).toBeLessThanOrEqual(INTERIOR_BOUNDS.halfW);
       expect(Math.abs(spot.z)).toBeLessThanOrEqual(INTERIOR_BOUNDS.halfD);
     }
+  });
+
+  it('opens the mermaid story from her palace or by talking nearby, without affecting other palaces', () => {
+    const openStory = { type: 'set_mermaid_story', open: true } as const;
+    const interact = { type: 'castle_interact' } as const;
+    const outdoors = startPlaying();
+    expect(reduce(outdoors, openStory)).toBe(outdoors);
+
+    const palace = reduce(outdoors, { type: 'enter_castle', shelterId: 'shelter-mermaid-sw' });
+    expect(palace.castleInterior?.shelterKind).toBe('mermaid');
+    expect(reduce(palace, interact)).toBe(palace);
+    expect(reduce(palace, openStory).castleInterior?.mermaidStoryOpen).toBe(true);
+
+    let approaching = reduce(palace, { type: 'steer', angle: -Math.PI / 2 });
+    for (let i = 0; i < 41; i++) approaching = reduce(approaching, { type: 'tick' });
+    const greeting = reduce(approaching, interact);
+    expect(greeting.castleInterior).toMatchObject({
+      mermaidStoryOpen: true,
+      targetHeading: null,
+      isDashing: false,
+    });
+    expect(reduce(greeting, interact).castleInterior?.mermaidStoryOpen).toBe(false);
+
+    const nextPalace = reduce(greeting, { type: 'enter_castle', shelterId: 'shelter-candy-ne' });
+    expect(nextPalace.castleInterior?.mermaidStoryOpen).toBeUndefined();
+    expect(reduce(nextPalace, openStory)).toBe(nextPalace);
   });
 
   it('initializes castleInterior as null and empty wardrobe, and resets cleanly', () => {
@@ -76,6 +107,7 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
       equippedWeapon: null,
       unlockedKinds: [],
       visitedInteriorIds: [],
+      collectedTreasureShelterIds: [],
     });
 
     let s = startPlaying();
@@ -388,23 +420,92 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
     expect(s.wardrobe.visitedInteriorIds).toEqual(['shelter-castle-center', 'shelter-candy-ne']);
   });
 
-  it('cycles smoothly across all 8 distinct signature palaces via getAdjacentSignatureShelterId', () => {
-    expect(SIGNATURE_PALACE_SHELTER_IDS).toHaveLength(8);
+  it('cycles smoothly across all nine signature palaces via getAdjacentSignatureShelterId', () => {
+    expect(SIGNATURE_PALACE_SHELTER_IDS).toHaveLength(9);
     expect(SIGNATURE_PALACE_SHELTER_IDS[1]).toBe('shelter-fairy-palace');
     const seenKinds: ShelterKind[] = [];
     let curKind: ShelterKind = 'castle';
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 9; i++) {
       const nextId = getAdjacentSignatureShelterId(DEFAULT_SHELTERS, curKind, 1);
       expect(nextId).not.toBeNull();
       const target = DEFAULT_SHELTERS.find((s) => s.id === nextId)!;
       seenKinds.push(target.kind);
       curKind = target.kind;
     }
-    expect(new Set(seenKinds).size).toBe(8);
+    expect(new Set(seenKinds).size).toBe(9);
     expect(curKind).toBe('castle');
     expect(getAdjacentSignatureShelterId(DEFAULT_SHELTERS, 'castle', -1)).toBe(
-      'shelter-mushroom-north',
+      PRINCESS_PALACE_SHELTER_ID,
     );
+  });
+
+  it('enters the Princess Palace from the world and unlocks its signature wardrobe', () => {
+    const start = startPlaying();
+    const palace = start.shelters.find((shelter) => shelter.id === PRINCESS_PALACE_SHELTER_ID)!;
+    const head = { x: palace.x, z: palace.z };
+    const inside = reduce(
+      { ...start, snake: [head], inShelter: false, currentShelterId: null },
+      { type: 'enter_castle' },
+    );
+    expect(inside.castleInterior?.shelterId).toBe(PRINCESS_PALACE_SHELTER_ID);
+    expect(inside.wardrobe.unlockedKinds).toEqual(['princess']);
+    expect(inside.discoveredShelterIds).toContain(PRINCESS_PALACE_SHELTER_ID);
+    expect(inside.score - start.score).toBe(CASTLE_FIRST_VISIT_SCORE);
+    expect(PRINCESS_PALACE_GUESTS).toHaveLength(6);
+    expect(new Set(PRINCESS_PALACE_GUESTS.map((guest) => guest.styleKind)).size).toBe(6);
+    expect(PRINCESS_PALACE_GUESTS.every((guest) => detectInteriorZone(guest.pos) === null)).toBe(
+      true,
+    );
+  });
+
+  it('fits guest looks atomically, keeps the active weapon, and saves outfits in the run wardrobe', () => {
+    const start = startPlaying();
+    const fitting = { type: 'fit_princess_style', styleKind: 'mermaid' } as const;
+    expect(reduce(start, fitting)).toBe(start);
+    const otherPalace = reduce(start, { type: 'enter_castle', shelterId: 'shelter-castle-center' });
+    expect(reduce(otherPalace, fitting)).toBe(otherPalace);
+
+    const inside = reduce(otherPalace, {
+      type: 'enter_castle',
+      shelterId: PRINCESS_PALACE_SHELTER_ID,
+    });
+    expect(reduce(inside, { type: 'fit_princess_style', styleKind: 'candy' })).toBe(inside);
+    const paused = reduce(inside, { type: 'pause' });
+    expect(reduce(paused, fitting)).toBe(paused);
+
+    const withWand = reduce(inside, {
+      type: 'equip_castle_item',
+      kind: 'princess',
+      slot: 'weapon',
+    });
+    const withMakeupActivity = reduce(withWand, { type: 'castle_interact', activity: 'makeup' });
+    expect(withMakeupActivity.castleInterior?.activity?.kind).toBe('makeup');
+    const styled = reduce(withMakeupActivity, fitting);
+    expect(styled.castleInterior?.activity).toBeNull();
+    expect(styled.wardrobe).toMatchObject({
+      equippedOutfit: 'mermaid',
+      equippedMakeup: 'mermaid',
+      equippedWeapon: 'princess',
+      unlockedKinds: ['castle', 'princess', 'mermaid'],
+    });
+    expect(styled.score).toBe(withWand.score);
+    expect(styled.events).toHaveLength(1);
+    expect(styled.events[0]).toMatchObject({
+      kind: 'castle_item_equipped',
+      cosmeticSlot: 'outfit',
+      shelterKind: 'mermaid',
+    });
+    expect(reduce(styled, fitting)).toBe(styled);
+    const emerald = PRINCESS_PALACE_GUESTS.find((guest) => guest.id === 'emerald')!;
+    const nearGuest = {
+      ...styled,
+      castleInterior: { ...styled.castleInterior!, pos: emerald.pos },
+    };
+    expect(findNearbyPrincessGuest(nearGuest.castleInterior)).toBe(emerald);
+    expect(reduce(nearGuest, { type: 'castle_interact' }).wardrobe.equippedOutfit).toBe('mushroom');
+    const exited = reduce(styled, { type: 'exit_castle' });
+    expect(exited.wardrobe).toBe(styled.wardrobe);
+    expect(exited.currentShelterId).toBe(PRINCESS_PALACE_SHELTER_ID);
   });
 
   it('enters shelter-fairy-palace, equips the Fairy Queen Royal Set, and exits into fairy_realm', () => {

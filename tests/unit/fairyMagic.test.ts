@@ -23,9 +23,6 @@ import {
   ARCANE_COOLDOWN_TICKS_AGE9,
   setButterflyHold,
   stepFairyMagic,
-  triggerButterflyMetamorphosisInstant,
-  spawnFlowerRing,
-  spawnThunderStorm,
   spawnFireNova,
   spawnWaterTsunami,
   spawnArcaneNova,
@@ -77,40 +74,28 @@ describe('Fairy Magic Constants', () => {
 });
 
 describe('GameState initial fairy fields', () => {
-  it('initializes all fairy fields correctly in createInitialState', () => {
-    const s = createInitialState({ seed: 1 });
-    expect(s.butterflyStage).toBe('caterpillar');
-    expect(s.butterflyCharge).toBe(100);
-    expect(s.butterflyTicks).toBe(0);
-    expect(s.butterflyAltitude).toBe(0);
-    expect(s.butterflyLanding).toBe(false);
-    expect(s.butterflyHold).toBe(false);
-    expect(s.flowerCooldownTicks).toBe(0);
-    expect(s.thunderCooldownTicks).toBe(0);
-    expect(s.fireCooldownTicks).toBe(0);
-    expect(s.waterCooldownTicks).toBe(0);
-    expect(s.arcaneCooldownTicks).toBe(0);
-    expect(s.gardenFlowers).toEqual([]);
-    expect(s.lightningBolts).toEqual([]);
-    expect(s.aoeBlasts).toEqual([]);
-    expect(s.frostZones).toEqual([]);
-  });
-
-  it('preserves fairy fields after start/reset', () => {
-    let s = createInitialState({ seed: 1 });
-    s = reduce(s, { type: 'start' });
-    expect(s.butterflyStage).toBe('caterpillar');
-    expect(s.butterflyCharge).toBe(100);
-    expect(s.butterflyAltitude).toBe(0);
-    expect(s.butterflyLanding).toBe(false);
-    expect(s.butterflyHold).toBe(false);
-    expect(s.fireCooldownTicks).toBe(0);
-    expect(s.waterCooldownTicks).toBe(0);
-    expect(s.arcaneCooldownTicks).toBe(0);
-    expect(s.gardenFlowers).toEqual([]);
-    expect(s.lightningBolts).toEqual([]);
-    expect(s.aoeBlasts).toEqual([]);
-    expect(s.frostZones).toEqual([]);
+  it('initializes the fairy fields in ready and playing states', () => {
+    const ready = createInitialState({ seed: 1 });
+    const playing = reduce(ready, { type: 'start' });
+    for (const state of [ready, playing]) {
+      expect(state).toMatchObject({
+        butterflyStage: 'caterpillar',
+        butterflyCharge: 100,
+        butterflyTicks: 0,
+        butterflyAltitude: 0,
+        butterflyLanding: false,
+        butterflyHold: false,
+        flowerCooldownTicks: 0,
+        thunderCooldownTicks: 0,
+        fireCooldownTicks: 0,
+        waterCooldownTicks: 0,
+        arcaneCooldownTicks: 0,
+        gardenFlowers: [],
+        lightningBolts: [],
+        aoeBlasts: [],
+        frostZones: [],
+      });
+    }
   });
 });
 
@@ -182,16 +167,6 @@ describe('Flower skill (cast_fairy_skill flower)', () => {
 });
 
 describe('Butterfly skill and metamorphosis lifecycle', () => {
-  it('transitions caterpillar -> cocoon when charge >= 100', () => {
-    let s = startPlaying({ seed: 42 });
-    s = { ...s, bots: [], orbs: [], butterflyCharge: 100 };
-    s = reduce(s, { type: 'cast_fairy_skill', skill: 'butterfly' });
-    expect(s.butterflyStage).toBe('cocoon');
-    expect(s.butterflyTicks).toBe(COCOON_DURATION_TICKS);
-    expect(s.butterflyCharge).toBe(100);
-    expect(s.events.some((e) => e.kind === 'cocoon_start')).toBe(true);
-  });
-
   it('rejects butterfly cast when charge < 100', () => {
     let s = startPlaying({ seed: 42 });
     s = { ...s, bots: [], orbs: [], butterflyCharge: 50 };
@@ -206,80 +181,47 @@ describe('Butterfly skill and metamorphosis lifecycle', () => {
     expect(s.butterflyStage).toBe('cocoon');
   });
 
-  it('cocoon lasts exactly COCOON_DURATION_TICKS then emerges as butterfly', () => {
-    let s = startPlaying({ seed: 42 });
-    s = { ...s, bots: [], orbs: [], butterflyCharge: 100 };
-    s = reduce(s, { type: 'cast_fairy_skill', skill: 'butterfly' });
-    expect(s.butterflyStage).toBe('cocoon');
-
-    // Tick through cocoon duration
-    for (let i = 0; i < COCOON_DURATION_TICKS - 1; i++) {
-      s = reduce({ ...s, bots: [], orbs: s.orbs }, { type: 'tick' });
-      expect(s.butterflyStage).toBe('cocoon');
-    }
-
-    // Last tick -> emerge
-    s = reduce({ ...s, bots: [], orbs: s.orbs }, { type: 'tick' });
-    expect(s.butterflyStage).toBe('butterfly');
-    expect(s.butterflyTicks).toBe(BUTTERFLY_DURATION_TICKS);
-    expect(s.events.some((e) => e.kind === 'butterfly_emerge')).toBe(true);
-    // Should scatter celebration loot orbs and add score
-    expect(s.score).toBeGreaterThan(0);
-  });
-
-  it('butterfly lasts BUTTERFLY_DURATION_TICKS then reverts to caterpillar', () => {
-    let s = startPlaying({ seed: 42 });
-    s = {
-      ...s,
-      bots: [],
-      orbs: [],
-      butterflyStage: 'butterfly',
-      butterflyTicks: BUTTERFLY_DURATION_TICKS,
-      butterflyCharge: 100,
-    };
-
-    for (let i = 0; i < BUTTERFLY_DURATION_TICKS; i++) {
-      s = reduce({ ...s, bots: [], orbs: s.orbs }, { type: 'tick' });
-    }
-    expect(s.butterflyStage).toBe('caterpillar');
-    expect(s.butterflyTicks).toBe(0);
-    expect(s.butterflyAltitude).toBe(0);
-    expect(s.butterflyLanding).toBe(false);
-    expect(s.butterflyCharge).toBe(35);
-    expect(s.invulnerableTicks).toBeGreaterThanOrEqual(30);
-  });
-
   it('full lifecycle: caterpillar -> cocoon (18) -> butterfly (220) -> caterpillar', () => {
     let s = startPlaying({ seed: 42 });
     s = { ...s, bots: [], orbs: [] };
     expect(s.butterflyStage).toBe('caterpillar');
     expect(s.butterflyCharge).toBe(100);
 
-    // Cast butterfly
     s = reduce(s, { type: 'cast_fairy_skill', skill: 'butterfly' });
     expect(s.butterflyStage).toBe('cocoon');
+    expect(s.butterflyTicks).toBe(COCOON_DURATION_TICKS);
+    expect(s.butterflyCharge).toBe(100);
     expect(s.butterflyAltitude).toBeCloseTo(0.25, 5);
+    expect(s.events.some((e) => e.kind === 'cocoon_start')).toBe(true);
 
-    // 18 ticks for cocoon
-    for (let i = 0; i < COCOON_DURATION_TICKS; i++) {
-      s = reduce({ ...s, bots: [], orbs: s.orbs }, { type: 'tick' });
+    for (let i = 0; i < COCOON_DURATION_TICKS - 1; i++) {
+      s = reduce({ ...s, bots: [] }, { type: 'tick' });
+      expect(s.butterflyStage).toBe('cocoon');
     }
+    const scoreBeforeEmerge = s.score;
+    s = reduce({ ...s, bots: [] }, { type: 'tick' });
     expect(s.butterflyStage).toBe('butterfly');
+    expect(s.butterflyTicks).toBe(BUTTERFLY_DURATION_TICKS);
     expect(s.butterflyAltitude).toBeCloseTo(0.7, 5);
+    expect(s.score).toBeGreaterThan(scoreBeforeEmerge);
+    expect(s.events.some((e) => e.kind === 'butterfly_emerge')).toBe(true);
 
-    // Climbs to 1.0 during flight
     for (let i = 0; i < 3; i++) {
-      s = reduce({ ...s, bots: [], orbs: s.orbs }, { type: 'tick' });
+      s = reduce({ ...s, bots: [] }, { type: 'tick' });
     }
     expect(s.butterflyAltitude).toBe(1);
 
-    // Remaining ticks for butterfly -> touchdown
-    for (let i = 0; i < BUTTERFLY_DURATION_TICKS - 3; i++) {
-      s = reduce({ ...s, bots: [], orbs: s.orbs }, { type: 'tick' });
+    for (let i = 3; i < BUTTERFLY_DURATION_TICKS - 1; i++) {
+      s = reduce({ ...s, bots: [] }, { type: 'tick' });
+      expect(s.butterflyStage).toBe('butterfly');
     }
+    s = reduce({ ...s, bots: [] }, { type: 'tick' });
     expect(s.butterflyStage).toBe('caterpillar');
+    expect(s.butterflyTicks).toBe(0);
     expect(s.butterflyAltitude).toBe(0);
+    expect(s.butterflyLanding).toBe(false);
     expect(s.butterflyCharge).toBe(35);
+    expect(s.invulnerableTicks).toBeGreaterThanOrEqual(30);
     expect(s.events.some((e) => e.kind === 'butterfly_land')).toBe(true);
   });
 
@@ -436,6 +378,7 @@ describe('Thunder AoE skill', () => {
     const farBot = makeBot({ id: 802, head: { x: 25, z: 0 }, level: 10, frozenTicks: 0 });
     s = { ...s, bots: [weakBot1, weakBot2, strongBot, farBot], orbs: [] };
     const levelBefore = s.level;
+    const scoreBefore = s.score;
 
     s = reduce(s, { type: 'cast_fairy_skill', skill: 'thunder' });
 
@@ -444,6 +387,11 @@ describe('Thunder AoE skill', () => {
     expect(s.botsEaten).toBe(2);
     expect(s.enemiesDefeated).toBe(2);
     expect(s.level).toBeGreaterThan(levelBefore);
+    expect(s.score - scoreBefore).toBeGreaterThanOrEqual(
+      160 + (weakBot1.level + weakBot2.level) * 12,
+    );
+    expect(s.orbs.filter((orb) => orb.isLoot).length).toBeGreaterThanOrEqual(16);
+    expect(s.events.some((e) => e.kind === 'sky_thunder')).toBe(true);
     expect(s.events.some((e) => e.kind === 'bot_eaten')).toBe(true);
     expect(s.events.some((e) => e.kind === 'level_up')).toBe(true);
     expect(s.aoeBlasts).toHaveLength(1);
@@ -523,35 +471,11 @@ describe('Thunder AoE skill', () => {
     expect(s.hazards.find((h) => h.id === 78)).toBeDefined();
   });
 
-  it('scatters loot orbs around struck bots', () => {
-    let s = startPlaying({ seed: 42 });
-    const bot = makeBot({ id: 801, head: { x: 5, z: 0 }, level: 10 });
-    s = { ...s, bots: [bot], orbs: [] };
-    s = reduce(s, { type: 'cast_fairy_skill', skill: 'thunder' });
-    const loot = s.orbs.filter((o) => o.isLoot);
-    expect(loot.length).toBeGreaterThanOrEqual(8);
-  });
-
   it('adds +15 to butterflyCharge (clamped to 100)', () => {
     let s = startPlaying({ seed: 42 });
     s = { ...s, bots: [], orbs: [], butterflyCharge: 50 };
     s = reduce(s, { type: 'cast_fairy_skill', skill: 'thunder' });
     expect(s.butterflyCharge).toBe(65);
-  });
-
-  it('increases score when eliminating bots with thunder AoE', () => {
-    let s = startPlaying({ seed: 42 });
-    const bot = makeBot({ id: 801, head: { x: 5, z: 0 }, level: 10 });
-    s = { ...s, bots: [bot], orbs: [], score: 0 };
-    s = reduce(s, { type: 'cast_fairy_skill', skill: 'thunder' });
-    expect(s.score).toBeGreaterThanOrEqual(80 + 10 * 12);
-  });
-
-  it('emits sky_thunder event', () => {
-    let s = startPlaying({ seed: 42 });
-    s = { ...s, bots: [], orbs: [] };
-    s = reduce(s, { type: 'cast_fairy_skill', skill: 'thunder' });
-    expect(s.events.some((e) => e.kind === 'sky_thunder')).toBe(true);
   });
 });
 
@@ -884,31 +808,6 @@ describe('Butterfly charge from orbs and bot chomps', () => {
 });
 
 describe('Quest reward helpers', () => {
-  it('triggerButterflyMetamorphosisInstant sets cocoon stage', () => {
-    let s = startPlaying({ seed: 42 });
-    s = triggerButterflyMetamorphosisInstant(s);
-    expect(s.butterflyStage).toBe('cocoon');
-    expect(s.butterflyTicks).toBe(COCOON_DURATION_TICKS);
-    expect(s.butterflyCharge).toBe(100);
-    expect(s.events.some((e) => e.kind === 'cocoon_start')).toBe(true);
-  });
-
-  it('spawnFlowerRing spawns 6 flowers in a ring', () => {
-    let s = startPlaying({ seed: 42 });
-    s = spawnFlowerRing(s, 6);
-    expect(s.gardenFlowers).toHaveLength(6);
-    expect(s.events.some((e) => e.kind === 'flower_bloom')).toBe(true);
-  });
-
-  it('spawnThunderStorm creates 5 bolts without setting cooldown', () => {
-    let s = startPlaying({ seed: 42 });
-    s = { ...s, bots: [], orbs: [] };
-    s = spawnThunderStorm(s);
-    expect(s.lightningBolts).toHaveLength(5);
-    expect(s.thunderCooldownTicks).toBe(0); // No cooldown set
-    expect(s.events.some((e) => e.kind === 'sky_thunder')).toBe(true);
-  });
-
   it('spawnFireNova, spawnWaterTsunami, spawnArcaneNova trigger AoE without setting manual cooldowns', () => {
     let s = startPlaying({ seed: 42 });
     const weakBot = makeBot({ id: 991, head: { x: 4, z: 0 }, level: 6 });

@@ -82,14 +82,24 @@ const SKIRT_PANEL_TILT = -0.34;
 const BLOOM_DURATION = 1.35;
 const TELEPORT_SNAP_DIST_SQ = 16;
 
-const RIBBON_COLORS: readonly number[] = [0xffd84d, 0x6ef29a, 0xff8ed4];
+const RIBBON_COLORS: readonly number[] = [0x8fdcff, 0xbaaeff, 0xf0fdff];
+const FROST_GLOW = 0xc8ebff;
 
-const DRESS_LILAC = 0x8162b1;
-const DRESS_PLUM = 0x4a376f;
-const DRESS_GOLD = 0xf2d5a1;
-const HAIR_CHESTNUT = 0x623828;
-const HAIR_HIGHLIGHT = 0xad6e49;
-const GLOW_GOLD = 0xffe9a0;
+const DEFAULT_OUTFIT = {
+  gownPrimaryHex: 0x53b6e6,
+  gownSecondaryHex: 0x3159ab,
+  gownGoldHex: 0xd7f2ff,
+};
+
+const DEFAULT_MAKEUP = {
+  hairHex: 0xd1cbe8,
+  hairHighlightHex: 0xfff8f4,
+  irisHex: 0x4e90c5,
+  blushHex: 0xf09aad,
+  lipHex: 0xc66386,
+  crownHex: 0xaacced,
+  crownGemHex: 0x79def4,
+};
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -193,6 +203,27 @@ function createEveningSash(): BufferGeometry {
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
+}
+
+/** Six beveled ice rays meet at the center of the fairy's hair ornament. */
+function createFrostFlakeGeometry(): ExtrudeGeometry {
+  const shape = new Shape();
+  const radii = [0.057, 0.025, 0.038, 0.02, 0.038, 0.025];
+  for (let i = 0; i < 36; i++) {
+    const angle = Math.PI / 2 + (i * Math.PI) / 18;
+    const radius = radii[i % radii.length]!;
+    const x = radius * Math.cos(angle);
+    const y = radius * Math.sin(angle);
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+  return new ExtrudeGeometry(shape, {
+    depth: 0.005,
+    bevelThickness: 0.0025,
+    bevelSize: 0.0025,
+    bevelSegments: 1,
+  });
 }
 
 function createDressSkirtGeometry(): LatheGeometry {
@@ -511,8 +542,8 @@ export class PrincessFairy3DView {
 
   // Materials
   private readonly leafLightMat = new MeshStandardMaterial({
-    color: DRESS_LILAC,
-    emissive: 0x593479,
+    color: DEFAULT_OUTFIT.gownPrimaryHex,
+    emissive: new Color(DEFAULT_OUTFIT.gownPrimaryHex).multiplyScalar(0.55),
     emissiveIntensity: 0.18,
     roughness: 0.48,
     metalness: 0.06,
@@ -520,53 +551,53 @@ export class PrincessFairy3DView {
     side: DoubleSide,
   });
   private readonly leafDeepMat = new MeshStandardMaterial({
-    color: DRESS_PLUM,
-    emissive: 0x2c204e,
+    color: DEFAULT_OUTFIT.gownSecondaryHex,
+    emissive: new Color(DEFAULT_OUTFIT.gownSecondaryHex).multiplyScalar(0.5),
     emissiveIntensity: 0.22,
     roughness: 0.48,
     metalness: 0.08,
     envMapIntensity: 0.72,
     side: DoubleSide,
   });
-  private readonly leafGoldMat = new MeshStandardMaterial({
-    color: DRESS_GOLD,
-    emissive: 0xb38b63,
+  private readonly leafTrimMat = new MeshStandardMaterial({
+    color: DEFAULT_OUTFIT.gownGoldHex,
+    emissive: DEFAULT_OUTFIT.gownGoldHex,
     emissiveIntensity: 0.25,
     roughness: 0.32,
     metalness: 0.32,
   });
   private readonly skinMat = new MeshStandardMaterial({
-    color: 0xf8c4a7,
-    emissive: 0xffb89e,
+    color: 0xffe4dd,
+    emissive: 0xe8bdb9,
     emissiveIntensity: 0.14,
     roughness: 0.62,
     envMapIntensity: 0.65,
   });
   private readonly face = new PrincessFace3D(this.skinMat);
   private readonly hairMat = new MeshStandardMaterial({
-    color: HAIR_CHESTNUT,
-    emissive: 0x50281f,
+    color: DEFAULT_MAKEUP.hairHex,
+    emissive: new Color(DEFAULT_MAKEUP.hairHex).multiplyScalar(0.65),
     emissiveIntensity: 0.32,
     roughness: 0.46,
     metalness: 0.04,
   });
   private readonly hairHighlightMat = new MeshStandardMaterial({
-    color: HAIR_HIGHLIGHT,
-    emissive: 0x845039,
+    color: DEFAULT_MAKEUP.hairHighlightHex,
+    emissive: DEFAULT_MAKEUP.hairHighlightHex,
     emissiveIntensity: 0.42,
     roughness: 0.4,
     metalness: 0.06,
   });
   private readonly pearlMat = new MeshStandardMaterial({
-    color: 0xffecdf,
-    emissive: 0xb9a1d4,
+    color: 0xeafaff,
+    emissive: 0x9ac3ec,
     emissiveIntensity: 0.18,
     roughness: 0.3,
     metalness: 0.11,
   });
   private readonly wingMembraneMat = new MeshBasicMaterial({
     vertexColors: true,
-    color: 0xf0e5ff,
+    color: 0xe5f5ff,
     transparent: true,
     opacity: 0.91,
     side: DoubleSide,
@@ -575,28 +606,28 @@ export class PrincessFairy3DView {
     toneMapped: false,
   });
   private readonly wingFiligreeMat = new MeshBasicMaterial({
-    color: 0xf4e6ff,
+    color: 0xe6faff,
     transparent: true,
     opacity: 0.67,
     depthWrite: false,
     toneMapped: false,
   });
   private readonly pixieDustMat = new MeshBasicMaterial({
-    color: 0xfff2a6,
+    color: 0xcff4ff,
     transparent: true,
     opacity: 0.95,
     blending: AdditiveBlending,
     depthWrite: false,
   });
   private readonly groundGlowMat = new MeshBasicMaterial({
-    color: GLOW_GOLD,
+    color: FROST_GLOW,
     transparent: true,
     opacity: 0,
     side: DoubleSide,
     depthWrite: false,
   });
   private readonly pillarOuterMat = new MeshBasicMaterial({
-    color: 0xffe9a0,
+    color: FROST_GLOW,
     transparent: true,
     opacity: 0,
     side: DoubleSide,
@@ -604,7 +635,7 @@ export class PrincessFairy3DView {
     blending: AdditiveBlending,
   });
   private readonly pillarInnerMat = new MeshBasicMaterial({
-    color: 0xfff8e1,
+    color: 0xeafaff,
     transparent: true,
     opacity: 0,
     side: DoubleSide,
@@ -612,7 +643,7 @@ export class PrincessFairy3DView {
     blending: AdditiveBlending,
   });
   private readonly runeMat = new MeshBasicMaterial({
-    color: 0xffe885,
+    color: 0xaadfff,
     transparent: true,
     opacity: 0,
     side: DoubleSide,
@@ -621,22 +652,22 @@ export class PrincessFairy3DView {
   });
   private readonly ribbonMats: MeshBasicMaterial[] = [];
   private readonly helixStarMat = new MeshBasicMaterial({
-    color: 0xfff3a8,
+    color: 0xd8f6ff,
     transparent: true,
     opacity: 0,
     blending: AdditiveBlending,
     depthWrite: false,
   });
   private readonly flashMat = new MeshBasicMaterial({
-    color: 0xfff4c8,
+    color: 0xeafaff,
     transparent: true,
     opacity: 0,
     blending: AdditiveBlending,
     depthWrite: false,
   });
   private readonly petalMat = new MeshStandardMaterial({
-    color: DRESS_LILAC,
-    emissive: 0x4fc23c,
+    color: DEFAULT_OUTFIT.gownPrimaryHex,
+    emissive: 0x4e92d1,
     emissiveIntensity: 0.5,
     transparent: true,
     opacity: 0,
@@ -701,20 +732,19 @@ export class PrincessFairy3DView {
   private lastPerformSec = 0;
   private lastActShelterKind: ShelterKind = 'castle';
 
-  private readonly scratchEmissive = new Color();
   private bloomTimer = 0;
   private visible = false;
 
   constructor(private readonly scene: Scene) {
     this.handSparkle = new Mesh(this.sparkleGeo, this.pixieDustMat);
-    this.royalCrown = buildRoyalCrownMesh(0xffd700, 0xff2a55);
+    this.face.setMakeup(DEFAULT_MAKEUP);
+    this.royalCrown = buildRoyalCrownMesh(DEFAULT_MAKEUP.crownHex, DEFAULT_MAKEUP.crownGemHex);
     this.royalCrown.group.position.set(0, 0.27, 0.079);
     this.royalCrown.group.rotation.x = 0.22;
     this.royalCrown.group.scale.setScalar(0.72);
-    this.royalCrown.group.visible = false;
     this.buildFairyModel();
 
-    this.glowLight = new PointLight(0xffe2a0, 0, 9.5, 1.6);
+    this.glowLight = new PointLight(FROST_GLOW, 0, 9.5, 1.6);
     this.glowLight.position.set(0, 1.25, 0.2);
     this.princessGroup.add(this.glowLight);
 
@@ -754,7 +784,7 @@ export class PrincessFairy3DView {
     this.runeGroup.position.y = 0.05;
     this.fxGroup.add(this.runeGroup);
 
-    // Rising ribbon rings (golden pixie dust, spring mint, rose pink)
+    // Rising ribbons of frost-colored light
     const ribbonGeo = new TorusGeometry(1.45, 0.062, 8, 48);
     for (const hex of RIBBON_COLORS) {
       const mat = new MeshBasicMaterial({
@@ -825,7 +855,7 @@ export class PrincessFairy3DView {
       const kneeBall = new Mesh(kneeJointGeo, this.skinMat);
       const shin = new Mesh(shinGeo, this.skinMat);
       shin.position.y = -0.175;
-      const cuff = new Mesh(slipperCuffGeo, this.leafGoldMat);
+      const cuff = new Mesh(slipperCuffGeo, this.leafTrimMat);
       cuff.rotation.x = Math.PI / 2;
       cuff.position.set(0, -0.33, 0.01);
       const slipper = new Mesh(slipperGeo, this.leafDeepMat);
@@ -874,13 +904,13 @@ export class PrincessFairy3DView {
     hips.position.y = 0.92;
     this.bodyGroup.add(hips);
 
-    const bodice = buildLeafBodice(this.leafLightMat, this.leafGoldMat);
+    const bodice = buildLeafBodice(this.leafLightMat, this.leafTrimMat);
     bodice.scale.x = 1.13;
     this.bodyGroup.add(bodice);
     const sash = new Mesh(
       createEveningSash(),
       new MeshStandardMaterial({
-        color: 0xf3d6b9,
+        color: 0xccedff,
         roughness: 0.36,
         metalness: 0.14,
         side: DoubleSide,
@@ -888,13 +918,13 @@ export class PrincessFairy3DView {
     );
     this.bodyGroup.add(sash);
 
-    const vineBelt = new Mesh(new TorusGeometry(0.13, 0.0085, 8, 32), this.leafGoldMat);
+    const vineBelt = new Mesh(new TorusGeometry(0.13, 0.0085, 8, 32), this.leafTrimMat);
     vineBelt.scale.set(1.05, 0.9, 1);
     vineBelt.rotation.x = Math.PI / 2;
     vineBelt.position.y = 0.971;
     this.bodyGroup.add(vineBelt);
 
-    const clasp = buildFairyBlossom(this.leafGoldMat, this.leafDeepMat);
+    const clasp = buildFairyBlossom(this.leafTrimMat, this.leafDeepMat);
     clasp.position.set(0, 0.976, 0.136);
     clasp.rotation.x = -0.18;
     this.bodyGroup.add(clasp);
@@ -910,10 +940,10 @@ export class PrincessFairy3DView {
     this.bodyGroup.add(neck);
 
     const crescentGeo = createCrescentGeometry();
-    const necklace = new Mesh(new TorusGeometry(0.046, 0.0038, 6, 26), this.leafGoldMat);
+    const necklace = new Mesh(new TorusGeometry(0.046, 0.0038, 6, 26), this.leafTrimMat);
     necklace.rotation.x = Math.PI / 2 + 0.14;
     necklace.position.set(0, 1.39, 0.012);
-    const pendant = new Mesh(crescentGeo, this.leafGoldMat);
+    const pendant = new Mesh(crescentGeo, this.leafTrimMat);
     pendant.position.set(0.003, 1.353, 0.073);
     pendant.scale.setScalar(0.52);
     pendant.rotation.z = -0.24;
@@ -960,7 +990,7 @@ export class PrincessFairy3DView {
       hand.scale.set(0.85, 1.55, 0.6);
       hand.position.y = -0.275;
       hand.rotation.z = side * 0.08;
-      const bracelet = new Mesh(braceletGeo, this.leafGoldMat);
+      const bracelet = new Mesh(braceletGeo, this.leafTrimMat);
       bracelet.rotation.x = Math.PI / 2;
       bracelet.position.y = -0.245;
       elbow.add(eBall, fore, hand, bracelet);
@@ -977,7 +1007,7 @@ export class PrincessFairy3DView {
       this.rightArm.add(this.royalGown.sleeveR);
     }
 
-    // Twinkling golden pixie-dust starlight & Signature Royal Weapon socket in her right hand
+    // Pixie dust and the signature weapon socket in her right hand
     this.handSparkle.position.set(0, -0.35, 0.05);
     this.rightElbow.add(this.handSparkle);
     this.weaponHolder.position.set(0, -0.27, 0.05);
@@ -1037,7 +1067,7 @@ export class PrincessFairy3DView {
     this.leftElbow.add(mirrorGroup);
     this.mirrorPropGroup = mirrorGroup;
 
-    // Refined face, flowing hairstyle and crescent hair comb.
+    // Face, flowing hair and a snowflake comb under the tiara.
     this.headPivot.position.set(0, 1.665, 0.015);
     this.headPivot.scale.setScalar(0.7);
     this.headPivot.rotation.order = 'YXZ';
@@ -1048,11 +1078,10 @@ export class PrincessFairy3DView {
     const hairComb = new Group();
     hairComb.position.set(0.213, 0.185, 0.201);
     hairComb.rotation.set(-0.25, 0.42, -0.31);
-    const crescent = new Mesh(crescentGeo, this.leafGoldMat);
-    crescent.scale.setScalar(0.9);
-    const combGem = new Mesh(new OctahedronGeometry(0.021, 0), this.pearlMat);
-    combGem.position.set(0.017, 0.008, 0.012);
-    hairComb.add(crescent, combGem);
+    const flake = new Mesh(createFrostFlakeGeometry(), this.pearlMat);
+    const combGem = new Mesh(new OctahedronGeometry(0.015, 0), this.royalCrown.gemMat);
+    combGem.position.z = 0.013;
+    hairComb.add(flake, combGem);
     this.headPivot.add(hairComb);
     this.bodyGroup.add(this.headPivot);
 
@@ -1096,7 +1125,7 @@ export class PrincessFairy3DView {
     this.bodyGroup.rotation.order = 'YXZ';
     this.princessGroup.add(this.bodyGroup);
 
-    // 8. Soft warm golden pixie aura sprite (browser only; guarded for headless unit tests)
+    // Soft blue pixie aura sprite (browser only)
     if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
       canvas.width = 128;
@@ -1104,10 +1133,10 @@ export class PrincessFairy3DView {
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-        g.addColorStop(0, 'rgba(255, 250, 220, 0.88)');
-        g.addColorStop(0.28, 'rgba(255, 232, 150, 0.44)');
-        g.addColorStop(0.62, 'rgba(255, 212, 120, 0.12)');
-        g.addColorStop(1, 'rgba(255, 200, 120, 0)');
+        g.addColorStop(0, 'rgba(233, 248, 255, 0.88)');
+        g.addColorStop(0.28, 'rgba(180, 225, 255, 0.44)');
+        g.addColorStop(0.62, 'rgba(132, 190, 255, 0.12)');
+        g.addColorStop(1, 'rgba(132, 190, 255, 0)');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, 128, 128);
         this.glowTexture = new CanvasTexture(canvas);
@@ -1499,7 +1528,7 @@ export class PrincessFairy3DView {
         }
       }
 
-      // Soft warm golden glow & light (gentle inside bright palace so face & dress stay crisp)
+      // Keep the glow gentle inside the palace so facial details stay visible.
       const glowPulse = 0.88 + Math.sin(elapsed * 2.8) * 0.12;
       this.glowSpriteMat.opacity = (inCastle ? 0.12 : 0.29) * glowPulse * reveal;
       if (this.glowSprite) {
@@ -1512,7 +1541,7 @@ export class PrincessFairy3DView {
       this.hairMat.emissiveIntensity = inCastle ? 0.08 : 0.24;
       this.hairHighlightMat.emissiveIntensity = inCastle ? 0.12 : 0.3;
 
-      // Spiralling golden pixie dust motes
+      // Spiralling pixie dust motes
       for (let i = 0; i < this.pixieDust.length; i++) {
         const mote = this.pixieDust[i]!;
         const t = (elapsed * 0.38 + i / this.pixieDust.length) % 1;
@@ -1634,21 +1663,20 @@ export class PrincessFairy3DView {
 
     if (outfitKind !== this.lastOutfitKind) {
       this.lastOutfitKind = outfitKind;
-      if (outfitKind) {
-        const set = CASTLE_ROYAL_SETS[outfitKind];
-        this.leafLightMat.color.setHex(set.gownPrimaryHex);
-        this.scratchEmissive.setHex(set.gownPrimaryHex).multiplyScalar(0.55);
-        this.leafLightMat.emissive.copy(this.scratchEmissive);
-        this.leafDeepMat.color.setHex(set.gownSecondaryHex);
-        this.scratchEmissive.setHex(set.gownSecondaryHex).multiplyScalar(0.5);
-        this.leafDeepMat.emissive.copy(this.scratchEmissive);
-        this.leafGoldMat.color.setHex(set.gownGoldHex);
-        this.leafGoldMat.emissive.setHex(set.gownGoldHex);
-        if (this.royalGown) {
-          this.royalGown.group.visible = true;
-          this.royalGown.sleeveL.visible = true;
-          this.royalGown.sleeveR.visible = true;
-          this.skirtGroup.visible = false;
+      const set = outfitKind ? CASTLE_ROYAL_SETS[outfitKind] : DEFAULT_OUTFIT;
+      this.leafLightMat.color.setHex(set.gownPrimaryHex);
+      this.leafLightMat.emissive.copy(this.leafLightMat.color).multiplyScalar(0.55);
+      this.leafDeepMat.color.setHex(set.gownSecondaryHex);
+      this.leafDeepMat.emissive.copy(this.leafDeepMat.color).multiplyScalar(0.5);
+      this.leafTrimMat.color.setHex(set.gownGoldHex);
+      this.leafTrimMat.emissive.copy(this.leafTrimMat.color);
+      if (this.royalGown) {
+        const equipped = outfitKind !== null;
+        this.royalGown.group.visible = equipped;
+        this.royalGown.sleeveL.visible = equipped;
+        this.royalGown.sleeveR.visible = equipped;
+        this.skirtGroup.visible = !equipped;
+        if (equipped) {
           this.royalGown.gownMat.color.setHex(set.gownPrimaryHex);
           this.royalGown.gownMat.emissive.setHex(set.gownPrimaryHex).multiplyScalar(0.08);
           this.royalGown.petticoatMat.color.setHex(set.gownSecondaryHex);
@@ -1656,45 +1684,21 @@ export class PrincessFairy3DView {
           this.royalGown.trimMat.color.setHex(set.gownGoldHex);
           this.royalGown.trimMat.emissive.setHex(set.gownGoldHex).multiplyScalar(0.12);
         }
-      } else {
-        this.leafLightMat.color.setHex(DRESS_LILAC);
-        this.leafLightMat.emissive.setHex(0x593479);
-        this.leafDeepMat.color.setHex(DRESS_PLUM);
-        this.leafDeepMat.emissive.setHex(0x2c204e);
-        this.leafGoldMat.color.setHex(DRESS_GOLD);
-        this.leafGoldMat.emissive.setHex(0xb38b63);
-        if (this.royalGown) {
-          this.royalGown.group.visible = false;
-          this.royalGown.sleeveL.visible = false;
-          this.royalGown.sleeveR.visible = false;
-          this.skirtGroup.visible = true;
-        }
       }
     }
 
     if (makeupKind !== this.lastMakeupKind) {
       this.lastMakeupKind = makeupKind;
-      if (makeupKind) {
-        const set = CASTLE_ROYAL_SETS[makeupKind];
-        this.hairMat.color.setHex(set.hairHex);
-        this.scratchEmissive.setHex(set.hairHex).multiplyScalar(0.65);
-        this.hairMat.emissive.copy(this.scratchEmissive);
-        this.hairHighlightMat.color.setHex(set.hairHighlightHex);
-        this.hairHighlightMat.emissive.setHex(set.hairHighlightHex);
-        this.face.setMakeup(set);
-        this.royalCrown.crownMat.color.setHex(set.crownHex);
-        this.royalCrown.crownMat.emissive.setHex(set.crownHex);
-        this.royalCrown.gemMat.color.setHex(set.crownGemHex);
-        this.royalCrown.gemMat.emissive.setHex(set.crownGemHex);
-        this.royalCrown.group.visible = true;
-      } else {
-        this.hairMat.color.setHex(HAIR_CHESTNUT);
-        this.hairMat.emissive.setHex(0x50281f);
-        this.hairHighlightMat.color.setHex(HAIR_HIGHLIGHT);
-        this.hairHighlightMat.emissive.setHex(0x845039);
-        this.face.setMakeup();
-        this.royalCrown.group.visible = false;
-      }
+      const set = makeupKind ? CASTLE_ROYAL_SETS[makeupKind] : DEFAULT_MAKEUP;
+      this.hairMat.color.setHex(set.hairHex);
+      this.hairMat.emissive.copy(this.hairMat.color).multiplyScalar(0.65);
+      this.hairHighlightMat.color.setHex(set.hairHighlightHex);
+      this.hairHighlightMat.emissive.copy(this.hairHighlightMat.color);
+      this.face.setMakeup(set);
+      this.royalCrown.crownMat.color.setHex(set.crownHex);
+      this.royalCrown.crownMat.emissive.copy(this.royalCrown.crownMat.color);
+      this.royalCrown.gemMat.color.setHex(set.crownGemHex);
+      this.royalCrown.gemMat.emissive.copy(this.royalCrown.gemMat.color);
     }
 
     if (weaponKind !== this.lastWeaponKind) {

@@ -126,11 +126,6 @@ export class SoundEngine {
     this.sfx.updateState(state);
   }
 
-  /** Update continuous sound effects and music state. */
-  updateState(state: GameState): void {
-    this.updateMusicState(state);
-  }
-
   /** Play a gentle cultural wonder chime (e.g. from the HUD 🔊 Replay Knowledge button). */
   playWonderChime(kind: LandmarkKind): void {
     if (this.disposed || !this.soundEnabled || !this.unlocked) return;

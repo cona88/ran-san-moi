@@ -254,6 +254,22 @@ const CLIMATE_WEATHER_PROFILES: Readonly<Record<AdventureRegionId, ClimateWeathe
     blinkAmp: 0.46,
     mistScaleMult: 1.14,
   },
+  noel_village: {
+    colors: [0xffffff, 0xe8f6ff, 0xfff5ea, 0xd1e7ff],
+    sparkleColors: [0xffecd0, 0xffffff, 0xcbefff],
+    mistColors: [0xe1f1ff, 0xb8d6f5],
+    mistOpacity: 0.075,
+    weatherOpacity: 0.9,
+    vx: 0.38,
+    vy: -1.3,
+    vz: 0.28,
+    swayAmp: 1.25,
+    swaySpeed: 0.95,
+    scaleXYZ: [1.1, 0.65, 1.1],
+    spinMult: 0.8,
+    blinkAmp: 0.18,
+    mistScaleMult: 0.96,
+  },
   mermaid_lagoon: {
     // Iridescent rainbow sea-bubbles & sparkling aqua pearl spray
     colors: [0x5cf6ff, 0xffb8f0, 0x7affea, 0xfff4b8],
@@ -509,7 +525,7 @@ export class ClimateWeather3DView {
     if (insideCastle) return;
 
     const dt = Math.min(Math.max(delta, 0), 0.1);
-    const region = getRegionAt(focusPos);
+    const region = getRegionAt(focusPos, state.config.worldRadius);
     if (region.id !== this.activeRegion) {
       this.activeRegion = region.id;
       this.colorBlendRemaining = 3.2;

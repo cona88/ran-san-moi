@@ -37,7 +37,6 @@ const BOOSTER_SPECS: readonly BoosterSpec[] = [
 interface BoosterElements {
   readonly btn: HTMLButtonElement;
   readonly orb: HTMLElement;
-  readonly symbol: HTMLElement;
   readonly timer: HTMLElement;
   readonly charges: HTMLElement;
 }
@@ -90,7 +89,6 @@ export class BoosterButtons {
       this.items.set(spec.kind, {
         btn,
         orb: orbEl,
-        symbol: symbolEl,
         timer: timerEl,
         charges: chargesEl,
       });

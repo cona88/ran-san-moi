@@ -368,14 +368,7 @@ function buildFloatingWaterLanternGeo(
       0,
     ),
     // Glowing golden-amber candle heart
-    bakePart(
-      new OctahedronGeometry(0.22 * scale, 0),
-      coreHex,
-      0xfffef0,
-      0,
-      0.28 * scale,
-      0,
-    ),
+    bakePart(new OctahedronGeometry(0.22 * scale, 0), coreHex, 0xfffef0, 0, 0.28 * scale, 0),
   ];
   // 6 cupped glowing translucent lotus paper petals framing the candle core
   for (let p = 0; p < 6; p++) {
@@ -1405,14 +1398,7 @@ export function populateEiffelTower(ctx: WonderBuildContext): void {
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           fairyStaticParts.push(
-            bakePart(
-              new OctahedronGeometry(0.22, 0),
-              0xffd048,
-              0xfffef0,
-              sx * ls,
-              ly,
-              sz * ls,
-            ),
+            bakePart(new OctahedronGeometry(0.22, 0), 0xffd048, 0xfffef0, sx * ls, ly, sz * ls),
           );
         }
       }
@@ -1650,16 +1636,8 @@ export function populateEiffelTower(ctx: WonderBuildContext): void {
 // 2. 🔺 Đại Kim Tự Tháp Giza (Ai Cập) — ~34.5u tall!
 // =============================================================================
 export function populateGreatPyramid(ctx: WonderBuildContext): void {
-  const {
-    root,
-    staticParts,
-    detailGroup,
-    spinItems,
-    bobItems,
-    pulseRings,
-    worldGeos,
-    worldMats,
-  } = ctx;
+  const { root, staticParts, detailGroup, spinItems, bobItems, pulseRings, worldGeos, worldMats } =
+    ctx;
 
   ensureStaticAnchor(staticParts);
 
@@ -2378,7 +2356,12 @@ export function populateGreatWall(ctx: WonderBuildContext): void {
   });
   worldGeos.push(palaceLanternGeo);
   // Add 4 rampart lanterns along the sweeping S-curve wall
-  lanternEaveCoords.push([-6.0, 8.6, -2.0], [-2.8, 10.4, -3.5], [2.8, 10.4, -3.5], [6.0, 8.6, -2.0]);
+  lanternEaveCoords.push(
+    [-6.0, 8.6, -2.0],
+    [-2.8, 10.4, -3.5],
+    [2.8, 10.4, -3.5],
+    [6.0, 8.6, -2.0],
+  );
   for (let i = 0; i < lanternEaveCoords.length; i++) {
     const [lx, ly, lz] = lanternEaveCoords[i]!;
     const lantern = new Mesh(palaceLanternGeo, palaceLanternMat);
@@ -2548,16 +2531,8 @@ export function populateGreatWall(ctx: WonderBuildContext): void {
 // 4. 🕌 Đền Taj Mahal (Ấn Độ) — ~36.5u tall!
 // =============================================================================
 export function populateTajMahal(ctx: WonderBuildContext): void {
-  const {
-    root,
-    staticParts,
-    detailGroup,
-    bobItems,
-    pulseRings,
-    glideItems,
-    worldGeos,
-    worldMats,
-  } = ctx;
+  const { root, staticParts, detailGroup, bobItems, pulseRings, glideItems, worldGeos, worldMats } =
+    ctx;
 
   ensureStaticAnchor(staticParts);
 
@@ -2723,7 +2698,17 @@ export function populateTajMahal(ctx: WonderBuildContext): void {
     );
     // Recessed warm candlelit golden-amber iwan archways & flanking stacked niches!
     iwanGlowParts.push(
-      bakePart(new BoxGeometry(2.82, 5.85, 0.72), 0xe6881c, 0xffe48c, px, baseY + 3.15, pz, 0, yaw, 0),
+      bakePart(
+        new BoxGeometry(2.82, 5.85, 0.72),
+        0xe6881c,
+        0xffe48c,
+        px,
+        baseY + 3.15,
+        pz,
+        0,
+        yaw,
+        0,
+      ),
       bakePart(
         new CylinderGeometry(1.42, 1.42, 0.74, 14),
         0xf09624,
@@ -3537,16 +3522,8 @@ export function populateRomanColosseum(ctx: WonderBuildContext): void {
 // 6. 🗽 Tượng Nữ Thần Tự Do (Hoa Kỳ) — ~44.5u tall!
 // =============================================================================
 export function populateStatueOfLiberty(ctx: WonderBuildContext): void {
-  const {
-    root,
-    staticParts,
-    detailGroup,
-    spinItems,
-    bobItems,
-    pulseRings,
-    worldGeos,
-    worldMats,
-  } = ctx;
+  const { root, staticParts, detailGroup, spinItems, bobItems, pulseRings, worldGeos, worldMats } =
+    ctx;
 
   ensureStaticAnchor(staticParts);
 
@@ -3974,16 +3951,8 @@ export function populateStatueOfLiberty(ctx: WonderBuildContext): void {
 // 7. ⛵ Nhà Hát Con Sò Sydney (Úc) — ~25.5u tall!
 // =============================================================================
 export function populateSydneyOpera(ctx: WonderBuildContext): void {
-  const {
-    root,
-    staticParts,
-    detailGroup,
-    bobItems,
-    pulseRings,
-    glideItems,
-    worldGeos,
-    worldMats,
-  } = ctx;
+  const { root, staticParts, detailGroup, bobItems, pulseRings, glideItems, worldGeos, worldMats } =
+    ctx;
 
   ensureStaticAnchor(staticParts);
 
@@ -4266,16 +4235,8 @@ export function populateSydneyOpera(ctx: WonderBuildContext): void {
 // 8. 🇻🇳 Vịnh Hạ Long (Việt Nam) — ~29.5u tall!
 // =============================================================================
 export function populateHaLongBay(ctx: WonderBuildContext): void {
-  const {
-    root,
-    staticParts,
-    detailGroup,
-    bobItems,
-    pulseRings,
-    glideItems,
-    worldGeos,
-    worldMats,
-  } = ctx;
+  const { root, staticParts, detailGroup, bobItems, pulseRings, glideItems, worldGeos, worldMats } =
+    ctx;
 
   ensureStaticAnchor(staticParts);
 
@@ -4812,7 +4773,8 @@ export function populateHaLongBay(ctx: WonderBuildContext): void {
       const localY = (v - 0.5) * sailH + gaffLift;
       // Full wind-filled billowing curve + subtle horizontal batten scallops!
       const billow = Math.sin(u * Math.PI) * Math.sin(v * Math.PI * 0.92 + 0.12) * belly;
-      const scallop = Math.abs(Math.sin(v * battens * Math.PI)) * belly * 0.18 * Math.sin(u * Math.PI);
+      const scallop =
+        Math.abs(Math.sin(v * battens * Math.PI)) * belly * 0.18 * Math.sin(u * Math.PI);
       const localX = billow + scallop;
       return [localX, localY, localZ];
     };

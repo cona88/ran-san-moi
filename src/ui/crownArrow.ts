@@ -56,10 +56,7 @@ export class CrownRadarArrow {
 
   syncState(state: GameState): void {
     if (state.phase !== 'playing') {
-      if (this.lastKey !== 'hidden') {
-        this.lastKey = 'hidden';
-        this.rootEl.classList.add('hidden');
-      }
+      this.hide();
       return;
     }
 
@@ -92,10 +89,7 @@ export class CrownRadarArrow {
         return;
       }
 
-      if (this.lastKey !== 'hidden') {
-        this.lastKey = 'hidden';
-        this.rootEl.classList.add('hidden');
-      }
+      this.hide();
       return;
     }
 
@@ -111,10 +105,13 @@ export class CrownRadarArrow {
       return;
     }
 
-    if (this.lastKey !== 'hidden') {
-      this.lastKey = 'hidden';
-      this.rootEl.classList.add('hidden');
-    }
+    this.hide();
+  }
+
+  private hide(): void {
+    if (this.lastKey === 'hidden') return;
+    this.lastKey = 'hidden';
+    this.rootEl.classList.add('hidden');
   }
 
   dispose(): void {

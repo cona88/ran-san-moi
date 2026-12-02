@@ -28,6 +28,7 @@ export class FairySkillButtons {
   private readonly releaseButterflyHold: () => void;
   private visible = false;
   private holdingButterfly = false;
+  private lastButterflyKey = '';
   private activeButterflyPointerId: number | null = null;
 
   constructor(parent: HTMLElement, callbacks: GameUICallbacks) {
@@ -85,6 +86,7 @@ export class FairySkillButtons {
       this.activeButterflyPointerId = null;
       if (!this.holdingButterfly) return;
       this.holdingButterfly = false;
+      this.lastButterflyKey = '';
       butterflyBtnEl?.classList.remove('is-holding');
       callbacks.onButterflyHold?.(false);
     };
@@ -106,6 +108,7 @@ export class FairySkillButtons {
         this.activeButterflyPointerId = e.pointerId;
         if (!this.holdingButterfly) {
           this.holdingButterfly = true;
+          this.lastButterflyKey = '';
           butterflyBtnEl.classList.add('is-holding');
           callbacks.onButterflyHold?.(true);
         }
@@ -166,19 +169,24 @@ export class FairySkillButtons {
 
     // Update butterfly button emoji, label & aerial hold state
     const butterflyBtn = this.buttons[1];
-    if (butterflyBtn) {
+    const stage = state.butterflyStage;
+    const wantsFlight = this.holdingButterfly || state.butterflyHold;
+    const isHolding = this.holdingButterfly || (shouldShow && state.butterflyHold);
+    const isFlying = stage === 'butterfly';
+    const isReady = stage === 'caterpillar' && state.butterflyCharge >= 100;
+    const key = `${stage}|${wantsFlight}|${isHolding}|${isReady}|${state.butterflyLanding}|${shouldShow}`;
+    if (butterflyBtn && key !== this.lastButterflyKey) {
+      this.lastButterflyKey = key;
       const emoji = butterflyBtn.querySelector('.fairy-skill-emoji');
       const label = butterflyBtn.querySelector('.fairy-skill-label');
-      const isFlying = state.butterflyStage === 'butterfly';
-      const isHolding = this.holdingButterfly || (shouldShow && state.butterflyHold);
       if (emoji && label) {
-        if (state.butterflyStage === 'caterpillar') {
+        if (stage === 'caterpillar') {
           emoji.textContent = '🦋';
           label.textContent = 'GIỮ';
-        } else if (state.butterflyStage === 'cocoon') {
+        } else if (stage === 'cocoon') {
           emoji.textContent = '🥚';
           label.textContent = 'KÉN';
-        } else if (state.butterflyHold || this.holdingButterfly) {
+        } else if (wantsFlight) {
           emoji.textContent = '🦋';
           label.textContent = 'BAY';
         } else {
@@ -190,7 +198,10 @@ export class FairySkillButtons {
       butterflyBtn.classList.toggle('is-flying', isFlying);
       butterflyBtn.classList.toggle('is-holding', isHolding);
       butterflyBtn.classList.toggle('is-landing', state.butterflyLanding);
+      butterflyBtn.classList.toggle('is-butterfly-ready', isReady);
+      butterflyBtn.classList.toggle('is-cocoon', stage === 'cocoon');
       butterflyBtn.setAttribute('aria-pressed', String(isHolding || isFlying));
+      this.rootEl.classList.toggle('butterfly-flying', shouldShow && isFlying);
     }
 
     // Update cooldown states

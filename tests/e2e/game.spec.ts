@@ -7,6 +7,11 @@ const formCards = (page: Page) => page.locator('#magic-bar .magic-form-card');
 const shieldPill = (page: Page) => page.locator('#hud-top .hud-shield-pill');
 const controllerBadge = (page: Page) => page.locator('#hud-top .hud-controller-badge');
 
+function readWonderCount(): number {
+  const state = window.__snakeGame!.getState();
+  return state.shelters.length + state.landmarks.length;
+}
+
 function attachErrorWatchers(page: Page): {
   errors: string[];
   apiRequests: string[];
@@ -80,6 +85,66 @@ test('boots cleanly on honeycomb_arena with 3D WebGL canvas and zero offline/con
   expect(apiRequests).toEqual([]);
   expect(externalRequests).toEqual([]);
   expect(errors, errors.join('\n')).toEqual([]);
+});
+
+test('releases steering, dash, and spray when pausing with keys held', async ({ page }) => {
+  await page.goto('/');
+  await cta(page).click();
+
+  const readControls = () =>
+    page.evaluate(() => {
+      const state = window.__snakeGame?.getState();
+      return (
+        state && {
+          phase: state.phase,
+          targetHeading: state.targetHeading,
+          isDashing: state.isDashing,
+          sprayActiveTicks: state.sprayActiveTicks,
+        }
+      );
+    });
+
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('KeyK');
+  await page.keyboard.down('Space');
+  expect(await readControls()).toMatchObject({
+    phase: 'playing',
+    targetHeading: -Math.PI / 2,
+    isDashing: true,
+  });
+
+  await page.keyboard.press('KeyP');
+  expect(await readControls()).toMatchObject({
+    phase: 'paused',
+    targetHeading: null,
+    isDashing: false,
+  });
+
+  const atlas = page.getByRole('dialog', { name: 'Bản đồ Vương Quốc' });
+  await page.keyboard.press('KeyI');
+  await expect(atlas).toBeVisible();
+  await page.keyboard.press('KeyP');
+  await expect(atlas).toBeHidden();
+  expect((await readControls())?.phase).toBe('paused');
+
+  await page.keyboard.press('KeyP');
+  // Repeated keydown events for the existing holds must not restart them.
+  await page.keyboard.down('KeyW');
+  await page.keyboard.down('KeyK');
+  await page.keyboard.down('Space');
+  await expect.poll(readControls).toMatchObject({
+    phase: 'playing',
+    targetHeading: null,
+    isDashing: false,
+    sprayActiveTicks: 0,
+  });
+
+  await page.keyboard.up('KeyW');
+  await page.keyboard.up('KeyK');
+  await page.keyboard.up('Space');
+  await page.keyboard.down('KeyW');
+  expect((await readControls())?.targetHeading).toBe(-Math.PI / 2);
+  await page.keyboard.up('KeyW');
 });
 
 test('displays BossBar, clock, bot counter, Leaderboard, 3 Boosters, Crown arrow, and BrainQuest during gameplay', async ({
@@ -727,6 +792,14 @@ test('🐣🚀 age profile selection, letter_match & word_spell quests, HUD age 
   await expect(age6Card).toBeVisible();
   await expect(age9Card).toBeVisible();
   await expect(age6Card).toHaveClass(/active/);
+  await expect(age6Card.locator('.age-card-label')).toHaveText('bé Bay');
+  await expect(age9Card.locator('.age-card-label')).toHaveText('Bé Gao');
+
+  const nicknameInput = page.locator('#player-name-input');
+  await page.getByRole('button', { name: 'Đặt biệt danh Bé Gao', exact: true }).click();
+  await expect(nicknameInput).toHaveValue('Bé Gao');
+  await page.getByRole('button', { name: 'Đặt biệt danh bé Bay', exact: true }).click();
+  await expect(nicknameInput).toHaveValue('bé Bay');
 
   // --- Switch to age9 via overlay card click ---
   await age9Card.click();
@@ -750,7 +823,7 @@ test('🐣🚀 age profile selection, letter_match & word_spell quests, HUD age 
 
   const agePill = page.locator('#hud-top .hud-age-pill');
   await expect(agePill).toBeVisible();
-  await expect(agePill).toContainText('6T');
+  await expect(agePill).toHaveText('🐣 bé Bay');
 
   // --- Spawn letter_match quest (age6) ---
   const letterQuest = await page.evaluate(() => {
@@ -782,13 +855,13 @@ test('🐣🚀 age profile selection, letter_match & word_spell quests, HUD age 
 
   // --- Toggle HUD age pill to age9 ---
   await agePill.click();
-  await expect(agePill).toContainText('9T');
+  await expect(agePill).toHaveText('🚀 Bé Gao');
 
   // Verify age persisted
   const stored2 = await page.evaluate(() =>
     JSON.parse(localStorage.getItem('neonSnakeSettings') ?? 'null'),
   );
-  expect(stored2).toMatchObject({ ageProfile: 'age9' });
+  expect(stored2).toMatchObject({ ageProfile: 'age9', playerName: 'bé Bay' });
 
   // --- Spawn word_spell quest (age9) ---
   const wordQuest = await page.evaluate(() => {
@@ -1957,11 +2030,16 @@ test('🔥❄️🌊🕸️ Elemental Breath/Spray: #magic-bar labels, Space hol
 
   await page.keyboard.press('Digit4');
   await expect.poll(async () => (await readSprayObs())?.form).toBe('spirit');
-  await page.keyboard.press('Space');
-  await expect.poll(async () => (await readSprayObs())?.silkCount ?? 0).toBeGreaterThan(0);
-  await expect
-    .poll(async () => (await readSprayObs())?.maxSilkWebs ?? 0, { timeout: 3000 })
-    .toBeGreaterThan(0);
+  // A shot can collect a quest orb before reaching its detonation point.
+  await page.keyboard.down('Space');
+  try {
+    await expect.poll(async () => (await readSprayObs())?.silkCount ?? 0).toBeGreaterThan(0);
+    await expect
+      .poll(async () => (await readSprayObs())?.maxSilkWebs ?? 0, { timeout: 4000 })
+      .toBeGreaterThan(0);
+  } finally {
+    await page.keyboard.up('Space');
+  }
 
   // 4) Switch back to dragon & test DualSense R2 (button 7) continuous spray synced with 2 rAF frames
   await page.keyboard.press('Digit1');
@@ -2350,7 +2428,7 @@ test('🏡⚡ Snake Shelters & Sky Monster Calamity: renders shelter houses, ale
   await expect(overlay(page)).toHaveClass(/hidden/);
   await page.waitForTimeout(80);
 
-  // 1) Verify game state initializes with 12 shelters across the 560×560 arena
+  // 1) Verify game state initializes with 13 shelters across the 560×560 arena
   // and player snake head starts at (0, 0) inside central castle
   const startState = await page.evaluate(() => {
     type Bridge = {
@@ -2385,7 +2463,7 @@ test('🏡⚡ Snake Shelters & Sky Monster Calamity: renders shelter houses, ale
   });
 
   expect(startState).not.toBeNull();
-  expect(startState!.shelterCount).toBe(12);
+  expect(startState!.shelterCount).toBe(13);
   expect(startState!.hasMermaid).toBe(true);
   expect(startState!.hasCandy).toBe(true);
   expect(startState!.hasBlossom).toBe(true);
@@ -2566,7 +2644,7 @@ test('🏡⚡ Snake Shelters & Sky Monster Calamity: renders shelter houses, ale
   await expect(safeIndicator).toContainText('🧜‍♀️ ĐÃ TRÚ ẨN AN TOÀN TRONG CUNG ĐIỆN TIÊN CÁ ✨');
   await expect(shelterRadar).toHaveClass(/safe/);
   await expect(page.locator('#shelter-radar .shelter-radar-progress')).toContainText(
-    '12 Lâu Đài Đã Khám Phá',
+    '13 Lâu Đài Đã Khám Phá',
   );
 
   // 5d) Test entering Candy Castle, Blossom Sanctuary, Starlight Palace
@@ -3112,7 +3190,7 @@ test('🛡️ Thử Thách Sinh Tồn (age9 + Khó): 10 hearts, badge, hostile m
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /26 wonders compass, World Tree landmark teleport & region discovery, 4-theme scenery cycle, and zero HUD overlap at 1280x800', async ({
+test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: wonders compass, World Tree landmark teleport & region discovery, 4-theme scenery cycle, and zero HUD overlap at 1280x800', async ({
   page,
 }) => {
   const { errors, apiRequests, externalRequests } = attachErrorWatchers(page);
@@ -3127,10 +3205,11 @@ test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /26 wonders comp
   await page.keyboard.press('Enter');
   await expect(overlay(page)).toHaveClass(/hidden/);
 
-  // 1) Verify the Adventure Compass shows the /26 wonders counter
+  // 1) Verify the Adventure Compass shows all available wonders.
   const shelterRadar = page.locator('#shelter-radar');
+  const wonderCount = await page.evaluate(readWonderCount);
   await expect(shelterRadar).toBeVisible();
-  await expect(shelterRadar).toContainText('/26');
+  await expect(shelterRadar).toContainText(`/${wonderCount}`);
 
   // 2) Teleport to Colossal World Tree ('landmark-world-tree') and verify landmark & outer region discovery
   const teleported = await page.evaluate(() => {
@@ -3167,7 +3246,7 @@ test('🗺️🌳 Cuộc Phiêu Lưu Vương Quốc Đồ Sộ: /26 wonders comp
     )
     .toMatchObject({ hasWorldTree: true, notCitadel: true });
 
-  await expect(shelterRadar).toContainText('/26');
+  await expect(shelterRadar).toContainText(`/${wonderCount}`);
 
   // 3) Toggle Panoramic Vista Mode via HUD button (.hud-vista-btn) & keyboard (KeyO)
   const vistaBtn = page.locator('#hud-top .hud-vista-btn');
@@ -3283,7 +3362,7 @@ test('🌍🗼 Kỳ Quan Thế Giới: Knowledge Card (country, fact, 🔊 repla
 
   const shelterRadar = page.locator('#shelter-radar');
   await expect(shelterRadar).toBeVisible();
-  await expect(shelterRadar).toContainText('/26');
+  await expect(shelterRadar).toContainText(`/${await page.evaluate(readWonderCount)}`);
 
   // 1) Teleport to Eiffel Tower ('landmark-eiffel-tower') and verify discovery + Knowledge Card
   const teleportedEiffel = await page.evaluate(() => {
@@ -3508,9 +3587,9 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: auto-enter castle on
     equippedWeapon: 'castle',
   });
 
-  // 3) Verify 8-Palace Quick-Picker Bar (#castle-palace-tabs), zero overlap inside Castle Interior HUD, click Mermaid tab, press KeyE for Candy, then return to Castle tab
+  // 3) Verify 9-Palace Quick-Picker Bar (#castle-palace-tabs), zero overlap inside Castle Interior HUD, click Mermaid tab, press KeyE for Candy, then return to Castle tab
   const palaceTabs = page.locator('#castle-palace-tabs .castle-palace-tab');
-  await expect(palaceTabs).toHaveCount(8);
+  await expect(palaceTabs).toHaveCount(9);
 
   const interiorLayout = await page.evaluate(() => {
     type Box = { name: string; left: number; top: number; right: number; bottom: number };
@@ -3726,7 +3805,7 @@ test('🏰👗 Thế Giới Nội Thất Lâu Đài Xa Hoa: auto-enter castle on
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('🧚‍♀️ Vương Quốc Thần Tiên: Fairy Queen Palace interior, 8-tab active state, Nữ Hoàng Tiên 3-slot dress-up, exit into fairy_realm, and zero HUD overlap at 1280x800', async ({
+test('🧚‍♀️ Vương Quốc Thần Tiên: Fairy Queen Palace interior, 9-tab active state, Nữ Hoàng Tiên 3-slot dress-up, exit into fairy_realm, and zero HUD overlap at 1280x800', async ({
   page,
 }) => {
   const { errors, apiRequests, externalRequests } = attachErrorWatchers(page);
@@ -3738,7 +3817,7 @@ test('🧚‍♀️ Vương Quốc Thần Tiên: Fairy Queen Palace interior, 8-
   await page.keyboard.press('Enter');
   await expect(overlay(page)).toHaveClass(/hidden/);
 
-  // 1) Enter Fairy Queen Palace ('shelter-fairy-palace') & verify 8-tab picker active state + Boutique HUD
+  // 1) Enter Fairy Queen Palace ('shelter-fairy-palace') & verify 9-tab picker active state + Boutique HUD
   const entered = await page.evaluate(() => {
     type Bridge = { enterCastleForTest?: (shelterId?: string) => boolean };
     return (
@@ -3754,7 +3833,7 @@ test('🧚‍♀️ Vương Quốc Thần Tiên: Fairy Queen Palace interior, 8-
   const fairyTab = page.locator('#castle-palace-tabs [data-palace-kind="fairy"]');
   await expect(interiorHud).toBeVisible();
   await expect(boutiqueBar).toBeVisible();
-  await expect(page.locator('#castle-palace-tabs .castle-palace-tab')).toHaveCount(8);
+  await expect(page.locator('#castle-palace-tabs .castle-palace-tab')).toHaveCount(9);
   await expect(fairyTab).toHaveClass(/is-active/);
 
   // 2) Follow Tiên Ánh Mai, then try on the fairy gown with the keyboard.

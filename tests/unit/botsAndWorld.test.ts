@@ -55,6 +55,37 @@ function makeBot(overrides: Partial<BotSnake> = {}): BotSnake {
 }
 
 describe('Open-world orbs, XP leveling & Magnet radius tiers', () => {
+  it('preserves forage tie order and collects across a negative orb-grid boundary', () => {
+    const { config, rng } = startPlaying();
+    const settings = {
+      playerSnake: [],
+      playerLevel: 5,
+      playerProtected: false,
+      playerPhoenixAura: false,
+      config,
+      rng,
+    };
+    const head = { x: -20, z: -20 };
+    const first = { id: 6, x: -17, z: -20, isLoot: false, value: 1, colorHex: 0xffd43b };
+    const second = { ...first, id: 7, x: -23 };
+    const foraging = stepBots({
+      ...settings,
+      bots: [makeBot({ head })],
+      orbs: [first, second],
+    });
+    expect(foraging.bots[0]?.head.x).toBeGreaterThan(head.x);
+    expect(foraging.rng).toEqual(rng);
+
+    const crossing = stepBots({
+      ...settings,
+      bots: [makeBot({ head: { x: -20.8, z: -20 } })],
+      orbs: [{ ...first, x: -19.5 }],
+    });
+    expect(crossing.bots[0]?.head.x).toBeLessThan(-20);
+    expect(crossing.bots[0]?.level).toBe(4);
+    expect(crossing.orbs).toEqual([]);
+  });
+
   it('levels up when XP reaches 8 + Math.floor(level * 1.4) and grows snake length', () => {
     let s = startPlaying({ seed: 1 });
     const needed = xpThresholdForLevel(5); // 8 + 7 = 15

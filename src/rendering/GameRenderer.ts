@@ -1,6 +1,7 @@
 import { Group, Raycaster, Vector2, Vector3, type Object3D, type Scene } from 'three';
 import { ADVENTURE_REGIONS, getRegionAt } from '../core/adventure';
 import { CASTLE_ROYAL_SETS } from '../core/castleInterior';
+import { getCastleTreasure } from '../core/castleTreasures';
 import { FORM_METADATA } from '../core/config';
 import { activeSize } from '../core/systems/arena';
 import type {
@@ -9,6 +10,7 @@ import type {
   GameConfig,
   GameEvent,
   GameState,
+  ShelterKind,
   SnakeForm,
   VisualTheme,
 } from '../core/types';
@@ -26,6 +28,7 @@ import { HostileMagicView, SPELL_STYLE } from './hostileMagic3d';
 import { PrincessFairy3DView, princessMorphFactor } from './princess3d';
 import { BadgeTextureCache, CrownResources, Labels3DView } from './labels3d';
 import { ObstaclesView } from './obstacles';
+import { OutdoorActivities3DView } from './outdoorActivities3d';
 import { THEMES } from './palette';
 import { ParticleSystem } from './particles';
 import { enableShadowsOnObject } from './pbrMaterials';
@@ -34,8 +37,14 @@ import { SceneRig } from './scene';
 import { RoamingMonstersView, Shelter3DView } from './shelter3d';
 import { SkySpectacle3DView } from './skySpectacle3d';
 import { SnakeView } from './snake';
+import { StarTrails3DView } from './starTrails3d';
 import { cellToWorld, halfOf, lerpGridToWorld } from './world';
 import { WorldScenery3DView } from './worldScenery3d';
+
+type CastlePick =
+  | { kind: 'style'; styleKind: ShelterKind }
+  | { kind: 'mermaid' }
+  | { kind: 'activity'; activity: CastleInteractionKind };
 
 function sprayWaveHex(form: SnakeForm): number {
   switch (form) {
@@ -88,6 +97,8 @@ export class GameRenderer {
   private readonly fairyRealmView: FairyRealm3DView;
   private readonly skySpectacleView: SkySpectacle3DView;
   private readonly climateWeatherView: ClimateWeather3DView;
+  private readonly starTrailsView: StarTrails3DView;
+  private readonly outdoorActivitiesView: OutdoorActivities3DView;
   private readonly princessSparkPos = new Vector3();
   private princessSparkAcc = 0;
   private wasInCastleInterior = false;
@@ -175,6 +186,8 @@ export class GameRenderer {
     this.fairyRealmView = new FairyRealm3DView(outerScene, config.worldRadius);
     this.skySpectacleView = new SkySpectacle3DView(outerScene);
     this.climateWeatherView = new ClimateWeather3DView(outerScene);
+    this.starTrailsView = new StarTrails3DView(this.outerWorldRoot);
+    this.outdoorActivitiesView = new OutdoorActivities3DView(this.outerWorldRoot);
 
     // Enable initial sun shadows once on construction for static/prebuilt dynamic views
     this.syncNewShadowChildren(this.snakeShadowRoot);
@@ -449,6 +462,16 @@ export class GameRenderer {
           this.particles.burstStars(this.eventPos, 0xc99eff, 22, 3.6, 1.05, true);
         }
         break;
+      case 'castle_respawn': {
+        this.aerialCamAltitude = 0;
+        this.rig.snapFollowTarget(this.eventPos.x, this.eventPos.z, state.level);
+        const accent =
+          state.shelters.find((shelter) => shelter.id === event.shelterId)?.colorHex ?? 0xffe066;
+        this.particles.expandingWave(this.eventPos, accent, 4.0, 0.65, 0.25);
+        this.eventPos.y += 1.2;
+        this.particles.burstStars(this.eventPos, accent, 24, 4.5, 1.1, true);
+        break;
+      }
       case 'flower_bloom': {
         this.particles.flowerBloomBurst(this.eventPos, 0xff7ac6);
         let burstCount = 0;
@@ -677,6 +700,41 @@ export class GameRenderer {
         this.rig.triggerShake(0.28, 0.34);
         this.rig.triggerZoomPulse(0.065);
         break;
+      case 'star_trail_start':
+      case 'star_trail_progress': {
+        const color =
+          state.starTrails.routes.find((item) => item.id === event.trailId)?.colorHex ?? 0xffd866;
+        this.eventPos.y += 1.8;
+        this.particles.burstStars(this.eventPos, 0xfff1a4, 12, 4.3, 0.8, true);
+        this.particles.expandingWave(this.eventPos, color, 3.7, 0.55, 0.25);
+        break;
+      }
+      case 'star_trail_complete': {
+        const color =
+          state.starTrails.routes.find((item) => item.id === event.trailId)?.colorHex ?? 0xffd866;
+        this.eventPos.y += 1.8;
+        this.particles.fireworks(this.eventPos);
+        this.particles.multiRingStarburst(this.eventPos, color, 0xffdd72, 24, 6.1, 1.15);
+        this.particles.expandingWave(this.eventPos, color, 6.2, 0.76, 0.33);
+        this.rig.triggerZoomPulse(0.04);
+        break;
+      }
+      case 'outdoor_action':
+      case 'outdoor_progress':
+        this.outdoorActivitiesView.onEvent(event, state);
+        break;
+      case 'outdoor_complete': {
+        this.outdoorActivitiesView.onEvent(event, state);
+        const activity = state.outdoorActivities.sites.find((site) => site.id === event.outdoorActivityId);
+        const color = activity?.colorHex ?? 0xffd37c;
+        this.particles.multiRingStarburst(this.eventPos, color, 0xffe49a, 18, 4.6, 1.05);
+        if (activity?.id === 'royal') this.particles.fireworks(this.eventPos);
+        this.rig.triggerZoomPulse(0.035);
+        break;
+      }
+      case 'outdoor_timeout':
+        this.outdoorActivitiesView.onEvent(event, state);
+        break;
       case 'castle_enter_interior': {
         const set = event.shelterKind ? CASTLE_ROYAL_SETS[event.shelterKind] : null;
         const primaryHex = set ? set.gownPrimaryHex : 0xffd700;
@@ -735,11 +793,17 @@ export class GameRenderer {
           this.eventPos.y = 0.1;
           this.particles.expandingWave(this.eventPos, 0xff5ca8, 3.8, 0.65, 0.25);
         } else if (act === 'open_chest') {
+          const treasure =
+            event.shelterId && event.shelterKind
+              ? getCastleTreasure(event.shelterId, event.shelterKind)
+              : null;
+          const primaryHex = treasure?.colorHex ?? 0xffd700;
+          const accentHex = treasure?.accentHex ?? 0x7ef8ff;
           this.eventPos.set(CHEST_POS.x, 1.6, CHEST_POS.z);
-          this.particles.multiRingStarburst(this.eventPos, 0xffd700, 0x7ef8ff, 28, 6.0, 1.35);
-          this.particles.burstStars(this.eventPos, 0xfff5c0, 24, 5.0, 1.2, true);
+          this.particles.multiRingStarburst(this.eventPos, primaryHex, accentHex, 28, 6.0, 1.35);
+          this.particles.burstStars(this.eventPos, accentHex, 24, 5.0, 1.2, true);
           this.eventPos.y = 0.1;
-          this.particles.expandingWave(this.eventPos, 0xffd700, 4.0, 0.65, 0.25);
+          this.particles.expandingWave(this.eventPos, primaryHex, 4.0, 0.65, 0.25);
         } else {
           const primaryHex = set ? set.gownPrimaryHex : 0xffd700;
           const secondaryHex = set ? set.gownGoldHex : 0xffe066;
@@ -846,6 +910,7 @@ export class GameRenderer {
       }
 
       this.castleInteriorView.draw(elapsed, delta, state, alpha);
+      this.outdoorActivitiesView.draw(elapsed, delta, state, this.headCamPos);
       this.particles.update(delta);
       this.rig.render();
       return;
@@ -856,8 +921,10 @@ export class GameRenderer {
     this.snakeView.getHeadWorldPosition(this.headCamPos);
     this.princessView.draw(elapsed, delta, state, this.headCamPos, alpha);
     this.syncPrincessWardrobeShadows(state);
+    let fairyCenterY: number | undefined;
     if (this.princessView.isVisible()) {
       this.princessView.getPrincessWorldPosition(this.princessSparkPos);
+      fairyCenterY = this.princessSparkPos.y;
       this.headCamPos.x = this.princessSparkPos.x;
       this.headCamPos.z = this.princessSparkPos.z;
       const head = this.princessView.getHeadTopWorldPosition(this.princessSparkPos);
@@ -933,7 +1000,7 @@ export class GameRenderer {
           ),
     );
 
-    this.rig.setClimateRegion(getRegionAt(this.headCamPos).id);
+    this.rig.setClimateRegion(getRegionAt(this.headCamPos, state.config.worldRadius).id);
     this.rig.update(
       elapsed,
       delta,
@@ -1114,7 +1181,7 @@ export class GameRenderer {
     }
 
     this.botsView.draw(alpha, elapsed, delta, state);
-    this.foodView.animate(elapsed, delta, state);
+    this.foodView.animate(elapsed, delta);
     this.projectilesView.draw(projectileAlpha, elapsed, delta);
     this.obstaclesView.draw(alpha, elapsed, delta);
     this.labels3dView.animate(elapsed, delta, state);
@@ -1128,17 +1195,23 @@ export class GameRenderer {
     this.fairyRealmView.draw(elapsed, delta, state, this.headCamPos);
     this.skySpectacleView.draw(elapsed, delta, state, this.headCamPos);
     this.climateWeatherView.draw(elapsed, delta, state, this.headCamPos);
+    this.starTrailsView.draw(elapsed, state, this.headCamPos, this.rig.camera.quaternion);
+    this.outdoorActivitiesView.draw(elapsed, delta, state, this.headCamPos, fairyCenterY);
     this.particles.update(delta);
     this.rig.render();
   }
 
-  pickCastleActivity(clientX: number, clientY: number): CastleInteractionKind | null {
+  pickCastleInteraction(clientX: number, clientY: number): CastlePick | null {
     const { left, top, width, height } = this.container.getBoundingClientRect();
     if (width <= 0 || height <= 0) return null;
     this.pointer.set(((clientX - left) / width) * 2 - 1, 1 - ((clientY - top) / height) * 2);
     if (Math.abs(this.pointer.x) > 1 || Math.abs(this.pointer.y) > 1) return null;
     this.raycaster.setFromCamera(this.pointer, this.rig.camera);
-    return this.castleInteriorView.pickActivity(this.raycaster);
+    if (this.castleInteriorView.pickMermaidHost(this.raycaster)) return { kind: 'mermaid' };
+    const styleKind = this.castleInteriorView.pickPrincessStyle(this.raycaster);
+    if (styleKind) return { kind: 'style', styleKind };
+    const activity = this.castleInteriorView.pickActivity(this.raycaster);
+    return activity ? { kind: 'activity', activity } : null;
   }
 
   /** Project a world coordinate to viewport pixels; returns null when behind the camera. */
@@ -1187,6 +1260,8 @@ export class GameRenderer {
     this.fairyRealmView.dispose();
     this.skySpectacleView.dispose();
     this.climateWeatherView.dispose();
+    this.starTrailsView.dispose();
+    this.outdoorActivitiesView.dispose();
     this.badgeCache.dispose();
     this.crownResources.dispose();
     this.board.dispose();

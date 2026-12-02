@@ -78,6 +78,7 @@ interface ToneSpec {
 }
 
 const COMBO_PENTATONIC_SEMITONES: readonly number[] = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
+const STAR_TRAIL_ASCENT_NOTES: readonly number[] = [72, 74, 76, 79];
 
 // 14-note C major pentatonic scale (C5 -> G7) for ascending progressive bot chomp streaks
 const CHOMP_PENTATONIC_SEMITONES: readonly number[] = [
@@ -89,6 +90,13 @@ const CASTLE_MAGIC_START_NOTES = {
   gaze_crystal: [659.25, 783.99, 987.77, 1318.51],
   water_flowers: [523.25, 783.99, 659.25, 1046.5],
   release_lantern: [392, 523.25, 659.25, 1046.5],
+} as const;
+
+const FANTASY_VISTA_NOTES = {
+  aurora_palace: [66, 70, 73, 80],
+  skywater_isles: [62, 69, 76, 74],
+  moonlit_mushrooms: [69, 76, 72, 81],
+  noel_village: [79, 74, 81, 84, 86],
 } as const;
 
 const MORPH_CHORDS: Record<SnakeForm, readonly number[]> = {
@@ -232,6 +240,7 @@ export class Sfx {
         this.playHeartLost(baseOffset);
         return;
       case 'heart_gained':
+      case 'castle_respawn':
         this.playHeartGained(baseOffset);
         return;
       case 'level_up':
@@ -350,6 +359,52 @@ export class Sfx {
       }
       case 'chapter_complete':
         this.playChapterComplete(baseOffset);
+        return;
+      case 'star_trail_start':
+        this.playStarTrailChimes([57, 64, 69], baseOffset);
+        return;
+      case 'star_trail_progress': {
+        const nextIndex = state.starTrails.active?.nextCheckpointIndex ?? 2;
+        const note = STAR_TRAIL_ASCENT_NOTES[nextIndex - 2] ?? 72;
+        this.playStarTrailChimes([note, note + 7], baseOffset, 0.22);
+        return;
+      }
+      case 'star_trail_complete':
+        this.playStarTrailChimes([69, 76, 81, 85, 88], baseOffset, 0.44);
+        return;
+      case 'star_trail_timeout':
+      case 'outdoor_timeout':
+        this.playStarTrailChimes([74, 72, 69], baseOffset, 0.26);
+        return;
+      case 'outdoor_start':
+        this.playStarTrailChimes([60, 67, 74], baseOffset, 0.23);
+        return;
+      case 'outdoor_action':
+        if (event.outdoorActivityId === 'snow_play' || event.outdoorActivityId === 'swim') {
+          this.scheduleNoiseBurst(
+            baseOffset,
+            0.2,
+            2000,
+            750,
+            0.042,
+            'bandpass',
+            0.012,
+            1.2,
+            0.2,
+            0,
+          );
+        } else {
+          this.playStarTrailChimes(
+            event.outdoorActivityId === 'royal' ? [64, 76] : [79],
+            baseOffset,
+          );
+        }
+        return;
+      case 'outdoor_progress':
+        this.playStarTrailChimes([72, 79], baseOffset, 0.17);
+        return;
+      case 'outdoor_complete':
+        this.playStarTrailChimes([67, 72, 76, 79, 84], baseOffset, 0.44);
         return;
       case 'castle_enter_interior':
         this.playCastleEnterInterior(baseOffset);
@@ -1644,7 +1699,7 @@ export class Sfx {
 
   /**
    * Play a signature cultural Web Audio musical motif for any Real-World Wonder
-   * (or the magical kingdom fanfare/shimmer for the 6 fantasy landmarks).
+   * or a magical fanfare for a fantasy landmark.
    *
    * 100% Web Audio API synthesis — zero external files, zero network requests.
    */
@@ -1678,6 +1733,12 @@ export class Sfx {
       case 'ha_long_bay':
         this.playHaLongBayTheme(isFirstDiscovery, offset);
         return;
+      case 'aurora_palace':
+      case 'skywater_isles':
+      case 'moonlit_mushrooms':
+      case 'noel_village':
+        this.playFantasyVistaTheme(FANTASY_VISTA_NOTES[kind], isFirstDiscovery, offset);
+        return;
       case 'world_tree':
       case 'rainbow_arch':
       case 'crystal_falls':
@@ -1697,7 +1758,35 @@ export class Sfx {
     }
   }
 
-  /** Gentler crystalline harp shimmer when revisiting one of the 6 fantasy kingdom landmarks. */
+  private playFantasyVistaTheme(notes: readonly number[], firstVisit: boolean, offset: number): void {
+    const gain = firstVisit ? 0.108 : 0.059;
+    const root = notes[0]!;
+    this.scheduleTones(offset, [
+      {
+        startHz: midiToHz(root - 12),
+        duration: firstVisit ? 0.9 : 0.66,
+        attack: 0.06,
+        gain: gain * 0.6,
+        type: 'triangle',
+        filterHz: 1020,
+        shimmer: 0.28,
+      },
+      ...notes.map((note, index) => ({
+        delay: 0.04 + index * (firstVisit ? 0.095 : 0.067),
+        startHz: midiToHz(note),
+        duration: index === notes.length - 1 ? 0.64 : 0.39,
+        attack: 0.007,
+        gain,
+        type: 'sine' as const,
+        overtoneRatio: 2,
+        overtoneGain: 0.17,
+        pan: -0.28 + (0.56 * index) / (notes.length - 1),
+        shimmer: 0.55,
+      })),
+    ]);
+  }
+
+  /** Gentler crystalline harp shimmer when revisiting the original fantasy landmarks. */
   private playFantasyLandmarkVisit(offset = 0): void {
     this.scheduleNoiseBurst(offset, 0.24, 2800, 7200, 0.032, 'highpass', 0.012, 1.2, 0.44, 0);
     const notes = [523.25, 659.25, 783.99, 1046.5, 1567.98];
@@ -3138,7 +3227,11 @@ export class Sfx {
       kind === 'castle_enter_interior'
     ) {
       this.lastFanfareAt = Math.max(this.lastFanfareAt, now + offset);
-    } else if (kind === 'boss_defeated' || kind === 'chapter_complete') {
+    } else if (
+      kind === 'boss_defeated' ||
+      kind === 'chapter_complete' ||
+      kind === 'star_trail_complete'
+    ) {
       if (now - this.lastFanfareAt < 0.25) {
         offset = Math.max(offset, this.lastFanfareAt + 0.24 - now);
       }
@@ -4416,6 +4509,24 @@ export class Sfx {
         type: 'sine',
       },
     ]);
+  }
+
+  private playStarTrailChimes(notes: readonly number[], offset: number, decay = 0.32): void {
+    this.scheduleTones(
+      offset,
+      notes.map((note, index) => ({
+        startHz: midiToHz(note),
+        delay: 0.077 * index,
+        duration: index === notes.length - 1 ? decay : 0.19,
+        gain: index === 0 ? 0.079 : 0.096,
+        attack: 0.007,
+        type: 'sine',
+        overtoneRatio: 2,
+        overtoneGain: 0.19,
+        pan: index % 2 === 0 ? -0.2 : 0.2,
+        shimmer: 0.48,
+      })),
+    );
   }
 
   private playQuestSpawn(offset = 0): void {

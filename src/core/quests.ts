@@ -32,6 +32,7 @@ import type {
   BotMagicKind,
   CastleCosmeticSlot,
   CastleInteractionKind,
+  OutdoorActivityId,
   ShelterKind,
 } from './types';
 
@@ -46,6 +47,7 @@ export interface EventDraft {
   readonly spell?: BotMagicKind;
   readonly regionId?: AdventureRegionId;
   readonly landmarkId?: string;
+  readonly outdoorActivityId?: OutdoorActivityId;
   readonly chapter?: number;
   readonly cosmeticSlot?: CastleCosmeticSlot;
   readonly shelterKind?: ShelterKind;

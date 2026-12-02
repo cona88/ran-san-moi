@@ -472,10 +472,8 @@ export function shrinkOrEliminateHelper(
 
 const ORB_GRID_CELL = 20;
 
-/** Uniform grid over orbs (cell = 20u) so per-bot orb queries stay O(nearby) instead of O(all). */
-interface OrbGrid {
-  readonly cells: Map<number, number[]>;
-}
+/** Uniform grid over orbs (cell = 20u) so per-bot queries visit nearby orbs only. */
+type OrbGrid = ReadonlyMap<number, readonly number[]>;
 
 function orbCellKey(cx: number, cz: number): number {
   return cx * 100003 + cz;
@@ -490,25 +488,35 @@ function buildOrbGrid(orbs: readonly WorldOrb[]): OrbGrid {
     if (bucket === undefined) cells.set(key, [i]);
     else bucket.push(i);
   }
-  return { cells };
+  return cells;
 }
 
-/** Call `visit(orbIndex)` for every orb in the 3x3 cells around (x, z) (covers any radius <= 20). */
+/** Visit only cells intersecting the query's bounding square. */
 function forEachNearbyOrb(
   grid: OrbGrid,
   x: number,
   z: number,
+  radius: number,
   visit: (index: number) => void,
 ): void {
-  const cx = Math.floor(x / ORB_GRID_CELL);
-  const cz = Math.floor(z / ORB_GRID_CELL);
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dz = -1; dz <= 1; dz++) {
-      const bucket = grid.cells.get(orbCellKey(cx + dx, cz + dz));
+  const minX = Math.floor((x - radius) / ORB_GRID_CELL);
+  const spanX = Math.floor((x + radius) / ORB_GRID_CELL) - minX;
+  const minZ = Math.floor((z - radius) / ORB_GRID_CELL);
+  const spanZ = Math.floor((z + radius) / ORB_GRID_CELL) - minZ;
+  for (let dx = 0; dx <= spanX; dx++) {
+    for (let dz = 0; dz <= spanZ; dz++) {
+      const bucket = grid.get(orbCellKey(minX + dx, minZ + dz));
       if (bucket === undefined) continue;
       for (let k = 0; k < bucket.length; k++) visit(bucket[k]!);
     }
   }
+}
+
+/** The exact distance for a possible candidate, or Infinity outside its search square. */
+function distanceUnder(a: Vec2, b: Vec2, radius: number): number {
+  const dx = a.x - b.x;
+  const dz = a.z - b.z;
+  return Math.abs(dx) >= radius || Math.abs(dz) >= radius ? Infinity : Math.hypot(dx, dz);
 }
 
 /** Compute desired steering heading for a single bot AI. */
@@ -547,7 +555,7 @@ function chooseBotHeading(params: {
   let threatPoint: Vec2 | null = null;
   let threatDist = 9.5;
   if (playerHead && playerLevel > bot.level) {
-    const d = euclideanDistance(bot.head, playerHead);
+    const d = distanceUnder(bot.head, playerHead, threatDist);
     if (d < threatDist) {
       threatDist = d;
       threatPoint = playerHead;
@@ -555,7 +563,7 @@ function chooseBotHeading(params: {
   }
   for (const other of allBots) {
     if (other.id === bot.id || other.level <= bot.level) continue;
-    const d = euclideanDistance(bot.head, other.head);
+    const d = distanceUnder(bot.head, other.head, threatDist);
     if (d < threatDist) {
       threatDist = d;
       threatPoint = other.head;
@@ -572,7 +580,7 @@ function chooseBotHeading(params: {
   let preyHead: Vec2 | null = null;
   let preyDist = bot.isBoss ? 18 : 12.5;
   if (playerHead && !playerProtected && bot.level > playerLevel) {
-    const d = euclideanDistance(bot.head, playerHead);
+    const d = distanceUnder(bot.head, playerHead, preyDist);
     if (d < preyDist) {
       preyDist = d;
       preyHead = playerHead;
@@ -580,7 +588,7 @@ function chooseBotHeading(params: {
   }
   for (const other of allBots) {
     if (other.id === bot.id || other.isBoss || other.level >= bot.level) continue;
-    const d = euclideanDistance(bot.head, other.head);
+    const d = distanceUnder(bot.head, other.head, preyDist);
     if (d < preyDist) {
       preyDist = d;
       preyHead = other.head;
@@ -596,9 +604,9 @@ function chooseBotHeading(params: {
   // 4. Orb foraging (prefer loot orbs)
   let bestIdx = -1;
   let bestScore = 20;
-  forEachNearbyOrb(orbGrid, bot.head.x, bot.head.z, (i) => {
+  forEachNearbyOrb(orbGrid, bot.head.x, bot.head.z, 20, (i) => {
     const o = orbs[i]!;
-    const d = Math.hypot(o.x - bot.head.x, o.z - bot.head.z);
+    const d = distanceUnder(o, bot.head, 20);
     const weighted = o.isLoot ? d * 0.45 : d;
     // Ties resolve to the lowest orb index, identical to a linear scan in array order.
     if (
@@ -646,6 +654,9 @@ export function stepBots(params: {
   const worldBound = Math.max(2, params.config.worldRadius - 1.2);
   const movedBots: BotSnake[] = [];
   const orbGrid = buildOrbGrid(params.orbs);
+  const diffSpeedScale = params.difficulty
+    ? difficultyTuningFor(params.difficulty).botSpeedScale
+    : 1;
 
   // 1. Move each bot
   for (const bot of params.bots) {
@@ -681,9 +692,6 @@ export function stepBots(params: {
     const deltaAngle = clamp(angleDiff(bot.heading, steered.heading), -turnRate, turnRate);
     const nextHeading = normalizeAngle(bot.heading + deltaAngle);
 
-    const diffSpeedScale = params.difficulty
-      ? difficultyTuningFor(params.difficulty).botSpeedScale
-      : 1;
     const baseBotSpeed =
       params.config.baseSpeed * (bot.isBoss ? 0.92 : 0.88) * BOT_SPEED_SCALE * diffSpeedScale;
     const speed = isDeepFrozen
@@ -717,10 +725,10 @@ export function stepBots(params: {
 
   // 2. Bots consume nearby orbs
   const eatenOrbIds = new Set<number>();
-  const botsAfterOrbs = movedBots.map((bot) => {
+  const workingBots = movedBots.map((bot) => {
     const eatRadius = bot.isBoss ? 1.55 : 1.25;
     let levelGain = 0;
-    forEachNearbyOrb(orbGrid, bot.head.x, bot.head.z, (i) => {
+    forEachNearbyOrb(orbGrid, bot.head.x, bot.head.z, eatRadius, (i) => {
       const o = params.orbs[i]!;
       if (eatenOrbIds.has(o.id)) return;
       if (Math.hypot(o.x - bot.head.x, o.z - bot.head.z) <= eatRadius) {
@@ -765,13 +773,13 @@ export function stepBots(params: {
     eatenOrbIds.size > 0 ? params.orbs.filter((o) => !eatenOrbIds.has(o.id)) : [...params.orbs];
 
   // 3. Bot-vs-Bot progressive chomping (stronger bot bites up to 2 segments/tick)
-  const workingBots = [...botsAfterOrbs];
   const defeatedIds = new Set<number>();
-  // Broad phase: cached max distance from each bot's head to its spine (NaN = stale).
-  const spineExtent = new Float64Array(workingBots.length).fill(Number.NaN);
-  const extentOf = (idx: number): number => {
-    let e = spineExtent[idx]!;
-    if (Number.isNaN(e)) {
+  // Cache the reach and head sweep until combat changes that bot.
+  const spineReach = new Float64Array(workingBots.length);
+  const headSweep = new Float64Array(workingBots.length);
+  const reachOf = (idx: number): number => {
+    let reach = spineReach[idx]!;
+    if (reach === 0) {
       const bot = workingBots[idx]!;
       let maxSq = 0;
       for (const seg of bot.spine) {
@@ -780,10 +788,11 @@ export function stepBots(params: {
         const dSq = dx * dx + dz * dz;
         if (dSq > maxSq) maxSq = dSq;
       }
-      e = Math.sqrt(maxSq);
-      spineExtent[idx] = e;
+      reach = Math.sqrt(maxSq) + botCollisionRadius(bot.level, bot.isBoss);
+      spineReach[idx] = reach;
+      headSweep[idx] = euclideanDistance(bot.head, bot.prevHead);
     }
-    return e;
+    return reach;
   };
 
   for (let i = 0; i < workingBots.length; i++) {
@@ -803,18 +812,14 @@ export function stepBots(params: {
       const weaker = workingBots[weakerIdx]!;
       if (weaker.isBoss || weaker.spine.length === 0) continue;
 
-      const hitRadius = botCollisionRadius(weaker.level, weaker.isBoss);
       // Exact conservative reject: neither a spine hit nor a head-vs-chain hit can happen.
-      const headDist = Math.hypot(weaker.head.x - stronger.head.x, weaker.head.z - stronger.head.z);
-      const sweep = Math.hypot(
-        stronger.head.x - stronger.prevHead.x,
-        stronger.head.z - stronger.prevHead.z,
-      );
-      const reach = Math.max(
-        extentOf(weakerIdx) + hitRadius + sweep,
-        extentOf(strongerIdx) + botCollisionRadius(stronger.level, stronger.isBoss),
-      );
-      if (headDist > reach + 1e-6) continue;
+      const strongerReach = reachOf(strongerIdx);
+      const reach = Math.max(reachOf(weakerIdx) + headSweep[strongerIdx]!, strongerReach) + 1e-6;
+      const dx = weaker.head.x - stronger.head.x;
+      const dz = weaker.head.z - stronger.head.z;
+      if (Math.abs(dx) > reach || Math.abs(dz) > reach || Math.hypot(dx, dz) > reach) continue;
+
+      const hitRadius = botCollisionRadius(weaker.level, weaker.isBoss);
       const candidates: { idx: number; dist: number }[] = [];
       for (let idx = 0; idx < weaker.spine.length; idx++) {
         const seg = weaker.spine[idx]!;
@@ -845,7 +850,7 @@ export function stepBots(params: {
           level: nextStrongerLevel,
           maxLevel: Math.max(stronger.maxLevel ?? stronger.level, nextStrongerLevel),
         };
-        spineExtent[strongerIdx] = Number.NaN;
+        spineReach[strongerIdx] = 0;
         const scattered = scatterLootOrbs({
           orbs: nextOrbs,
           spine: weaker.spine,
@@ -859,7 +864,7 @@ export function stepBots(params: {
       } else {
         const chomped = applyPartialBotChomp(weaker, eatenIndices, 10);
         workingBots[weakerIdx] = chomped.bot;
-        spineExtent[weakerIdx] = Number.NaN;
+        spineReach[weakerIdx] = 0;
         const scattered = scatterLootOrbs({
           orbs: nextOrbs,
           spine: chomped.eatenCells,

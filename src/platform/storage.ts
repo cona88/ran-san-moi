@@ -1,3 +1,4 @@
+import { AGE_PROFILE_NAMES } from '../core/config';
 import type { Difficulty, GameMode, VisualTheme, AgeProfile } from '../core/types';
 
 /** Player-tunable options persisted between offline macOS sessions. */
@@ -79,10 +80,12 @@ export function saveBest(best: number): void {
   safeSet(BEST_KEY, String(sanitized));
 }
 
-function sanitizePlayerName(raw: unknown): string {
-  if (typeof raw !== 'string') return DEFAULT_PLAYER_NAME;
+export function normalizePlayerName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
   const trimmed = raw.trim().slice(0, NICKNAME_MAX);
-  return trimmed.length > 0 ? trimmed : DEFAULT_PLAYER_NAME;
+  if (trimmed === 'Bé 6T') return AGE_PROFILE_NAMES.age6;
+  if (trimmed === 'Bé 9T') return AGE_PROFILE_NAMES.age9;
+  return trimmed || null;
 }
 
 /**
@@ -105,7 +108,7 @@ export function loadSettings(): Settings {
     const music = typeof parsed['music'] === 'boolean' ? parsed['music'] : DEFAULT_SETTINGS.music;
     const vibration =
       typeof parsed['vibration'] === 'boolean' ? parsed['vibration'] : DEFAULT_SETTINGS.vibration;
-    const playerName = sanitizePlayerName(parsed['playerName']);
+    const playerName = normalizePlayerName(parsed['playerName']) ?? DEFAULT_PLAYER_NAME;
     const ageProfile = isOneOf(parsed['ageProfile'], AGE_PROFILES)
       ? parsed['ageProfile']
       : DEFAULT_SETTINGS.ageProfile;
@@ -127,7 +130,7 @@ export function saveSettings(settings: Settings): void {
     music: typeof settings.music === 'boolean' ? settings.music : DEFAULT_SETTINGS.music,
     vibration:
       typeof settings.vibration === 'boolean' ? settings.vibration : DEFAULT_SETTINGS.vibration,
-    playerName: sanitizePlayerName(settings.playerName),
+    playerName: normalizePlayerName(settings.playerName) ?? DEFAULT_PLAYER_NAME,
     ageProfile: isOneOf(settings.ageProfile, AGE_PROFILES)
       ? settings.ageProfile
       : DEFAULT_SETTINGS.ageProfile,
@@ -155,14 +158,11 @@ export function loadPlayerId(): string {
 }
 
 export function loadNickname(): string | null {
-  const raw = safeGet(NICKNAME_KEY);
-  if (raw === null) return null;
-  const trimmed = raw.trim().slice(0, NICKNAME_MAX);
-  return trimmed.length > 0 ? trimmed : null;
+  return normalizePlayerName(safeGet(NICKNAME_KEY));
 }
 
 export function saveNickname(nickname: string): void {
-  safeSet(NICKNAME_KEY, sanitizePlayerName(nickname));
+  safeSet(NICKNAME_KEY, normalizePlayerName(nickname) ?? DEFAULT_PLAYER_NAME);
 }
 
 /** The player's local nickname, defaulting to `'Bé Tiên'` if none is set yet. */

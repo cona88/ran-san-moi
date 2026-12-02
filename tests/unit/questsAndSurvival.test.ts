@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COCOON_DURATION_TICKS,
   DEFAULT_CONFIG,
   createHazard,
   createInitialState,
@@ -13,6 +14,8 @@ import {
   type GameState,
   type Hazard,
 } from '../../src/core';
+import { maybeSpawnHazard } from '../../src/core/hazards';
+import { maybeSpawnQuest } from '../../src/core/quests';
 
 function startPlaying(opts?: Parameters<typeof createInitialState>[0]): GameState {
   return reduce(createInitialState(opts), { type: 'start' });
@@ -580,24 +583,47 @@ describe('set_age_profile action', () => {
   });
 });
 
-describe('Age-aware quest spawn distribution', () => {
+describe('Adventure hazard spawning', () => {
+  it('selects each hazard kind on a successful spawn roll', () => {
+    const state = startPlaying({ seed: 1 });
+    const cases = [
+      [353, 'slime'],
+      [281, 'crystal'],
+      [7, 'meteor'],
+      [35, 'element_gate'],
+    ] as const;
+
+    for (const [seed, kind] of cases) {
+      const { hazards } = maybeSpawnHazard({
+        ...state,
+        margin: state.arenaMargin,
+        hazards: [],
+        rng: createRng(seed),
+      });
+      expect(hazards.map((hazard) => hazard.kind)).toEqual([kind]);
+    }
+  });
+});
+
+describe('Age-aware quest spawning', () => {
   it('age6 spawns mostly letter_match, never math', () => {
     const counts: Record<string, number> = {};
+    const s = startPlaying({ seed: 1, ageProfile: 'age6' });
     for (let seed = 1; seed <= 100; seed++) {
-      const s = startPlaying({ seed, ageProfile: 'age6' });
       const spawned = spawnQuest(s, createRng(seed));
       if (spawned.quest) {
         counts[spawned.quest.kind] = (counts[spawned.quest.kind] ?? 0) + 1;
       }
     }
     expect(counts['math'] ?? 0).toBe(0);
-    expect(counts['letter_match'] ?? 0).toBeGreaterThan(0);
+    expect(counts['word_spell'] ?? 0).toBeGreaterThan(0);
+    expect(counts['letter_match'] ?? 0).toBeGreaterThan(counts['word_spell'] ?? 0);
   });
 
   it('age9 spawns word_spell, letter_match, math, element_match in expected distribution', () => {
     const counts: Record<string, number> = {};
+    const s = startPlaying({ seed: 1, ageProfile: 'age9' });
     for (let seed = 1; seed <= 200; seed++) {
-      const s = startPlaying({ seed, ageProfile: 'age9' });
       const spawned = spawnQuest(s, createRng(seed));
       if (spawned.quest) {
         counts[spawned.quest.kind] = (counts[spawned.quest.kind] ?? 0) + 1;
@@ -609,32 +635,30 @@ describe('Age-aware quest spawn distribution', () => {
     expect(counts['element_match'] ?? 0).toBeGreaterThan(0);
   });
 
-  it('age6 spawn chance is 0.045 (higher than default 0.025)', () => {
-    // We test indirectly: age6 should spawn quests more often
-    let spawnCount6 = 0;
-    for (let seed = 1; seed <= 100; seed++) {
-      let s = startPlaying({ seed, ageProfile: 'age6' });
-      s = { ...s, quest: null };
-      const after = reduce(s, { type: 'tick' });
-      if (after.quest !== null) spawnCount6++;
+  it('spawns only below the age-specific chance', () => {
+    const state = { ...startPlaying({ seed: 1 }), quest: null, events: [] };
+    const cases = [
+      [79, true, true], // Roll just below 0.032
+      [1109, true, false], // Roll just above 0.032
+      [1473, true, false], // Roll just below 0.045
+      [172, false, false], // Roll just above 0.045
+    ] as const;
+
+    for (const [seed, spawnsForAge6, spawnsForAge9] of cases) {
+      const rng = createRng(seed);
+      const age6 = maybeSpawnQuest({ ...state, ageProfile: 'age6' }, rng);
+      const age9 = maybeSpawnQuest({ ...state, ageProfile: 'age9' }, rng);
+      expect(age6.quest !== null, `age6 seed ${seed}`).toBe(spawnsForAge6);
+      expect(age9.quest !== null, `age9 seed ${seed}`).toBe(spawnsForAge9);
+      expect(age6.events.some((event) => event.kind === 'quest_spawn')).toBe(spawnsForAge6);
+      expect(age9.events.some((event) => event.kind === 'quest_spawn')).toBe(spawnsForAge9);
     }
-    // With 4.5% chance, expect at least 1 spawn in 100 ticks
-    expect(spawnCount6).toBeGreaterThanOrEqual(0);
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fairy quest reward tests
-// ---------------------------------------------------------------------------
-import { COCOON_DURATION_TICKS } from '../../src/core';
-
-function startPlayingForFairy(opts?: Parameters<typeof createInitialState>[0]): GameState {
-  return reduce(createInitialState(opts), { type: 'start' });
-}
-
-describe('Fairy quest rewards (fairy_butterfly, fairy_flower_garden, fairy_thunder_storm)', () => {
+describe('Fairy quest rewards', () => {
   it('fairy_butterfly reward triggers cocoon metamorphosis', () => {
-    let s = startPlayingForFairy({ seed: 88, ageProfile: 'age6' });
+    let s = startPlaying({ seed: 88, ageProfile: 'age6' });
     const quest = spawnQuest(s, createRng(88), 'letter_match').quest!;
     const rightOrb = quest.orbs.find((o) => o.isCorrect)!;
     const arranged: BrainQuest = {
@@ -645,7 +669,7 @@ describe('Fairy quest rewards (fairy_butterfly, fairy_flower_garden, fairy_thund
         o.id === rightOrb.id ? { ...o, cell: { x: 0.42, z: 0 } } : { ...o, cell: { x: 30, z: 30 } },
       ),
     };
-    s = { ...s, quest: arranged, bots: [], orbs: [] };
+    s = { ...s, quest: arranged, bots: [], orbs: [], butterflyCharge: 20 };
     const levelBefore = s.level;
 
     s = reduce(s, { type: 'tick' });
@@ -654,12 +678,13 @@ describe('Fairy quest rewards (fairy_butterfly, fairy_flower_garden, fairy_thund
     expect(s.level).toBe(levelBefore + 10);
     expect(s.butterflyStage).toBe('cocoon');
     expect(s.butterflyTicks).toBe(COCOON_DURATION_TICKS - 1); // -1 because stepFairyMagic runs in same tick
+    expect(s.butterflyCharge).toBe(100);
     expect(s.events.some((e) => e.kind === 'quest_complete')).toBe(true);
     expect(s.events.some((e) => e.kind === 'cocoon_start')).toBe(true);
   });
 
   it('fairy_flower_garden reward spawns 6 flowers in a ring', () => {
-    let s = startPlayingForFairy({ seed: 88, ageProfile: 'age6' });
+    let s = startPlaying({ seed: 88, ageProfile: 'age6' });
     const quest = spawnQuest(s, createRng(88), 'letter_match').quest!;
     const rightOrb = quest.orbs.find((o) => o.isCorrect)!;
     const arranged: BrainQuest = {
@@ -679,7 +704,7 @@ describe('Fairy quest rewards (fairy_butterfly, fairy_flower_garden, fairy_thund
   });
 
   it('fairy_thunder_storm reward spawns 5 bolts without setting cooldown', () => {
-    let s = startPlayingForFairy({ seed: 88, ageProfile: 'age6' });
+    let s = startPlaying({ seed: 88, ageProfile: 'age6' });
     const quest = spawnQuest(s, createRng(88), 'letter_match').quest!;
     const rightOrb = quest.orbs.find((o) => o.isCorrect)!;
     const arranged: BrainQuest = {
@@ -699,86 +724,45 @@ describe('Fairy quest rewards (fairy_butterfly, fairy_flower_garden, fairy_thund
     expect(s.events.some((e) => e.kind === 'sky_thunder')).toBe(true);
   });
 
-  it('LETTER_MAGIC_BANK B now maps to fairy_butterfly', () => {
-    // Spawn many letter_match quests and check that 'B' letter uses fairy_butterfly
-    for (let seed = 1; seed <= 100; seed++) {
-      const s = startPlayingForFairy({ seed, ageProfile: 'age6' });
-      const spawned = spawnQuest(s, createRng(seed), 'letter_match');
-      if (spawned.quest?.targetWord === 'B') {
-        expect(spawned.quest.rewardEffect).toBe('fairy_butterfly');
-        break;
-      }
-    }
-  });
+  it('maps the expected letters and words to their magic rewards', () => {
+    const age6 = startPlaying({ seed: 1, ageProfile: 'age6' });
+    const age9 = startPlaying({ seed: 1, ageProfile: 'age9' });
+    const cases = [
+      {
+        state: age6,
+        kind: 'letter_match',
+        expected: {
+          B: 'fairy_butterfly',
+          H: 'fairy_flower_garden',
+          S: 'fairy_thunder_storm',
+          Đ: 'form_phoenix',
+          L: 'aoe_fire_nova',
+          N: 'aoe_water_tsunami',
+          P: 'aoe_arcane_nova',
+        },
+      },
+      { state: age6, kind: 'word_spell', expected: { HOA: 'fairy_flower_garden' } },
+      {
+        state: age9,
+        kind: 'word_spell',
+        expected: {
+          LỬA: 'aoe_fire_nova',
+          NƯỚC: 'aoe_water_tsunami',
+          PHÉP: 'aoe_arcane_nova',
+        },
+      },
+    ] as const;
 
-  it('LETTER_MAGIC_BANK H now maps to fairy_flower_garden', () => {
-    for (let seed = 1; seed <= 100; seed++) {
-      const s = startPlayingForFairy({ seed, ageProfile: 'age6' });
-      const spawned = spawnQuest(s, createRng(seed), 'letter_match');
-      if (spawned.quest?.targetWord === 'H') {
-        expect(spawned.quest.rewardEffect).toBe('fairy_flower_garden');
-        break;
+    for (const { state, kind, expected } of cases) {
+      const found = new Map<string, BrainQuest['rewardEffect']>();
+      for (let seed = 1; seed <= 250; seed++) {
+        const quest = spawnQuest(state, createRng(seed), kind).quest;
+        if (quest?.targetWord && Object.hasOwn(expected, quest.targetWord)) {
+          found.set(quest.targetWord, quest.rewardEffect);
+        }
       }
+      expect(Object.fromEntries(found)).toEqual(expected);
     }
-  });
-
-  it('LETTER_MAGIC_BANK S now maps to fairy_thunder_storm', () => {
-    for (let seed = 1; seed <= 100; seed++) {
-      const s = startPlayingForFairy({ seed, ageProfile: 'age6' });
-      const spawned = spawnQuest(s, createRng(seed), 'letter_match');
-      if (spawned.quest?.targetWord === 'S') {
-        expect(spawned.quest.rewardEffect).toBe('fairy_thunder_storm');
-        break;
-      }
-    }
-  });
-
-  it('LETTER_MAGIC_BANK Đ maps to form_phoenix', () => {
-    for (let seed = 1; seed <= 150; seed++) {
-      const s = startPlayingForFairy({ seed, ageProfile: 'age6' });
-      const spawned = spawnQuest(s, createRng(seed), 'letter_match');
-      if (spawned.quest?.targetWord === 'Đ') {
-        expect(spawned.quest.rewardEffect).toBe('form_phoenix');
-        break;
-      }
-    }
-  });
-
-  it('SIMPLE_WORD_BANK HOA now maps to fairy_flower_garden', () => {
-    for (let seed = 1; seed <= 100; seed++) {
-      const s = startPlayingForFairy({ seed, ageProfile: 'age6' });
-      const spawned = spawnQuest(s, createRng(seed), 'word_spell');
-      if (spawned.quest?.targetWord === 'HOA') {
-        expect(spawned.quest.rewardEffect).toBe('fairy_flower_garden');
-        break;
-      }
-    }
-  });
-
-  it('maps L/N/P letters and LỬA/NƯỚC/PHÉP words to AoE elemental rewards', () => {
-    const foundLetters = new Map<string, string | undefined>();
-    for (let seed = 1; seed <= 250; seed++) {
-      const s = startPlayingForFairy({ seed, ageProfile: 'age6' });
-      const q = spawnQuest(s, createRng(seed), 'letter_match').quest;
-      if (q?.targetWord && ['L', 'N', 'P'].includes(q.targetWord)) {
-        foundLetters.set(q.targetWord, q.rewardEffect);
-      }
-    }
-    expect(foundLetters.get('L')).toBe('aoe_fire_nova');
-    expect(foundLetters.get('N')).toBe('aoe_water_tsunami');
-    expect(foundLetters.get('P')).toBe('aoe_arcane_nova');
-
-    const foundWords = new Map<string, string | undefined>();
-    for (let seed = 1; seed <= 250; seed++) {
-      const s = startPlayingForFairy({ seed, ageProfile: 'age9' });
-      const q = spawnQuest(s, createRng(seed), 'word_spell').quest;
-      if (q?.targetWord && ['LỬA', 'NƯỚC', 'PHÉP'].includes(q.targetWord)) {
-        foundWords.set(q.targetWord, q.rewardEffect);
-      }
-    }
-    expect(foundWords.get('LỬA')).toBe('aoe_fire_nova');
-    expect(foundWords.get('NƯỚC')).toBe('aoe_water_tsunami');
-    expect(foundWords.get('PHÉP')).toBe('aoe_arcane_nova');
   });
 
   it('completes quests with aoe_fire_nova, aoe_water_tsunami, and aoe_arcane_nova rewards', () => {
@@ -801,7 +785,7 @@ describe('Fairy quest rewards (fairy_butterfly, fairy_flower_garden, fairy_thund
     ];
 
     for (const c of cases) {
-      let s = startPlayingForFairy({ seed: 88, ageProfile: 'age6' });
+      let s = startPlaying({ seed: 88, ageProfile: 'age6' });
       const quest = spawnQuest(s, createRng(88), 'letter_match').quest!;
       const rightOrb = quest.orbs.find((o) => o.isCorrect)!;
       const arranged: BrainQuest = {

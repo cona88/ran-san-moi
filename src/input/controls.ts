@@ -10,8 +10,10 @@ export interface ControlHandlers {
   primary(): void;
   /** Toggle pause (P / Esc / Options). */
   togglePause(): void;
-  /** Fire magic projectile for the active snake form. */
-  shoot(): void;
+  /** Open or close the exploration map (KeyI). */
+  toggleAtlas?(): void;
+  /** Fire for the active form. Returns whether continuous spray can run. */
+  shoot(): boolean;
   /** Cycle to the next magical snake form. */
   morphNext(): void;
   /** Cycle to the previous magical snake form. */
@@ -36,6 +38,10 @@ export interface ControlHandlers {
   toggleCastleInterior?(): void;
   /** Consume the input inside a palace and interact with nearby furniture or the current activity. */
   castleInteract?(): boolean;
+  /** Start a nearby outdoor activity or use its action during play. */
+  outdoorInteract?(): boolean;
+  /** Leave the current outdoor activity. */
+  outdoorCancel?(): void;
   /** Smooth 3D camera look offset (-1..1 on X/Y from Right Stick). */
   cameraLook(nx: number, ny: number): void;
 }

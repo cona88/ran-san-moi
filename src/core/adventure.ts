@@ -1,12 +1,11 @@
 /**
  * "Cuộc Phiêu Lưu Vương Quốc Đồ Sộ" — Colossal Open-World Adventure.
  *
- * Pure, deterministic, zero-RNG region partitioning, 14 colossal landmarks
- * (6 fantasy landmarks + 8 iconic real-world wonders with kid-friendly Vietnamese
- * educational metadata), landmark revisit tracking, 4-chapter wonder progression,
- * and nearest-undiscovered-wonder compass lookup.
+ * Deterministic regions and landmarks, landmark revisit tracking, 4-chapter
+ * wonder progression, and nearest-undiscovered-wonder compass lookup.
  */
 import { computeLeaderboard } from './bots';
+import { DEFAULT_CONFIG } from './config';
 import { appendEvents, applyXpAndScore, type EventDraft } from './quests';
 import type {
   AdventureRegion,
@@ -27,6 +26,9 @@ export const CHAPTER_XP_REWARD = 15;
 export const FAIRY_REALM_CENTER: Vec2 = { x: 205, z: 205 };
 export const FAIRY_REALM_RADIUS = 70;
 export const FAIRY_PALACE_SHELTER_ID = 'shelter-fairy-palace';
+
+const NOEL_VILLAGE_CENTER: Vec2 = { x: 34, z: -221 };
+const NOEL_VILLAGE_RADIUS = 47;
 
 export const ADVENTURE_REGIONS: Readonly<Record<AdventureRegionId, AdventureRegion>> = {
   royal_citadel: {
@@ -76,6 +78,12 @@ export const ADVENTURE_REGIONS: Readonly<Record<AdventureRegionId, AdventureRegi
     nameVi: '⭐ Đỉnh Tinh Tú Ánh Sao',
     icon: '⭐',
     colorHex: 0xb388ff,
+  },
+  noel_village: {
+    id: 'noel_village',
+    nameVi: '🎄 Vùng Đất Noel',
+    icon: '🎄',
+    colorHex: 0x38c993,
   },
 };
 
@@ -152,13 +160,20 @@ export const REGION_CLIMATES: Readonly<Record<AdventureRegionId, RegionClimate>>
     temperatureC: -2,
     accentHex: 0xb78cff,
   },
+  noel_village: {
+    id: 'winter_noel',
+    regionId: 'noel_village',
+    nameVi: 'Mùa Đông Noel',
+    weatherVi: 'Tuyết rơi • Đèn Giáng sinh ấm áp',
+    icon: '❄️',
+    temperatureC: -4,
+    accentHex: 0xffc48a,
+  },
 };
 
 /**
- * 14 Colossal Wonders distributed across the 560x560 kingdom (`dist >= 80` from `(0,0)`,
- * `>= 40u` away from every sanctuary in `DEFAULT_SHELTERS`, and `>= 40u` pairwise):
- * - Indices `0..5`: 6 fantasy landmarks (`isRealWonder: false`)
- * - Indices `6..13`: 8 iconic Real-World Wonders (`isRealWonder: true`) with Vietnamese educational trivia
+ * Wonders are distributed across the 560×560 kingdom, at least 80 units from
+ * spawn and 40 units from every shelter and other wonder.
  */
 export const DEFAULT_LANDMARKS: readonly WorldLandmark[] = [
   {
@@ -412,6 +427,70 @@ export const DEFAULT_LANDMARKS: readonly WorldLandmark[] = [
     voiceAge9Vi:
       'Vịnh Hạ Long của Việt Nam được UNESCO công nhận là Di sản Thiên nhiên Thế giới! Vịnh sở hữu khoảng một nghìn sáu trăm hòn đảo đá vôi kỳ vĩ nhô lên từ làn nước xanh ngọc, nổi bật với hang động lung linh và biểu tượng Hòn Trống Mái.',
   },
+  {
+    id: 'landmark-aurora-palace',
+    kind: 'aurora_palace',
+    nameVi: '✨ Cung Điện Cực Quang',
+    icon: '✨',
+    x: 70,
+    z: 128,
+    radius: 25,
+    colorHex: 0x79ffe4,
+    isRealWonder: false,
+    factShortVi: 'Những dải cực quang xanh tím uốn lượn trên các ngọn tháp băng.',
+    voiceAge6Vi: 'Bé nhìn lên các tháp băng kìa! Trên cao có những dải sáng xanh tím đang múa.',
+    voiceAge9Vi:
+      'Chào mừng bé đến Cung Điện Cực Quang. Các tháp băng phản chiếu những dải sáng uốn lượn phía trên. Hãy thử đi theo Đường Sao để ngắm cung điện từ nhiều phía nhé!',
+  },
+  {
+    id: 'landmark-skywater-isles',
+    kind: 'skywater_isles',
+    nameVi: '💧 Đảo Thác Ngược',
+    icon: '💧',
+    x: -92,
+    z: 126,
+    radius: 25,
+    colorHex: 0x47e0ff,
+    isRealWonder: false,
+    factShortVi: 'Nước từ hồ dưới chân đảo chảy ngược lên những vách đá lơ lửng trên trời.',
+    voiceAge6Vi:
+      'Kìa bé! Nước đang chảy từ hồ lên những hòn đảo bay. Bé có thấy các giọt sáng đang bay lên không?',
+    voiceAge9Vi:
+      'Đảo Thác Ngược có ba mỏm đá trôi trên cao. Các luồng nước từ mặt hồ bên dưới xoắn mình lên đảo, cuốn theo những giọt sáng như sao.',
+  },
+  {
+    id: 'landmark-moonlit-mushrooms',
+    kind: 'moonlit_mushrooms',
+    nameVi: '🍄 Vườn Nấm Ánh Trăng',
+    icon: '🍄',
+    x: -45,
+    z: -126,
+    radius: 25,
+    colorHex: 0xca94ff,
+    isRealWonder: false,
+    factShortVi:
+      'Những tán nấm khổng lồ tỏa ánh tím hồng, bên dưới là một lối mòn phủ bào tử lấp lánh.',
+    voiceAge6Vi:
+      'Bé đã đến Vườn Nấm Ánh Trăng! Nhìn những chấm nhỏ bay dưới tán nấm kìa, trông cứ như đom đóm.',
+    voiceAge9Vi:
+      'Đây là Vườn Nấm Ánh Trăng. Hãy nhìn các phiến sáng xòe ra dưới mũ nấm và những bào tử bé li ti bay dọc lối mòn.',
+  },
+  {
+    id: 'landmark-noel-village',
+    kind: 'noel_village',
+    ...NOEL_VILLAGE_CENTER,
+    nameVi: ADVENTURE_REGIONS.noel_village.nameVi,
+    icon: ADVENTURE_REGIONS.noel_village.icon,
+    colorHex: ADVENTURE_REGIONS.noel_village.colorHex,
+    radius: 24,
+    isRealWonder: false,
+    factShortVi:
+      'Cây thông sáng đèn giữa làng tuyết. Hãy tìm Kẹo Gậy, Chuông Vàng, Hộp Quà và Ngôi Sao Noel.',
+    voiceAge6Vi:
+      'Chào bé đến Vùng Đất Noel! Bé thử tìm kẹo gậy, chuông vàng, hộp quà và ngôi sao quanh cây thông nhé!',
+    voiceAge9Vi:
+      'Tuyết rơi trên mái nhà, còn những dây đèn dẫn lối vào Vùng Đất Noel. Hãy khám phá quanh cây thông và thu thập bốn món đồ Giáng sinh nhé!',
+  },
 ];
 
 interface ChapterThreshold {
@@ -437,14 +516,15 @@ const SHELTER_KIND_ICONS: Readonly<Record<ShelterKind, string>> = {
   candy: '🍭',
   blossom: '🌸',
   starlight: '⭐',
+  princess: '👑',
 };
 
-/** Create a fresh copy of the 14 colossal landmarks, scaled proportionally with `worldRadius`. */
+/** Create a fresh copy of the colossal landmarks, scaled proportionally with `worldRadius`. */
 export function createInitialLandmarks(worldRadius?: number): WorldLandmark[] {
-  if (!worldRadius || Math.abs(worldRadius - 280) < 1) {
+  if (!worldRadius || Math.abs(worldRadius - DEFAULT_CONFIG.worldRadius) < 1) {
     return DEFAULT_LANDMARKS.map((lm) => ({ ...lm }));
   }
-  const scale = worldRadius / 280;
+  const scale = worldRadius / DEFAULT_CONFIG.worldRadius;
   return DEFAULT_LANDMARKS.map((lm) => ({
     ...lm,
     x: Math.round(lm.x * scale),
@@ -484,9 +564,15 @@ export function getLandmarkNarrationVi(landmark: WorldLandmark, ageProfile: AgeP
   );
 }
 
-/** Deterministically map any world coordinate `(x, z)` to one of the 8 kingdom regions. */
-export function getRegionAt(pos: Vec2): AdventureRegion {
+/** Map a world coordinate to a kingdom region. */
+export function getRegionAt(pos: Vec2, worldRadius = DEFAULT_CONFIG.worldRadius): AdventureRegion {
   const { x, z } = pos;
+  const scale = worldRadius / DEFAULT_CONFIG.worldRadius;
+  const noelDx = x - NOEL_VILLAGE_CENTER.x * scale;
+  const noelDz = z - NOEL_VILLAGE_CENTER.z * scale;
+  if (noelDx * noelDx + noelDz * noelDz < (NOEL_VILLAGE_RADIUS * scale) ** 2) {
+    return ADVENTURE_REGIONS.noel_village;
+  }
   if (Math.hypot(x, z) < 62) {
     return ADVENTURE_REGIONS.royal_citadel;
   }
@@ -517,8 +603,8 @@ export function getClimateForRegion(regionId: AdventureRegionId): RegionClimate 
 }
 
 /** Deterministically map any world coordinate `(x, z)` to its local regional climate. */
-export function getClimateAt(pos: Vec2): RegionClimate {
-  return REGION_CLIMATES[getRegionAt(pos).id];
+export function getClimateAt(pos: Vec2, worldRadius?: number): RegionClimate {
+  return REGION_CLIMATES[getRegionAt(pos, worldRadius).id];
 }
 
 export interface NearestWonderTarget {
@@ -616,7 +702,7 @@ export function stepAdventure(state: GameState): GameState {
   const prevRegionId = state.currentRegionId ?? 'royal_citadel';
   const prevChapter = state.adventureChapter ?? 0;
 
-  const region = getRegionAt(head);
+  const region = getRegionAt(head, state.config.worldRadius);
   const nextRegionId = region.id;
   const isNewRegion = !prevVisitedRegions.includes(nextRegionId);
 

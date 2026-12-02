@@ -5,8 +5,10 @@ import {
   castleActivityApproachT,
   castleActivityPerformTicks,
   createInitialState,
+  DEFAULT_SHELTERS,
   detectInteriorZone,
   FAIRY_TOUR_STOPS,
+  getCastleTreasure,
   INTERIOR_BOUNDS,
   INTERIOR_SPOTS,
   reduce,
@@ -108,13 +110,6 @@ describe('Interactive Castle Furniture & Birthday Activities', () => {
     expect(cancelled.castleInterior?.activity).toBeNull();
     expect(cancelled.castleInterior?.nearZone).toBeNull();
     expect(reduce(cancelled, { type: 'castle_interact' })).toBe(cancelled);
-  });
-
-  it('returns the exact same state when interacting with no nearZone and no explicit activity', () => {
-    const s0 = reduce(startPlaying(), { type: 'enter_castle', shelterId: 'shelter-castle-center' });
-    expect(s0.castleInterior?.nearZone).toBeNull();
-    const s1 = reduce(s0, { type: 'castle_interact' });
-    expect(s1).toBe(s0);
   });
 
   it('follows Tiên Ánh Mai through every stop and tries on the fairy gown at the wardrobe', () => {
@@ -315,6 +310,49 @@ describe('Interactive Castle Furniture & Birthday Activities', () => {
     expect(s.score).toBe(scoreBefore + CASTLE_ACTIVITIES.open_chest.points);
     expect(s.castleInterior?.doneActivities).toContain('open_chest');
     expect(s.rng).toEqual(initialRng);
+  });
+
+  it('gives all 13 palaces distinct treasures and adds each one only once per run', () => {
+    const treasures = DEFAULT_SHELTERS.map(({ id, kind }) => getCastleTreasure(id, kind));
+    expect(treasures).toHaveLength(13);
+    expect(new Set(treasures.map((treasure) => treasure.nameVi)).size).toBe(13);
+    expect(new Set(treasures.map((treasure) => treasure.model)).size).toBe(13);
+
+    let state = startPlaying();
+    const points = CASTLE_ACTIVITIES.open_chest.points;
+    function openChest(shelterId: string, nameVi: string, expectedPoints: number): void {
+      state = reduce(state, { type: 'enter_castle', shelterId });
+      const before = state.score;
+      state = reduce(state, { type: 'castle_interact', activity: 'open_chest' });
+      expect(state.events[0]?.messageVi).toContain(nameVi);
+      const completions = [];
+      while (state.castleInterior?.activity) {
+        state = reduce(state, { type: 'tick' });
+        completions.push(
+          ...state.events.filter((event) => event.kind === 'castle_activity_complete'),
+        );
+      }
+      expect(completions).toEqual([
+        expect.objectContaining({
+          shelterId,
+          activity: 'open_chest',
+          messageVi: expect.stringContaining(nameVi),
+        }),
+      ]);
+      expect(completions[0]?.points ?? 0).toBe(expectedPoints);
+      expect(state.score).toBe(before + expectedPoints);
+    }
+
+    for (const shelter of DEFAULT_SHELTERS) {
+      openChest(shelter.id, getCastleTreasure(shelter.id, shelter.kind).nameVi, points);
+    }
+    const collected = DEFAULT_SHELTERS.map(({ id }) => id);
+    expect(state.wardrobe.collectedTreasureShelterIds).toEqual(collected);
+
+    openChest('shelter-mushroom-north', 'Đèn Nấm Đom Đóm', 0);
+    openChest('shelter-mushroom-north', 'Đèn Nấm Đom Đóm', 0);
+    expect(state.wardrobe.collectedTreasureShelterIds).toEqual(collected);
+    expect(reduce(state, { type: 'reset' }).wardrobe.collectedTreasureShelterIds).toEqual([]);
   });
 
   it('equips outfit on change_outfit, supports pedestal/exit interact, and clears on exit_castle', () => {

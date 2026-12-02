@@ -212,8 +212,7 @@ function safeSet(key: string, value: string): void {
   }
 }
 
-// Parsed-set cache keyed on the raw stored string: the tracker reads this every game tick,
-// so skip JSON.parse + Set construction while storage is unchanged.
+// Reuse the parsed snapshot while the stored string is unchanged.
 let cachedRaw: string | null = null;
 let cachedSet: ReadonlySet<string> = new Set();
 
@@ -238,9 +237,15 @@ export function loadUnlockedAchievements(): ReadonlySet<string> {
   return cachedSet;
 }
 
-export function unlockAchievements(ids: readonly string[]): void {
-  if (ids.length === 0) return;
+export function unlockAchievements(ids: readonly string[]): readonly string[] {
+  if (ids.length === 0) return [];
   const merged = new Set(loadUnlockedAchievements());
-  for (const id of ids) merged.add(id);
-  safeSet(UNLOCKED_KEY, JSON.stringify([...merged]));
+  const added: string[] = [];
+  for (const id of ids) {
+    if (merged.has(id)) continue;
+    merged.add(id);
+    added.push(id);
+  }
+  if (added.length > 0) safeSet(UNLOCKED_KEY, JSON.stringify([...merged]));
+  return added;
 }

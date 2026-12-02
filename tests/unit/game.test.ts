@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { GameState, WorldOrb } from '../../src/core/types';
-import { DEFAULT_CONFIG, SEGMENT_SPACING, createInitialState, reduce } from '../../src/core';
+import {
+  DEFAULT_CONFIG,
+  SEGMENT_SPACING,
+  createInitialState,
+  createRng,
+  findCurrentShelter,
+  reduce,
+} from '../../src/core';
 
 function start(options?: Parameters<typeof createInitialState>[0]): GameState {
   return reduce(createInitialState(options), { type: 'start' });
@@ -50,18 +57,78 @@ describe('lifecycle & initialization', () => {
     expect(reduce(playing, { type: 'start' })).toBe(playing);
   });
 
-  it('pauses and resumes cleanly', () => {
+  it('pauses, resumes, and can reset while paused', () => {
     const playing = start({ seed: 1 });
     const paused = reduce(playing, { type: 'pause' });
     expect(paused.phase).toBe('paused');
     expect(reduce(paused, { type: 'tick' })).toBe(paused);
     expect(reduce(paused, { type: 'resume' }).phase).toBe('playing');
+    expect(reduce(paused, { type: 'reset' }).phase).toBe('ready');
   });
 
   it('ignores steer and turn unless playing', () => {
     const ready = createInitialState({ seed: 1 });
     expect(reduce(ready, { type: 'steer', angle: 1.2 })).toBe(ready);
     expect(reduce(ready, { type: 'turn', direction: 'up' })).toBe(ready);
+  });
+
+  it('revives inside the safe area of a random castle after a lethal strike and keeps run progress', () => {
+    const playing = start({ seed: 12 });
+    const position = { x: 80, z: 80 };
+    const wardrobe = { ...playing.wardrobe, collectedTreasureShelterIds: ['shelter-mermaid-sw'] };
+    const endangered: GameState = {
+      ...playing,
+      wardrobe,
+      snake: [position],
+      prevSnake: [position],
+      score: 240,
+      level: 9,
+      elapsedTicks: 700,
+      bots: [],
+      monsterEvent: { ...playing.monsterEvent, phase: 'warning', ticksRemaining: 1 },
+    };
+    const knockedOut = reduce(endangered, { type: 'tick' });
+    expect(knockedOut.phase).toBe('gameover');
+    expect(knockedOut.hearts).toBe(0);
+
+    const revived = reduce(knockedOut, { type: 'respawn_at_castle' });
+    const shelter = findCurrentShelter(head(revived), revived.shelters);
+    expect(shelter).not.toBeNull();
+    expect(revived).toMatchObject({
+      phase: 'playing',
+      hearts: revived.maxHearts,
+      inShelter: true,
+      currentShelterId: shelter?.id,
+      score: knockedOut.score,
+      elapsedTicks: knockedOut.elapsedTicks,
+      level: knockedOut.level,
+      quest: knockedOut.quest,
+      castleInterior: null,
+    });
+    expect(revived.wardrobe).toBe(wardrobe);
+    expect(revived.invulnerableTicks).toBeGreaterThan(0);
+    expect(revived.prevSnake).toEqual(revived.snake);
+    expect(revived.events).toEqual([
+      expect.objectContaining({
+        kind: 'castle_respawn',
+        shelterId: shelter?.id,
+        cell: head(revived),
+      }),
+    ]);
+    expect(revived.rng).not.toEqual(knockedOut.rng);
+    expect(reduce(revived, { type: 'respawn_at_castle' })).toBe(revived);
+  });
+
+  it('can roll every castle, including secondary houses of a shared theme', () => {
+    const knockedOut: GameState = { ...start(), phase: 'gameover', hearts: 0 };
+    const action = { type: 'respawn_at_castle' } as const;
+    const rolled = new Set<string | null>();
+    for (let seed = 0; seed < 128; seed++) {
+      rolled.add(reduce({ ...knockedOut, rng: createRng(seed) }, action).currentShelterId);
+    }
+    expect(rolled).toEqual(new Set(knockedOut.shelters.map((shelter) => shelter.id)));
+    const noShelters = { ...knockedOut, shelters: [] };
+    expect(reduce(noShelters, action)).toBe(noShelters);
   });
 
   it('reset returns to ready while preserving best score and playerName', () => {
@@ -74,6 +141,40 @@ describe('lifecycle & initialization', () => {
     expect(reset.level).toBe(5);
     expect(reset.playerName).toBe('Miu');
     expect(reset.hearts).toBe(reset.config.initialHearts);
+  });
+
+  it('keeps shelters, roaming monsters and Star Trails on the same map when switching to a preset', () => {
+    const seed = 1;
+    const compact = start({
+      seed,
+      config: { ...DEFAULT_CONFIG, worldRadius: 140, maxGrid: 280 },
+    });
+    const expected = createInitialState({ seed, mode: 'cozy' });
+    const reset = reduce(compact, { type: 'reset', mode: 'cozy' });
+
+    expect(reset.config.worldRadius).toBe(280);
+    expect(reset.shelters).toEqual(expected.shelters);
+    expect(reset.landmarks).toEqual(expected.landmarks);
+    expect(reset.roamingMonsters).toEqual(expected.roamingMonsters);
+    expect(reset.starTrails).toEqual(expected.starTrails);
+  });
+
+  it('rebuilds the map when leaving a compact survival challenge on the ready screen', () => {
+    const seed = 1;
+    const compact = createInitialState({
+      seed,
+      ageProfile: 'age9',
+      difficulty: 'hard',
+      config: { ...DEFAULT_CONFIG, worldRadius: 140, maxGrid: 280 },
+    });
+    const expected = createInitialState({ seed, ageProfile: 'age6', difficulty: 'hard' });
+    const ready = reduce(compact, { type: 'set_age_profile', ageProfile: 'age6' });
+
+    expect(ready.config).toEqual(expected.config);
+    expect(ready.shelters).toEqual(expected.shelters);
+    expect(ready.landmarks).toEqual(expected.landmarks);
+    expect(ready.roamingMonsters).toEqual(expected.roamingMonsters);
+    expect(ready.starTrails).toEqual(expected.starTrails);
   });
 });
 
@@ -213,6 +314,7 @@ describe('5-minute play session & 5x world completion', () => {
     expect(ended.eatenByBotName).toBeNull();
     expect(ended.score).toBeGreaterThan(1200);
     expect(ended.best).toBe(ended.score);
+    expect(reduce(ended, { type: 'respawn_at_castle' })).toBe(ended);
     const goEvent = ended.events.find((e) => e.kind === 'gameover');
     expect(goEvent?.messageVi).toContain('5 Phút');
   });

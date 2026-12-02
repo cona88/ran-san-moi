@@ -1,4 +1,17 @@
-import type { Difficulty, FormMetadata, GameConfig, GameMode, SnakeForm, SprayKind } from './types';
+import type {
+  AgeProfile,
+  Difficulty,
+  FormMetadata,
+  GameConfig,
+  GameMode,
+  SnakeForm,
+  SprayKind,
+} from './types';
+
+export const AGE_PROFILE_NAMES: Readonly<Record<AgeProfile, string>> = {
+  age6: 'bé Bay',
+  age9: 'Bé Gao',
+};
 
 /** Map each magical snake form to its elemental spray/breath power. */
 export function sprayKindForForm(form: SnakeForm): SprayKind {

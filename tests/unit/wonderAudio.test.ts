@@ -28,6 +28,9 @@ const FANTASY_LANDMARK_KINDS: readonly LandmarkKind[] = [
   'astral_observatory',
   'moon_shrine',
   'dragon_colosseum',
+  'aurora_palace',
+  'skywater_isles',
+  'moonlit_mushrooms',
 ];
 
 interface RecordedUtterance {
@@ -425,7 +428,7 @@ describe('Wonder Audio & Vietnamese Knowledge Voice', () => {
   });
 
   describe('Sfx & SoundEngine — Cultural World Wonder motifs', () => {
-    it('synthesizes cultural musical motifs for all 8 real-world wonders + 6 fantasy landmarks with zero errors', () => {
+    it('synthesizes musical motifs for all real-world wonders and fantasy landmarks', () => {
       const mock = createMockAudioContext();
       const sfx = new Sfx(true);
       sfx.attachOutput(

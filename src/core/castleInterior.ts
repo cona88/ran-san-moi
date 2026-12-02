@@ -1,12 +1,14 @@
 /**
  * "Thế Giới Nội Thất Lâu Đài Xa Hoa" — Interactive Castle Interior World & Royal Wardrobe.
  *
- * Pure, deterministic, zero-RNG palace hall exploration, 8 signature royal luxury sets
+ * Pure, deterministic, zero-RNG palace hall exploration, signature royal luxury sets
  * (outfits, makeup & crowns, signature weapons), pedestal auto-try-on, and exit portal.
  */
 import { computeLeaderboard } from './bots';
+import { getCastleTreasure } from './castleTreasures';
 import { buildStraightSpine, targetPlayerLength } from './movement';
 import { appendEvents, applyXpAndScore, type EventDraft } from './quests';
+import { getShelterEntrance, PRINCESS_PALACE_SHELTER_ID } from './shelter';
 import { angleDiff, angleToDirection, clamp, normalizeAngle } from './systems/arena';
 import type {
   CastleActivityState,
@@ -43,6 +45,7 @@ export const SIGNATURE_PALACE_KINDS: readonly ShelterKind[] = [
   'crystal',
   'starlight',
   'mushroom',
+  'princess',
 ] as const;
 
 export const SIGNATURE_PALACE_SHELTER_IDS: readonly string[] = [
@@ -54,7 +57,29 @@ export const SIGNATURE_PALACE_SHELTER_IDS: readonly string[] = [
   'shelter-crystal-east',
   'shelter-starlight-se',
   'shelter-mushroom-north',
+  PRINCESS_PALACE_SHELTER_ID,
 ] as const;
+
+export interface PrincessPalaceGuest {
+  readonly id: string;
+  readonly nameVi: string;
+  readonly styleKind: ShelterKind;
+  readonly pos: Vec2;
+}
+
+export const PRINCESS_PALACE_GUESTS = [
+  { id: 'ruby', nameVi: 'Công chúa Hồng Ngọc', styleKind: 'princess', pos: { x: -4.1, z: 12.6 } },
+  {
+    id: 'starlight',
+    nameVi: 'Công chúa Ánh Sao',
+    styleKind: 'starlight',
+    pos: { x: 4.1, z: 12.6 },
+  },
+  { id: 'pearl', nameVi: 'Công chúa Ngọc Trai', styleKind: 'mermaid', pos: { x: -6.7, z: 4.5 } },
+  { id: 'blossom', nameVi: 'Công chúa Hoa Đào', styleKind: 'blossom', pos: { x: 6.7, z: 4.5 } },
+  { id: 'frost', nameVi: 'Công chúa Tuyết Lam', styleKind: 'crystal', pos: { x: -6.2, z: -4.4 } },
+  { id: 'emerald', nameVi: 'Công chúa Lục Bảo', styleKind: 'mushroom', pos: { x: 6.2, z: -4.4 } },
+] as const satisfies readonly PrincessPalaceGuest[];
 
 export const INTERIOR_SPOTS = {
   exitGate: { x: 0, z: 21.5 },
@@ -75,6 +100,12 @@ export const INTERIOR_SPOTS = {
 } as const;
 
 export const FAIRY_GUIDE_NAME_VI = 'Tiên Ánh Mai';
+export const MERMAID_HOST_POSITION: Vec2 = { x: -3, z: -5 };
+export const MERMAID_HOST_NAME_VI = 'Nàng Tiên Cá Ngọc Trai';
+export const MERMAID_STORY_VI = [
+  'Chào bé, mình là Ngọc Trai! Vịnh Tiên Cá Ngọc Bích là nhà của mình. Cung điện này được xây từ những vỏ sò khổng lồ.',
+  'Mỗi tối mình thắp đèn vỏ sò để đàn cá con tìm đường về rạn san hô. Ra vịnh, bé thử tìm những chiếc đèn trên lối vào cung điện nhé!',
+] as const;
 export const FAIRY_TOUR_WELCOME = { x: -4.5, z: 12.55 } as const;
 export const FAIRY_TOUR_STOPS: readonly Vec2[] = [
   { x: 0, z: 11 },
@@ -85,6 +116,8 @@ export const FAIRY_TOUR_STOPS: readonly Vec2[] = [
 export const FAIRY_TOUR_ARRIVAL = { x: -11, z: 2 } as const;
 const FAIRY_GUIDE_RADIUS = 6;
 const FAIRY_TOUR_SPEED = 0.29;
+const PRINCESS_GUEST_RADIUS = 2.8;
+const MERMAID_HOST_RADIUS = 5.5;
 
 export function canTalkToFairyGuide(interior: CastleInteriorState): boolean {
   return (
@@ -92,6 +125,30 @@ export function canTalkToFairyGuide(interior: CastleInteriorState): boolean {
     interior.nearZone === null &&
     Math.hypot(interior.pos.x - FAIRY_TOUR_WELCOME.x, interior.pos.z - FAIRY_TOUR_WELCOME.z) <=
       FAIRY_GUIDE_RADIUS
+  );
+}
+
+export function canTalkToMermaidHost(interior: CastleInteriorState): boolean {
+  return (
+    interior.shelterKind === 'mermaid' &&
+    interior.nearZone === null &&
+    Math.hypot(
+      interior.pos.x - MERMAID_HOST_POSITION.x,
+      interior.pos.z - MERMAID_HOST_POSITION.z,
+    ) <= MERMAID_HOST_RADIUS
+  );
+}
+
+export function findNearbyPrincessGuest(
+  interior: CastleInteriorState | null,
+): PrincessPalaceGuest | null {
+  if (interior?.shelterKind !== 'princess' || interior.nearZone !== null) return null;
+  return (
+    PRINCESS_PALACE_GUESTS.find(
+      (guest) =>
+        Math.hypot(interior.pos.x - guest.pos.x, interior.pos.z - guest.pos.z) <=
+        PRINCESS_GUEST_RADIUS,
+    ) ?? null
   );
 }
 
@@ -490,6 +547,30 @@ export const CASTLE_ROYAL_SETS: Readonly<Record<ShelterKind, CastleRoyalSet>> = 
     weaponPrimaryHex: 0x7be856,
     weaponAccentHex: 0xffe066,
   },
+  princess: {
+    kind: 'princess',
+    themeTitleVi: '👑 Cung Điện Công Chúa',
+    interiorSubtitleVi: 'Sảnh Dạ Hội • Sáu Công Chúa & Tủ Váy Hoàng Gia',
+    outfitNameVi: 'Váy Dạ Hội Hồng Ngọc',
+    outfitEmoji: '👗',
+    gownPrimaryHex: 0xc72c69,
+    gownSecondaryHex: 0xf7a8c4,
+    gownGoldHex: 0xffde9e,
+    makeupNameVi: 'Phấn Hoa Hồng & Vương Miện Hồng Ngọc',
+    makeupEmoji: '👑',
+    hairHex: 0x642c3e,
+    hairHighlightHex: 0xbc6e7d,
+    irisHex: 0x994162,
+    blushHex: 0xe77a9f,
+    lipHex: 0xb93d63,
+    crownHex: 0xffde9e,
+    crownGemHex: 0xdf4b79,
+    weaponKind: 'starlight_wand',
+    weaponNameVi: 'Quyền Trượng Hồng Ngọc',
+    weaponEmoji: '🪄',
+    weaponPrimaryHex: 0xe65f8f,
+    weaponAccentHex: 0xffde9e,
+  },
 };
 
 /** Create an empty initial Royal Wardrobe state. */
@@ -500,6 +581,7 @@ export function createInitialWardrobe(): RoyalWardrobeState {
     equippedWeapon: null,
     unlockedKinds: [],
     visitedInteriorIds: [],
+    collectedTreasureShelterIds: [],
   };
 }
 
@@ -706,7 +788,6 @@ export function enterCastle(
     ticksInside: 0,
   };
 
-  const setMeta = CASTLE_ROYAL_SETS[shelter.kind];
   const enterDraft: EventDraft = {
     kind: 'castle_enter_interior',
     shelterId: shelter.id,
@@ -714,8 +795,8 @@ export function enterCastle(
     ...(firstVisit ? { points: CASTLE_FIRST_VISIT_SCORE } : {}),
     cell: { x: shelter.x, z: shelter.z },
     messageVi: firstVisit
-      ? `🏰 Chào mừng vào ${setMeta.themeTitleVi}! Mở khóa tủ đồ Hoàng Gia (+${CASTLE_FIRST_VISIT_SCORE}đ) ✨`
-      : `🏰 Chào mừng trở lại ${setMeta.themeTitleVi}! ✨`,
+      ? `Chào mừng bé đến ${shelter.nameVi}! Mở khóa tủ đồ Hoàng Gia (+${CASTLE_FIRST_VISIT_SCORE}đ) ✨`
+      : `Chào mừng bé trở lại ${shelter.nameVi}! ✨`,
   };
 
   const baseEvents = options?.preserveEvents ? state.events : [];
@@ -788,9 +869,7 @@ export function exitCastle(state: GameState): GameState {
   if (ci === null) return state;
 
   const shelter = state.shelters.find((s) => s.id === ci.shelterId);
-  const exitHead: Vec2 = shelter
-    ? { x: shelter.x, z: shelter.z + shelter.radius * 0.4 }
-    : (state.snake[0] ?? { x: 0, z: 6 });
+  const exitHead: Vec2 = shelter ? getShelterEntrance(shelter) : (state.snake[0] ?? { x: 0, z: 6 });
   const exitHeading = Math.PI / 2;
   const targetLen = Math.max(
     state.snake.length,
@@ -870,6 +949,44 @@ export function equipCastleItem(
   };
 }
 
+/** Try on a guest's gown and crown together, then keep the style in the wardrobe. */
+export function fitPrincessStyle(state: GameState, styleKind: ShelterKind): GameState {
+  const interior = state.castleInterior;
+  if (state.phase !== 'playing' || interior?.shelterKind !== 'princess') return state;
+
+  const guest = PRINCESS_PALACE_GUESTS.find((item) => item.styleKind === styleKind);
+  if (!guest) return state;
+
+  const wardrobe = state.wardrobe;
+  const cancelFitting =
+    interior.activity?.kind === 'makeup' || interior.activity?.kind === 'change_outfit';
+  if (
+    !cancelFitting &&
+    wardrobe.equippedOutfit === styleKind &&
+    wardrobe.equippedMakeup === styleKind
+  ) {
+    return state;
+  }
+  const unlockedKinds = wardrobe.unlockedKinds.includes(styleKind)
+    ? wardrobe.unlockedKinds
+    : [...wardrobe.unlockedKinds, styleKind];
+  const event = appendEvents([], state.eventSeq, [
+    {
+      kind: 'castle_item_equipped',
+      shelterKind: styleKind,
+      cosmeticSlot: 'outfit',
+      cell: interior.pos,
+      messageVi: `✨ Đã mặc ${CASTLE_ROYAL_SETS[styleKind].outfitNameVi} cùng vương miện của ${guest.nameVi}!`,
+    },
+  ]);
+  return {
+    ...state,
+    castleInterior: cancelFitting ? { ...interior, activity: null } : interior,
+    wardrobe: { ...wardrobe, unlockedKinds, equippedOutfit: styleKind, equippedMakeup: styleKind },
+    ...event,
+  };
+}
+
 /** Interpolated performance ticks since the fairy reached the activity anchor (negative during approach). */
 export function castleActivityPerformTicks(activity: CastleActivityState, alpha = 0): number {
   return activity.ticks + alpha - activity.approachTicks;
@@ -904,6 +1021,8 @@ export function castleInteract(state: GameState, activity?: CastleInteractionKin
   const ci = state.castleInterior;
   if (ci === null) return state;
 
+  if (activity === undefined && ci.mermaidStoryOpen) return setMermaidStory(state, false);
+
   const active = ci.activity ?? null;
   if (active !== null) {
     if (CASTLE_ACTIVITIES[active.kind].durationTicks > 0) return state;
@@ -936,8 +1055,12 @@ export function castleInteract(state: GameState, activity?: CastleInteractionKin
   const waitingForFitting = ci.fairyTour?.status === 'arrived' && !ci.fairyTour.fitted;
   let targetKind = activity ?? (waitingForFitting ? 'change_outfit' : undefined);
   if (targetKind === undefined) {
+    if (canTalkToMermaidHost(ci)) return setMermaidStory(state, true);
     const zone = ci.nearZone;
-    if (zone === null) return state;
+    if (zone === null) {
+      const guest = findNearbyPrincessGuest(ci);
+      return guest ? fitPrincessStyle(state, guest.styleKind) : state;
+    }
     if (zone === 'outfit' || zone === 'makeup' || zone === 'weapon') {
       return equipCastleItem(state, zone, ci.shelterKind);
     }
@@ -957,14 +1080,19 @@ export function castleInteract(state: GameState, activity?: CastleInteractionKin
     approachTicks,
     fromPos: ci.pos,
   };
+  const treasure =
+    targetKind === 'open_chest' ? getCastleTreasure(ci.shelterId, ci.shelterKind) : null;
 
   const ev = appendEvents([], state.eventSeq, [
     {
       kind: 'castle_activity_start',
       activity: targetKind,
+      shelterId: ci.shelterId,
       shelterKind: ci.shelterKind,
       cell: state.snake[0],
-      messageVi: spec.startMessageVi,
+      messageVi: treasure
+        ? `${treasure.emoji} Bé mở rương đựng ${treasure.nameVi}…`
+        : spec.startMessageVi,
     },
   ]);
   const keepsFittingGuide = ci.fairyTour?.status === 'arrived' && targetKind === 'change_outfit';
@@ -981,6 +1109,25 @@ export function castleInteract(state: GameState, activity?: CastleInteractionKin
     },
     events: ev.events,
     eventSeq: ev.eventSeq,
+  };
+}
+
+/** Show or hide the mermaid's welcome while visiting her palace. */
+export function setMermaidStory(state: GameState, open: boolean): GameState {
+  const interior = state.castleInterior;
+  if (
+    state.phase !== 'playing' ||
+    interior?.shelterKind !== 'mermaid' ||
+    Boolean(interior.mermaidStoryOpen) === open
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    castleInterior: open
+      ? { ...interior, mermaidStoryOpen: true, targetHeading: null, walkTicks: 0, isDashing: false }
+      : { ...interior, mermaidStoryOpen: false },
+    events: [],
   };
 }
 
@@ -1096,6 +1243,16 @@ function stepCastleActivity(
     const firstDone = !doneActivities.includes(activity.kind);
     if (firstDone) {
       doneActivities = [...doneActivities, activity.kind];
+    }
+    const treasure =
+      activity.kind === 'open_chest' ? getCastleTreasure(ci.shelterId, ci.shelterKind) : null;
+    const collectedIds = wardrobe.collectedTreasureShelterIds ?? [];
+    const earnsReward = treasure ? !collectedIds.includes(ci.shelterId) : firstDone;
+    if (treasure && earnsReward) {
+      wardrobe = { ...wardrobe, collectedTreasureShelterIds: [...collectedIds, ci.shelterId] };
+    }
+
+    if (earnsReward) {
       const baseEv = appendEvents([], eventSeq, drafts);
       drafts.length = 0;
       const xpRes = applyXpAndScore({
@@ -1161,13 +1318,18 @@ function stepCastleActivity(
     }
 
     const playerName = state.playerName.trim().length > 0 ? state.playerName.trim() : 'bé';
-    const rawComplete = spec.completeMessageVi.replace('{name}', playerName);
-    const completeMsg = firstDone ? `${rawComplete} (+${spec.points}đ)` : rawComplete;
+    const rawComplete = treasure
+      ? earnsReward
+        ? `Bé đã tìm thấy ${treasure.nameVi}!`
+        : `${treasure.nameVi} đã có trong bộ sưu tập của bé.`
+      : spec.completeMessageVi.replace('{name}', playerName);
+    const completeMsg = earnsReward ? `${rawComplete} (+${spec.points}đ)` : rawComplete;
     drafts.push({
       kind: 'castle_activity_complete',
       activity: activity.kind,
+      shelterId: ci.shelterId,
       shelterKind: ci.shelterKind,
-      ...(firstDone ? { points: spec.points } : {}),
+      ...(earnsReward ? { points: spec.points } : {}),
       cell: state.snake[0],
       messageVi: completeMsg,
     });

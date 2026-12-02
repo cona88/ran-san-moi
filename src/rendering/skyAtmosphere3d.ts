@@ -351,9 +351,7 @@ function paintCumulusCloudTexture(): CanvasTexture | null {
       const topSun = clamp01(1 - (v - 0.22) * 1.85);
       const leftSun = clamp01(0.76 - (u - 0.34) * 0.52);
       const thickness = clamp01(rawDensity * 1.48);
-      const sunlitMask = clamp01(
-        0.24 + topSun * 0.54 + leftSun * 0.16 + (detail - 0.48) * 0.28,
-      );
+      const sunlitMask = clamp01(0.24 + topSun * 0.54 + leftSun * 0.16 + (detail - 0.48) * 0.28);
       const roseApricotRim = smoothstep(0.62, 0.1, thickness) * clamp01(topSun * 0.75 + 0.28);
 
       // Base lavender-blue underside [0.77, 0.80, 0.97] -> sunlit ivory-gold cream top [1.0, 0.985, 0.91]

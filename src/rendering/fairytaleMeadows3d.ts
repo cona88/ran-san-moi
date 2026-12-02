@@ -56,6 +56,7 @@ import type {
   VisualTheme,
   WorldLandmark,
 } from '../core/types';
+import { LagoonWildlife3D } from './lagoonWildlife3d';
 import { applyPbrSurface, generateBoxUVs } from './pbrMaterials';
 
 // ---------------------------------------------------------------------------
@@ -1866,7 +1867,7 @@ function buildWhiteSwanGeometry(): BufferGeometry {
 }
 
 // ---------------------------------------------------------------------------
-// Climate Color Palettes (Sweeping Painterly Waves Across All 7 Climates!)
+// Climate color palettes
 // ---------------------------------------------------------------------------
 
 const CLIMATE_MEADOW_PALETTES: Readonly<Record<AdventureRegionId, readonly number[]>> = {
@@ -1878,6 +1879,7 @@ const CLIMATE_MEADOW_PALETTES: Readonly<Record<AdventureRegionId, readonly numbe
   candy_highlands: [0xffaa64, 0xff7ec4, 0xc992ff, 0xffe246, 0x8af5d2, 0xffc49c],
   starlight_peaks: [0xbe7eff, 0xffda56, 0xe4f0ff, 0x64b8ff, 0xd8a4ff, 0x8ef2ff],
   fairy_realm: [0xff88e8, 0xd696ff, 0x72f6ff, 0xffe478, 0x7ef8c8, 0xffb8f2],
+  noel_village: [0xbddcdb, 0xe8f6ff, 0xf3c3c4, 0xf6deb3, 0x84c0b4, 0xffffff],
 };
 
 const CLIMATE_GLOW_PALETTES: Readonly<Record<AdventureRegionId, readonly number[]>> = {
@@ -1889,6 +1891,7 @@ const CLIMATE_GLOW_PALETTES: Readonly<Record<AdventureRegionId, readonly number[
   candy_highlands: [0xff96d8, 0xffe268, 0x96fce2, 0xd6a0ff],
   starlight_peaks: [0xc682ff, 0xffe062, 0x74d4ff, 0xf0f4ff],
   fairy_realm: [0xff9cf5, 0xffe87a, 0x7ef8ff, 0xdeb0ff],
+  noel_village: [0xffe4ab, 0xf5faff, 0xd9efff, 0x9be0c4],
 };
 
 const CLIMATE_SHRINE_CRYSTAL_HEX: Readonly<Record<AdventureRegionId, number>> = {
@@ -1900,6 +1903,7 @@ const CLIMATE_SHRINE_CRYSTAL_HEX: Readonly<Record<AdventureRegionId, number>> = 
   candy_highlands: 0xff9cd4,
   starlight_peaks: 0xc286ff,
   fairy_realm: 0xff9cf5,
+  noel_village: 0xffdb8c,
 };
 
 const BUTTERFLY_PALETTE: readonly number[] = [
@@ -1918,6 +1922,7 @@ const BUTTERFLY_PALETTE: readonly number[] = [
 export class FairytaleMeadows3DView {
   private readonly scene: Scene;
   private readonly root = new Group();
+  private readonly lagoonWildlife = new LagoonWildlife3D(this.root);
   private currentTheme: VisualTheme = 'honeycomb_arena';
   private builtWorldRadius = -1;
   private disposed = false;
@@ -2075,6 +2080,7 @@ export class FairytaleMeadows3DView {
     }
 
     this.updateDynamicInstances(elapsed);
+    this.lagoonWildlife.draw(elapsed, focusPos);
   }
 
   /** Zero-allocation per-frame transform & twinkle update for all dynamic fairytale instanced layers. */
@@ -2325,6 +2331,7 @@ export class FairytaleMeadows3DView {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.lagoonWildlife.dispose();
     this.disposeBuildAssets();
     for (let i = 0; i < this.ownedTextures.length; i++) {
       this.ownedTextures[i]!.dispose();
@@ -2508,6 +2515,15 @@ attribute float aPhase;`,
   ): void {
     this.disposeBuildAssets();
     this.builtWorldRadius = worldRadius;
+
+    const mermaid = shelters.find((shelter) => shelter.kind === 'mermaid');
+    // The board's lagoon footprint is in world coordinates.
+    this.lagoonWildlife.place(
+      mermaid,
+      (x, z) =>
+        Math.max(Math.abs(x), Math.abs(z)) < worldRadius - 3 &&
+        evaluateLagoonWaterMask(x, z, 1) > 0.68,
+    );
 
     const scale = worldRadius / 280;
     const areaRatio = Math.min(1.25, Math.max(0.12, scale * scale));
@@ -2746,7 +2762,7 @@ attribute float aPhase;`,
       if (!isFlowerClear(x, z)) return false;
       if (hasNearbyFlower(x, z, minGap * minGap)) return false;
 
-      const regionId = getRegionAt({ x, z }).id;
+      const regionId = getRegionAt({ x, z }, worldRadius).id;
       const naturalGlowChance =
         regionId === 'mushroom_woods'
           ? 0.54
@@ -3307,7 +3323,7 @@ attribute float aPhase;`,
         if (!isStructureClear(sx, sz, true)) continue;
         if (!canPlaceShrine(sx, sz, minGap)) continue;
 
-        const regionId = getRegionAt({ x: sx, z: sz }).id;
+        const regionId = getRegionAt({ x: sx, z: sz }, worldRadius).id;
         shrines.push({
           x: sx,
           z: sz,
@@ -3327,7 +3343,7 @@ attribute float aPhase;`,
       const sz = Math.sin(a) * r;
       if (!isStructureClear(sx, sz, true)) continue;
       if (!canPlaceShrine(sx, sz, 14.0)) continue;
-      const regionId = getRegionAt({ x: sx, z: sz }).id;
+      const regionId = getRegionAt({ x: sx, z: sz }, worldRadius).id;
       shrines.push({
         x: sx,
         z: sz,

@@ -1,4 +1,3 @@
-import type { AchievementDef } from '../platform/achievements';
 import { el } from './dom';
 
 const REMOVE_MS = 3700;
@@ -12,10 +11,6 @@ export class AchievementToast {
   constructor(root: HTMLElement) {
     this.layer = el('div', { id: 'achievement-toasts' });
     root.appendChild(this.layer);
-  }
-
-  show(def: AchievementDef): void {
-    this.showToast('Thành tựu mới!', def.name, '🏆');
   }
 
   showToast(title: string, subtitle: string, icon = '✨'): void {

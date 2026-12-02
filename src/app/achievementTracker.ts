@@ -1,4 +1,5 @@
 import type { GameState, SnakeForm } from '../core/types';
+import { canRespawnAtCastle } from '../core/castleRespawn';
 import {
   ACHIEVEMENTS,
   evaluateRunAchievements,
@@ -20,6 +21,7 @@ export class AchievementTracker {
   private shieldBlocks = 0;
   private bossesDefeated = 0;
   private lastEventId = 0;
+  private readonly unlocked = new Set(loadUnlockedAchievements());
 
   constructor(private readonly onUnlock: (defs: AchievementDef[]) => void) {}
 
@@ -28,7 +30,11 @@ export class AchievementTracker {
       this.lastEventId = 0;
     }
 
-    if (next.phase === 'playing' && (prev.phase === 'ready' || prev.phase === 'gameover')) {
+    if (
+      next.phase === 'playing' &&
+      (prev.phase === 'ready' || prev.phase === 'gameover') &&
+      !next.events.some((event) => event.kind === 'castle_respawn')
+    ) {
       this.resetForNewRun(prev.best, next.form);
     }
 
@@ -50,12 +56,12 @@ export class AchievementTracker {
       }
     }
 
-    const unlocked = loadUnlockedAchievements();
     const newlyUnlockedIds = evaluateRunAchievements(
       {
         nextScore: next.score,
         won: next.phase === 'gameover' && next.won,
-        isGameOver: next.phase === 'gameover' && prev.phase !== 'gameover',
+        isGameOver:
+          next.phase === 'gameover' && prev.phase !== 'gameover' && !canRespawnAtCastle(next),
         bestAtRunStart: this.bestAtRunStart,
         pendingShrinkSurvivals: this.pendingShrinkSurvivals,
         hour: new Date().getHours(),
@@ -68,14 +74,13 @@ export class AchievementTracker {
         playerRank:
           next.phase === 'playing' || next.phase === 'gameover' ? next.playerRank : undefined,
       },
-      unlocked,
+      this.unlocked,
     );
 
     this.applyUnlocks(newlyUnlockedIds);
   }
 
-  /** Resets cross-run state when a fresh run starts outside normal transitions. */
-  resetForNewRun(bestAtRunStart: number, initialForm: SnakeForm = 'dragon'): void {
+  private resetForNewRun(bestAtRunStart: number, initialForm: SnakeForm): void {
     this.bestAtRunStart = bestAtRunStart;
     this.pendingShrinkSurvivals = 0;
     this.formsUsed.clear();
@@ -87,8 +92,10 @@ export class AchievementTracker {
   /** Unlocks achievement ids, persists them, and notifies listeners for toasts. */
   applyUnlocks(ids: readonly string[]): void {
     if (ids.length === 0) return;
-    unlockAchievements(ids);
-    const defs = ACHIEVEMENTS.filter((def) => ids.includes(def.id));
-    this.onUnlock(defs);
+    const candidates = ids.filter((id) => !this.unlocked.has(id));
+    if (candidates.length === 0) return;
+    const added = unlockAchievements(candidates);
+    for (const id of candidates) this.unlocked.add(id);
+    if (added.length > 0) this.onUnlock(ACHIEVEMENTS.filter(({ id }) => added.includes(id)));
   }
 }

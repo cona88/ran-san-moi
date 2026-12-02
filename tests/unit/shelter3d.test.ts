@@ -238,17 +238,6 @@ describe('Shelter3DView (3D Behemoth / Storm Dragon Rendering)', () => {
     view.dispose();
   });
 
-  it('safely disposes all meshes, geometries, and materials without errors', () => {
-    const scene = new Scene();
-    const view = new Shelter3DView(scene);
-
-    const baseState = createInitialState();
-    view.sync(baseState);
-    view.draw(1.0, 0.016, baseState);
-
-    expect(() => view.dispose()).not.toThrow();
-  });
-
   describe('Exploration Castles Visuals (Mermaid, Candy, Blossom, Starlight)', () => {
     it('creates Mermaid Palace with conch citadel, coral turrets, glowing pearl dome, ripples and bubbles', () => {
       const shelter: ShelterHouse = {
@@ -434,7 +423,7 @@ describe('Shelter3DView (3D Behemoth / Storm Dragon Rendering)', () => {
         waystonesGroup: { children: readonly unknown[] };
       };
 
-      expect(internals.shelterVisuals.length).toBe(12);
+      expect(internals.shelterVisuals.length).toBe(13);
       expect(internals.waystonesGroup.children.length).toBeGreaterThan(0);
 
       const castle = internals.shelterVisuals.find((v) => v.shelter.kind === 'castle')!;

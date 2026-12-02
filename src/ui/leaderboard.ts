@@ -1,4 +1,4 @@
-import type { GameState } from '../core/types';
+import type { GameState, LeaderboardEntry } from '../core/types';
 import { el } from './dom';
 
 function formatOrdinalRank(rank: number): string {
@@ -24,7 +24,7 @@ function formatOrdinalRank(rank: number): string {
 export class LeaderboardPanel {
   private readonly rootEl: HTMLElement;
   private readonly listEl: HTMLElement;
-  private lastKey = '';
+  private lastEntries: readonly LeaderboardEntry[] = [];
 
   constructor(parent: HTMLElement) {
     const headerEl = el('div', { className: 'lb-header', text: '🏆 Bảng Xếp Hạng' });
@@ -39,20 +39,32 @@ export class LeaderboardPanel {
   }
 
   syncState(state: GameState): void {
-    const key = state.leaderboard
-      .map(
-        (e) => `${e.id}:${e.rank}:${e.name}:${e.level}:${e.isPlayer ? 1 : 0}:${e.isBoss ? 1 : 0}`,
-      )
-      .join('|');
-    if (key === this.lastKey) return;
-    this.lastKey = key;
+    const entries = state.leaderboard;
+    const previous = this.lastEntries;
+    if (
+      entries === previous ||
+      (entries.length === previous.length &&
+        entries.every((entry, index) => {
+          const old = previous[index];
+          return (
+            old?.id === entry.id &&
+            old.rank === entry.rank &&
+            old.name === entry.name &&
+            old.level === entry.level &&
+            old.isPlayer === entry.isPlayer &&
+            old.isBoss === entry.isBoss
+          );
+        }))
+    )
+      return;
+    this.lastEntries = entries;
 
     this.listEl.textContent = '';
-    for (let i = 0; i < state.leaderboard.length; i++) {
-      const entry = state.leaderboard[i];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
       if (!entry) continue;
 
-      const prev = i > 0 ? state.leaderboard[i - 1] : undefined;
+      const prev = entries[i - 1];
       const hasGap = prev !== undefined && entry.rank - prev.rank > 1;
 
       const classes = ['lb-row'];

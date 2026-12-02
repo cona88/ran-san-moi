@@ -20,7 +20,10 @@ export type GamePhase = 'ready' | 'playing' | 'paused' | 'gameover';
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export type GameMode = 'adventure' | 'reflex' | 'cozy';
 export type VisualTheme =
-  'honeycomb_arena' | 'crystal_garden' | 'starlight_galaxy' | 'candy_island';
+  | 'honeycomb_arena'
+  | 'crystal_garden'
+  | 'starlight_galaxy'
+  | 'candy_island';
 
 /** 4 Hình dạng phép thuật để bé biến hình chiến thuật */
 export type SnakeForm = 'dragon' | 'phoenix' | 'unicorn' | 'spirit';
@@ -41,7 +44,13 @@ export interface FormMetadata {
 }
 
 export type BotSkin =
-  'gold_armor' | 'ruby_flame' | 'lime_viper' | 'dragon' | 'phoenix' | 'unicorn' | 'spirit';
+  | 'gold_armor'
+  | 'ruby_flame'
+  | 'lime_viper'
+  | 'dragon'
+  | 'phoenix'
+  | 'unicorn'
+  | 'spirit';
 
 export type FairySkillKind = 'flower' | 'butterfly' | 'thunder' | 'fire' | 'water' | 'arcane';
 export type AoeElement = 'thunder' | 'fire' | 'water' | 'arcane';
@@ -86,7 +95,15 @@ export interface FrostZone {
 }
 
 export type ShelterKind =
-  'castle' | 'fairy' | 'mushroom' | 'crystal' | 'mermaid' | 'candy' | 'blossom' | 'starlight';
+  | 'castle'
+  | 'fairy'
+  | 'mushroom'
+  | 'crystal'
+  | 'mermaid'
+  | 'candy'
+  | 'blossom'
+  | 'starlight'
+  | 'princess';
 
 export type CastleCosmeticSlot = 'outfit' | 'makeup' | 'weapon';
 
@@ -179,6 +196,7 @@ export interface CastleInteriorState {
   readonly nearZone: CastleInteriorZone | null;
   readonly ticksInside: number;
   readonly fairyTour?: FairyTourState | null;
+  readonly mermaidStoryOpen?: boolean;
   readonly walkTicks?: number;
   readonly activity?: CastleActivityState | null;
   readonly doneActivities?: readonly CastleInteractionKind[];
@@ -190,6 +208,7 @@ export interface RoyalWardrobeState {
   readonly equippedWeapon: ShelterKind | null;
   readonly unlockedKinds: readonly ShelterKind[];
   readonly visitedInteriorIds: readonly string[];
+  readonly collectedTreasureShelterIds?: readonly string[];
 }
 
 export type AdventureRegionId =
@@ -200,7 +219,8 @@ export type AdventureRegionId =
   | 'mermaid_lagoon'
   | 'candy_highlands'
   | 'blossom_valley'
-  | 'starlight_peaks';
+  | 'starlight_peaks'
+  | 'noel_village';
 
 export interface AdventureRegion {
   readonly id: AdventureRegionId;
@@ -217,7 +237,8 @@ export type BiomeClimateId =
   | 'alpine_frost'
   | 'tropical_lagoon'
   | 'golden_highlands'
-  | 'aurora_peaks';
+  | 'aurora_peaks'
+  | 'winter_noel';
 
 export interface RegionClimate {
   readonly id: BiomeClimateId;
@@ -243,7 +264,11 @@ export type LandmarkKind =
   | 'roman_colosseum'
   | 'statue_of_liberty'
   | 'sydney_opera'
-  | 'ha_long_bay';
+  | 'ha_long_bay'
+  | 'aurora_palace'
+  | 'skywater_isles'
+  | 'moonlit_mushrooms'
+  | 'noel_village';
 
 export interface WorldLandmark {
   readonly id: string;
@@ -260,6 +285,82 @@ export interface WorldLandmark {
   readonly factShortVi?: string;
   readonly voiceAge6Vi?: string;
   readonly voiceAge9Vi?: string;
+}
+
+export interface StarTrailCollectible {
+  readonly kind: 'candy_cane' | 'bell' | 'gift_box' | 'star';
+  readonly nameVi: string;
+  readonly icon: string;
+}
+
+export interface StarTrailRoute {
+  readonly id: string;
+  readonly landmarkId: string;
+  readonly nameVi: string;
+  readonly icon: string;
+  readonly colorHex: number;
+  /** The first checkpoint starts the challenge. The rest must be touched in order. */
+  readonly checkpoints: readonly Vec2[];
+  /** Optional item at each checkpoint after the starting gate. */
+  readonly collectibles?: readonly StarTrailCollectible[];
+  readonly checkpointRadius: number;
+  readonly durationTicks: number;
+  readonly rewardScore: number;
+}
+
+export interface StarTrailRun {
+  readonly routeId: string;
+  readonly nextCheckpointIndex: number;
+  readonly ticksRemaining: number;
+}
+
+export interface StarTrailsState {
+  readonly routes: readonly StarTrailRoute[];
+  readonly active: StarTrailRun | null;
+  readonly completedIds: readonly string[];
+  readonly retryBlockedId: string | null;
+}
+
+export type OutdoorActivityId =
+  | 'ski'
+  | 'snow_play'
+  | 'surf'
+  | 'swim'
+  | 'royal'
+  | 'mushroom'
+  | 'crystal'
+  | 'candy'
+  | 'blossom'
+  | 'starlight'
+  | 'fairy';
+
+export interface OutdoorActivitySite {
+  readonly id: OutdoorActivityId;
+  readonly regionId: AdventureRegionId;
+  readonly nameVi: string;
+  readonly icon: string;
+  readonly descriptionVi: string;
+  readonly colorHex: number;
+  readonly start: Vec2;
+  readonly startRadius: number;
+  readonly checkpoints: readonly Vec2[];
+  readonly checkpointRadius: number;
+  readonly durationTicks: number;
+  readonly rewardScore: number;
+  readonly actionLabelVi?: string;
+}
+
+export interface OutdoorActivityRun {
+  readonly siteId: OutdoorActivityId;
+  readonly nextCheckpointIndex: number;
+  readonly ticksRemaining: number;
+  readonly lastActionTick?: number;
+}
+
+export interface OutdoorActivitiesState {
+  readonly sites: readonly OutdoorActivitySite[];
+  readonly active: OutdoorActivityRun | null;
+  readonly completedIds: readonly OutdoorActivityId[];
 }
 
 /** Fairy Princess transformation stages (snake ↔ beautiful flying fairy princess). */
@@ -546,8 +647,18 @@ export type GameEventKind =
   | 'landmark_discovered'
   | 'landmark_visit'
   | 'chapter_complete'
+  | 'star_trail_start'
+  | 'star_trail_progress'
+  | 'star_trail_complete'
+  | 'star_trail_timeout'
+  | 'outdoor_start'
+  | 'outdoor_action'
+  | 'outdoor_progress'
+  | 'outdoor_complete'
+  | 'outdoor_timeout'
   | 'castle_enter_interior'
   | 'castle_exit_interior'
+  | 'castle_respawn'
   | 'castle_item_equipped'
   | 'castle_activity_start'
   | 'castle_activity_complete';
@@ -564,6 +675,8 @@ export interface GameEvent {
   readonly spell?: BotMagicKind;
   readonly regionId?: AdventureRegionId;
   readonly landmarkId?: string;
+  readonly trailId?: string;
+  readonly outdoorActivityId?: OutdoorActivityId;
   readonly chapter?: number;
   readonly cosmeticSlot?: CastleCosmeticSlot;
   readonly shelterKind?: ShelterKind;
@@ -682,6 +795,8 @@ export interface GameState {
   readonly visitedRegionIds: readonly AdventureRegionId[];
   readonly currentRegionId: AdventureRegionId;
   readonly adventureChapter: number;
+  readonly starTrails: StarTrailsState;
+  readonly outdoorActivities: OutdoorActivitiesState;
   readonly roamingMonsters: readonly RoamingMonster[];
   readonly monsterEvent: MonsterEventState;
   readonly inShelter: boolean;
@@ -721,6 +836,7 @@ export type GameAction =
   | { readonly type: 'activate_booster'; readonly booster: BoosterKind }
   | { readonly type: 'pause' }
   | { readonly type: 'resume' }
+  | { readonly type: 'respawn_at_castle' }
   | {
       readonly type: 'reset';
       readonly mode?: GameMode;
@@ -739,4 +855,8 @@ export type GameAction =
       readonly slot: CastleCosmeticSlot;
       readonly kind: ShelterKind | null;
     }
-  | { readonly type: 'castle_interact'; readonly activity?: CastleInteractionKind };
+  | { readonly type: 'fit_princess_style'; readonly styleKind: ShelterKind }
+  | { readonly type: 'set_mermaid_story'; readonly open: boolean }
+  | { readonly type: 'castle_interact'; readonly activity?: CastleInteractionKind }
+  | { readonly type: 'outdoor_interact'; readonly activityId?: OutdoorActivityId }
+  | { readonly type: 'outdoor_cancel' };

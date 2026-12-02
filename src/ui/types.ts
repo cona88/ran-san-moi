@@ -6,6 +6,7 @@ import type {
   Difficulty,
   FairySkillKind,
   GameMode,
+  OutdoorActivityId,
   ShelterKind,
   SnakeForm,
   VisualTheme,
@@ -20,8 +21,13 @@ export interface GameUICallbacks {
     ageProfile?: AgeProfile,
   ): void;
   onResumeGame(): void;
+  onRespawnAtCastle(): void;
   onRestartGame(): void;
   onTogglePause(): void;
+  onToggleAtlas(): void;
+  onCloseAtlas(): void;
+  onOutdoorInteract?(activityId?: OutdoorActivityId): void;
+  onOutdoorCancel?(): void;
   onSelectForm(form: SnakeForm): void;
   onActivateBooster(booster: BoosterKind): void;
   onSelectTheme(theme: VisualTheme): void;
@@ -41,6 +47,9 @@ export interface GameUICallbacks {
   onSwitchCastle?(delta: -1 | 1): void;
   onSelectCastle?(shelterId: string): void;
   onEquipCastleItem?(slot: CastleCosmeticSlot, kind: ShelterKind | null): void;
+  onFitPrincessStyle?(kind: ShelterKind): void;
+  onSetMermaidStory?(open: boolean): void;
+  onSpeakMermaidStory?(): void;
   onCastleInteract?(activity?: CastleInteractionKind): void;
 }
 

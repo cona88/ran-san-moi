@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInitialState, reduce } from '../../src/core';
 import { AchievementTracker } from '../../src/app/achievementTracker';
 import {
@@ -151,12 +151,8 @@ describe('evaluateStreakAchievements', () => {
     expect(evaluateStreakAchievements(2, none)).not.toContain('three-day-streak');
   });
 
-  it('unlocks week-streak at 7 and neon-regular at 30', () => {
+  it('unlocks week-streak at 7 and every threshold crossed by 30', () => {
     expect(evaluateStreakAchievements(7, none)).toContain('week-streak');
-    expect(evaluateStreakAchievements(30, none)).toContain('neon-regular');
-  });
-
-  it('a big streak unlocks every threshold crossed at once', () => {
     const unlocked = evaluateStreakAchievements(30, none);
     expect(unlocked).toEqual(
       expect.arrayContaining(['three-day-streak', 'week-streak', 'neon-regular']),
@@ -195,6 +191,32 @@ describe('unlocked-achievements persistence & AchievementTracker', () => {
   it('falls back to empty on corrupt JSON', () => {
     localStorage.setItem('neonSnakeAchievements', '{ not json');
     expect(loadUnlockedAchievements().size).toBe(0);
+  });
+
+  it('skips storage reads during quiet updates and reconciles awards from another tab', () => {
+    const hour = vi.spyOn(Date.prototype, 'getHours').mockReturnValue(12);
+    const read = vi.spyOn(Storage.prototype, 'getItem');
+    try {
+      const notices = vi.fn();
+      const tracker = new AchievementTracker(notices);
+      const initial = createInitialState({ seed: 1 });
+      const playing = { ...reduce(initial, { type: 'start' }), playerRank: 2 };
+      read.mockClear();
+      tracker.onStateChange(initial, playing);
+      for (let i = 0; i < 1_000; i++) tracker.onStateChange(playing, playing);
+      expect(read).not.toHaveBeenCalled();
+
+      unlockAchievements(['first-bite']);
+      tracker.onStateChange(playing, { ...playing, score: 1 });
+      expect(notices).not.toHaveBeenCalled();
+
+      tracker.onStateChange(playing, { ...playing, score: 100 });
+      expect(notices).toHaveBeenCalledTimes(1);
+      expect(notices).toHaveBeenCalledWith([expect.objectContaining({ id: 'halfway-there' })]);
+    } finally {
+      read.mockRestore();
+      hour.mockRestore();
+    }
   });
 
   it('unlocks Bậc Thầy Biến Hình via AchievementTracker when cycling all 4 forms', () => {

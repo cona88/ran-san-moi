@@ -17,10 +17,7 @@ const KIND_BADGES: Record<QuestKind, string> = {
  */
 export class QuestBanner {
   private readonly rootEl: HTMLElement;
-  private readonly leftCol: HTMLElement;
   private readonly iconEl: HTMLElement;
-  private readonly speakBtn: HTMLButtonElement;
-  private readonly centerCol: HTMLElement;
   private readonly letterSlotsRow: HTMLElement;
   private readonly promptEl: HTMLElement;
   private readonly rewardBadge: HTMLElement;
@@ -31,29 +28,23 @@ export class QuestBanner {
   private lastTicks = -1;
   private lastNextSeq = -1;
   private lastVisible = false;
-  private hintActiveForQuestId = -1;
 
-  constructor(
-    parent: HTMLElement,
-    private readonly callbacks: GameUICallbacks,
-  ) {
+  constructor(parent: HTMLElement, callbacks: GameUICallbacks) {
     // Left: icon + speak button
     this.iconEl = el('span', { className: 'quest-icon-emoji' });
-    this.speakBtn = el('button', {
+    const speakBtn = el('button', {
       className: 'quest-speak-btn',
       type: 'button',
       text: '🔊',
       ariaLabel: 'Nghe lại nhiệm vụ',
     });
-    this.speakBtn.addEventListener('click', () => {
-      this.callbacks.onSpeakQuest?.();
-    });
-    this.leftCol = el('div', { className: 'quest-left' }, this.iconEl, this.speakBtn);
+    speakBtn.addEventListener('click', () => callbacks.onSpeakQuest?.());
+    const leftCol = el('div', { className: 'quest-left' }, this.iconEl, speakBtn);
 
     // Center: letter slots OR prompt text
     this.letterSlotsRow = el('div', { className: 'quest-letter-slots' });
     this.promptEl = el('div', { className: 'quest-prompt' });
-    this.centerCol = el('div', { className: 'quest-center' }, this.letterSlotsRow, this.promptEl);
+    const centerCol = el('div', { className: 'quest-center' }, this.letterSlotsRow, this.promptEl);
 
     // Right: reward badge
     this.rewardBadge = el('span', { className: 'quest-reward-badge' });
@@ -61,8 +52,8 @@ export class QuestBanner {
     const header = el(
       'div',
       { className: 'quest-header' },
-      this.leftCol,
-      this.centerCol,
+      leftCol,
+      centerCol,
       el('div', { className: 'quest-right' }, el('span', { text: '➔' }), this.rewardBadge),
     );
 
@@ -89,7 +80,6 @@ export class QuestBanner {
         this.hintEl.classList.add('hidden');
         this.lastVisible = false;
         this.lastQuestId = -1;
-        this.hintActiveForQuestId = -1;
       }
       return;
     }
@@ -101,7 +91,6 @@ export class QuestBanner {
 
     if (quest.id !== this.lastQuestId) {
       this.lastQuestId = quest.id;
-      this.hintActiveForQuestId = -1;
       this.hintEl.classList.add('hidden');
 
       // Icon
@@ -117,7 +106,6 @@ export class QuestBanner {
       if (quest.wordSlots && quest.wordSlots.length > 0) {
         this.letterSlotsRow.style.display = 'flex';
         this.promptEl.style.display = 'none';
-        this.renderLetterSlots(quest);
       } else {
         this.letterSlotsRow.style.display = 'none';
         this.promptEl.style.display = 'block';
@@ -148,16 +136,11 @@ export class QuestBanner {
     if (!quest) return;
     const text = customMessage ?? quest.hintVi;
     if (!text) return;
-    this.hintActiveForQuestId = quest.id;
     this.hintEl.textContent = `💡 ${text}`;
     this.hintEl.classList.remove('hidden', 'nudge');
     // Force reflow so the gentle nudge animation replays on repeated hints
     void this.hintEl.offsetWidth;
     this.hintEl.classList.add('nudge');
-  }
-
-  hasActiveHint(questId: number): boolean {
-    return this.hintActiveForQuestId === questId;
   }
 
   dispose(): void {

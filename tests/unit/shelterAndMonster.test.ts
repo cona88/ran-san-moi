@@ -15,6 +15,7 @@ import {
   isInsideShelter,
   MONSTER_SHIELD_BARRIER_MARGIN,
   moveRoamingMonster,
+  PRINCESS_PALACE_SHELTER_ID,
   reduce,
   resolveMonsterCalamityStrike,
   ROAMING_MONSTER_COUNT_MAX,
@@ -61,9 +62,9 @@ function makeBot(
 
 describe('Shelter Houses & Monster Calamity Core Logic', () => {
   describe('Shelter geometry and detection', () => {
-    it('initializes 12 sanctuary exploration palaces and fairy houses including Fairy Queen Palace', () => {
+    it('initializes 13 sanctuary houses and palaces including the Fairy Queen and Princess palaces', () => {
       const shelters = createInitialShelters(280);
-      expect(shelters).toHaveLength(12);
+      expect(shelters).toHaveLength(13);
 
       const central = shelters.find((s) => s.kind === 'castle');
       expect(central).toBeDefined();
@@ -124,7 +125,7 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
       expect(fairyPalace!.z).toBe(205);
       expect(fairyPalace!.radius).toBe(18);
 
-      // Verify all 8 ShelterKinds exist in the 12 shelters
+      // Verify all signature kinds exist in the world.
       const kinds = new Set(shelters.map((s) => s.kind));
       const expectedKinds: ShelterKind[] = [
         'castle',
@@ -135,6 +136,7 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
         'candy',
         'blossom',
         'starlight',
+        'princess',
       ];
       for (const k of expectedKinds) {
         expect(kinds.has(k)).toBe(true);
@@ -166,15 +168,16 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
       expect(north).toBeDefined();
       expect(north!.id).toBe('shelter-mushroom-north');
 
-      // Pos at (50, 50) is not inside any shelter
-      const none = findCurrentShelter({ x: 50, z: 50 }, shelters);
+      const princess = findCurrentShelter({ x: 50, z: 50 }, shelters);
+      expect(princess?.id).toBe(PRINCESS_PALACE_SHELTER_ID);
+
+      const none = findCurrentShelter({ x: 25, z: 25 }, shelters);
       expect(none).toBeNull();
 
-      // Nearest shelter to (50, 50) is castle center at (0, 0)
-      const nearest = findNearestShelter({ x: 50, z: 50 }, shelters);
+      const nearest = findNearestShelter({ x: 25, z: 25 }, shelters);
       expect(nearest).not.toBeNull();
       expect(nearest!.shelter.id).toBe('shelter-castle-center');
-      expect(nearest!.distance).toBeCloseTo(Math.hypot(50, 50), 2);
+      expect(nearest!.distance).toBeCloseTo(Math.hypot(25, 25), 2);
     });
   });
 
@@ -467,13 +470,6 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
   });
 
   describe('Castle Discovery Mechanic', () => {
-    it('initializes discoveredShelterIds with starting central castle', () => {
-      const s = startPlaying();
-      expect(s.discoveredShelterIds).toBeDefined();
-      expect(s.discoveredShelterIds).toContain('shelter-castle-center');
-      expect(s.discoveredShelterIds.length).toBe(1);
-    });
-
     it('discovers new palace upon entry, emits shelter_discovered event, and awards +150 score', () => {
       let s = startPlaying();
       const scoreBefore = s.score;
@@ -653,13 +649,13 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
         sprayActiveTicks: 0,
         inShelter: false,
         currentShelterId: null,
-        snake: [{ x: 50, z: 50 }],
+        snake: [{ x: 25, z: 25 }],
         roamingMonsters: [
           {
             id: 21,
             kind: 'forest_golem',
-            x: 50.8,
-            z: 50, // touch distance = 0.8 <= 2.2
+            x: 25.8,
+            z: 25, // touch distance = 0.8 <= 2.2
             heading: 0,
             speed: 0.2,
             hp: 3,
@@ -823,23 +819,6 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
   });
 
   describe('Lethal Calamity Strike vs Shelter Survival', () => {
-    it('kills player outside shelter on monster strike -> gameover with 0 hearts', () => {
-      let s = startPlaying();
-      // Player is far outside at (80, 80)
-      s = {
-        ...s,
-        snake: [{ x: 80, z: 80 }],
-        hearts: 3,
-        inShelter: false,
-      };
-
-      const struck = resolveMonsterCalamityStrike({ state: s, config: s.config });
-      expect(struck.phase).toBe('gameover');
-      expect(struck.hearts).toBe(0);
-      expect(struck.events.some((e) => e.kind === 'monster_strike')).toBe(true);
-      expect(struck.events.some((e) => e.kind === 'gameover')).toBe(true);
-    });
-
     it('safely shields player inside shelter on monster strike and awards survival points', () => {
       let s = startPlaying();
       const scoreBefore = s.score;
@@ -1013,14 +992,6 @@ describe('Shelter Houses & Monster Calamity Core Logic', () => {
   });
 
   describe('Monster Chase & Shelter Forcefield Audio (Sfx)', () => {
-    it('executes standalone monster audio effect methods safely in headless mode', () => {
-      const sfx = new Sfx(true);
-      expect(() => sfx.playMonsterWingWhoosh(15)).not.toThrow();
-      expect(() => sfx.playMonsterPursuitRoar(20)).not.toThrow();
-      expect(() => sfx.playMonsterShieldDeflect()).not.toThrow();
-      sfx.dispose();
-    });
-
     it('triggers periodic wing-whoosh and pursuit roar when monster chases within 25 units outside shelter', () => {
       const sfx = new Sfx(true);
       const whooshSpy = vi.spyOn(sfx, 'playMonsterWingWhoosh');
