@@ -27,10 +27,9 @@ import {
 } from 'three';
 import {
   CASTLE_ACTIVITIES,
-  CASTLE_ROYAL_SETS,
   INTERIOR_SPOTS,
-  SIGNATURE_PALACE_KINDS,
   castleActivityPerformTicks,
+  getCastleOutfits,
 } from '../core/castleInterior';
 import { getCastleTreasure, type CastleTreasure } from '../core/castleTreasures';
 import type {
@@ -275,7 +274,7 @@ export class CastleActivityProps3D {
     const creamMat = this.stdMat(0xfff6fb, { roughness: 0.35 });
 
     this.buildBirthdayCorner(pal, goldMat, velvetMat, creamMat);
-    this.buildWardrobe(goldMat, creamMat);
+    this.buildWardrobe(kind, goldMat, creamMat);
     this.buildHarpAndStool(goldMat, velvetMat);
     this.buildTreasureChest(goldMat, treasure);
     this.buildSwing(pal, goldMat);
@@ -483,7 +482,11 @@ export class CastleActivityProps3D {
     }
   }
 
-  private buildWardrobe(goldMat: MeshStandardMaterial, creamMat: MeshStandardMaterial): void {
+  private buildWardrobe(
+    kind: ShelterKind,
+    goldMat: MeshStandardMaterial,
+    creamMat: MeshStandardMaterial,
+  ): void {
     const wx = WARDROBE_POS.x;
     const wz = WARDROBE_POS.z;
     const wGroup = new Group();
@@ -523,14 +526,21 @@ export class CastleActivityProps3D {
 
     const miniGownGeo = this.trackGeo(new ConeGeometry(0.32, 1.35, 12));
     const miniBodiceGeo = this.trackGeo(new SphereGeometry(0.16, 10, 8));
-    for (let i = 0; i < 5; i++) {
-      const k = SIGNATURE_PALACE_KINDS[i % SIGNATURE_PALACE_KINDS.length]!;
-      const hex = CASTLE_ROYAL_SETS[k].gownPrimaryHex;
-      const gMat = this.stdMat(hex, { emissive: hex, emissiveIntensity: 0.25 });
+    const palaceOutfits = getCastleOutfits(kind);
+    for (let i = 0; i < palaceOutfits.length; i++) {
+      const outfit = palaceOutfits[i]!;
+      const gMat = this.stdMat(outfit.primaryHex, {
+        emissive: outfit.primaryHex,
+        emissiveIntensity: 0.25,
+      });
+      const bMat = this.stdMat(outfit.secondaryHex, {
+        emissive: outfit.secondaryHex,
+        emissiveIntensity: 0.22,
+      });
       const gz = -1.4 + i * 0.7;
       const skirt = new Mesh(miniGownGeo, gMat);
       skirt.position.set(0.08, 4.15, gz);
-      const top = new Mesh(miniBodiceGeo, gMat);
+      const top = new Mesh(miniBodiceGeo, bMat);
       top.position.set(0.08, 4.88, gz);
       wGroup.add(skirt, top);
     }

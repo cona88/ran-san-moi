@@ -49,6 +49,44 @@
   line-height: 1.25;
 }
 
+.princess-variant-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.princess-variant-dot {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 240, 210, 0.52);
+  background: linear-gradient(
+    135deg,
+    var(--swatch-accent, #fff) 15%,
+    var(--swatch-color, #ff69b4) 75%
+  );
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.princess-variant-dot:hover {
+  transform: scale(1.18);
+  border-color: #fff5d6;
+}
+
+.princess-variant-dot[aria-pressed='true'] {
+  transform: scale(1.16);
+  border-color: #fff5d6;
+  box-shadow:
+    0 0 0 1.5px #f8c983,
+    0 0 8px var(--swatch-color, #f8c983);
+}
+
 .princess-style-customize,
 .princess-style-chip {
   font: inherit;

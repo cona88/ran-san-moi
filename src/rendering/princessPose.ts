@@ -315,6 +315,91 @@ export function poseCastleGlide(out: FairyPose, t: number, speedNorm: number, sc
   poseFlight(out, t, speedNorm, 0.35 * scale + bob * 0.55, 12.8);
 }
 
+/** Seated driving pose inside an outdoor Chicken Kart or Royal Flower Kart. */
+export function poseKartDrive(
+  out: FairyPose,
+  t: number,
+  speedNorm: number,
+  steerTurn: number,
+  seatWorldY: number,
+  scale: number,
+): void {
+  resetPose(out);
+  const engineBounce = Math.sin(t * (11 + speedNorm * 7)) * (0.016 + 0.022 * speedNorm);
+  out.baseY = seatWorldY - FAIRY_SIT_HIP_MODEL_Y * scale + engineBounce;
+
+  out.legFrontX = -1.32;
+  out.legBackX = -1.32;
+  out.kneeFrontX = 1.18;
+  out.kneeBackX = 1.18;
+  out.legFrontZ = -0.06;
+  out.legBackZ = 0.06;
+
+  // Both hands reach forward onto the steering wheel and turn with steering input.
+  const wheelTurn = Math.max(-0.45, Math.min(0.45, steerTurn));
+  out.leftArmX = -0.82 + wheelTurn * 0.18;
+  out.rightArmX = -0.82 - wheelTurn * 0.18;
+  out.leftArmZ = -0.18;
+  out.rightArmZ = 0.18;
+  out.leftElbowX = -0.62 - wheelTurn * 0.14;
+  out.rightElbowX = -0.62 + wheelTurn * 0.14;
+  out.leftElbowZ = 0.18;
+  out.rightElbowZ = -0.18;
+
+  out.bodyPitch = 0.06 + speedNorm * 0.07;
+  out.bodyRoll = -wheelTurn * 0.28;
+  out.bodyTwist = wheelTurn * 0.16;
+  out.headPitch = -0.12;
+  out.headYaw = -wheelTurn * 0.35 + Math.sin(t * 1.9) * 0.06;
+  out.headRoll = -wheelTurn * 0.18;
+
+  out.skirtDrape = 1;
+  out.happy = 0.92;
+  out.mouthOpen = speedNorm > 0.65 ? 0.32 : 0.1;
+  out.wingRate = 6.2 + speedNorm * 4.5;
+  out.wingAmp = 0.16 + speedNorm * 0.1;
+}
+
+/** Standing outdoor makeup pose with 3D hand mirror & powder puff on meadow grass. */
+export function poseOutdoorMakeup(
+  out: FairyPose,
+  performSec: number,
+  t: number,
+  scale: number,
+): void {
+  resetPose(out);
+  const p = Math.max(0, performSec);
+  const activeEnv = 1 - smoothstep(1.35, 1.75, p);
+  out.baseY = scale * (0.014 + 0.008 * Math.sin(t * 3.2));
+
+  out.legFrontX = -0.12;
+  out.legFrontZ = 0.03;
+  out.kneeFrontX = 0.16;
+  out.legBackX = 0.04;
+  out.legBackZ = 0.03;
+  out.kneeBackX = 0.07;
+
+  out.rightArmX = lerp(-0.04, -0.92, activeEnv);
+  out.rightArmZ = lerp(0.26, 0.16, activeEnv);
+  out.rightElbowX = lerp(-0.26, -1.98 + 0.16 * Math.sin(10 * p), activeEnv);
+  out.rightElbowZ = lerp(-0.1, -0.35, activeEnv);
+
+  out.leftArmX = lerp(-0.06, -0.98, activeEnv);
+  out.leftArmZ = lerp(-0.24, 0.2, activeEnv);
+  out.leftElbowX = lerp(-0.26, -1.58, activeEnv);
+  out.leftElbowZ = lerp(0.08, 0.22, activeEnv);
+
+  out.bodyRoll = 0.04 * Math.sin(t * 2.6);
+  out.headYaw = lerp(0, 0.22, activeEnv);
+  out.headRoll = lerp(0, 0.14, activeEnv);
+  out.headPitch = -0.13;
+  out.happy = 0.95;
+  out.wingRate = 5.2;
+  out.wingAmp = 0.28;
+  out.propPuff = p < 1.55 ? 1 : 0;
+  out.propMirror = p < 1.55 ? 1 : 0;
+}
+
 function gesture(t: number, start: number, ready: number, release: number, end: number): number {
   return smoothstep(start, ready, t) * (1 - smoothstep(release, end, t));
 }

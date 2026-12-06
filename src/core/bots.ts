@@ -644,9 +644,9 @@ export function stepBots(params: {
   readonly config: GameConfig;
   readonly difficulty?: Difficulty;
   readonly rng: RngState;
-}): { bots: BotSnake[]; orbs: WorldOrb[]; rng: RngState } {
+}): { bots: BotSnake[]; orbs: readonly WorldOrb[]; rng: RngState } {
   if (params.bots.length === 0) {
-    return { bots: [], orbs: [...params.orbs], rng: params.rng };
+    return { bots: [], orbs: params.orbs, rng: params.rng };
   }
 
   let rng = params.rng;
@@ -770,7 +770,7 @@ export function stepBots(params: {
   });
 
   let nextOrbs =
-    eatenOrbIds.size > 0 ? params.orbs.filter((o) => !eatenOrbIds.has(o.id)) : [...params.orbs];
+    eatenOrbIds.size > 0 ? params.orbs.filter((o) => !eatenOrbIds.has(o.id)) : params.orbs;
 
   // 3. Bot-vs-Bot progressive chomping (stronger bot bites up to 2 segments/tick)
   const defeatedIds = new Set<number>();

@@ -1,3 +1,4 @@
+import { CASTLE_ROYAL_SETS } from '../core/castleInterior';
 import { getNearbyOutdoorActivity } from '../core/outdoorActivities';
 import type { GameState, OutdoorActivityId } from '../core/types';
 import { el } from './dom';
@@ -83,10 +84,19 @@ export class OutdoorActivitiesUI {
     const progress = run
       ? `${run.nextCheckpointIndex}/${site.checkpoints.length} · ${seconds}s`
       : '';
+    const styleKind = run ? site.checkpointStyles?.[run.nextCheckpointIndex] : undefined;
+    const styleSet = styleKind ? CASTLE_ROYAL_SETS[styleKind] : undefined;
+    const stylePreview = styleSet
+      ? site.princessPlayground === 'makeup'
+        ? `${styleSet.makeupEmoji} ${styleSet.makeupNameVi}`
+        : `${styleSet.outfitEmoji} ${styleSet.outfitNameVi}`
+      : undefined;
     const hint = run
       ? ready && site.actionLabelVi
-        ? `${site.actionLabelVi} ngay!`
-        : `Mốc tiếp theo · ${Math.round(distance)} m`
+        ? `${site.actionLabelVi} ngay!${stylePreview ? ` (${stylePreview})` : ''}`
+        : stylePreview
+          ? `${stylePreview} · ${Math.round(distance)} m`
+          : `Mốc tiếp theo · ${Math.round(distance)} m`
       : site.descriptionVi;
     const key = `${site.id}|${progress}|${hint}|${angle}|${this.inputHint}`;
     if (key === this.lastKey) return;
@@ -111,7 +121,9 @@ export class OutdoorActivitiesUI {
     }
     this.start.textContent = state.outdoorActivities.completedIds.includes(site.id)
       ? `Chơi lại · ${this.inputHint}`
-      : `Bắt đầu · ${this.inputHint}`;
+      : site.princessPlayground
+        ? `👸 Hóa Công Chúa · ${this.inputHint}`
+        : `Bắt đầu · ${this.inputHint}`;
     this.start.classList.toggle('hidden', Boolean(run));
     this.action.textContent = site.actionLabelVi ? `${site.actionLabelVi} · ${this.inputHint}` : '';
     this.action.classList.toggle('hidden', !run || !site.actionLabelVi);

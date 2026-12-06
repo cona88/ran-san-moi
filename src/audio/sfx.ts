@@ -377,7 +377,13 @@ export class Sfx {
         this.playStarTrailChimes([74, 72, 69], baseOffset, 0.26);
         return;
       case 'outdoor_start':
-        this.playStarTrailChimes([60, 67, 74], baseOffset, 0.23);
+        this.playStarTrailChimes(
+          event.outdoorActivityId === 'chicken_kart' || event.outdoorActivityId === 'royal_kart'
+            ? [67, 71, 74, 79]
+            : [60, 67, 74],
+          baseOffset,
+          0.26,
+        );
         return;
       case 'outdoor_action':
         if (event.outdoorActivityId === 'snow_play' || event.outdoorActivityId === 'swim') {
@@ -395,7 +401,13 @@ export class Sfx {
           );
         } else {
           this.playStarTrailChimes(
-            event.outdoorActivityId === 'royal' ? [64, 76] : [79],
+            event.outdoorActivityId === 'royal'
+              ? [64, 76]
+              : event.outdoorActivityId === 'meadow_makeup' ||
+                  event.outdoorActivityId === 'dress_up' ||
+                  event.outdoorActivityId === 'fashion_runway'
+                ? [72, 76, 84]
+                : [79],
             baseOffset,
           );
         }
@@ -1758,7 +1770,11 @@ export class Sfx {
     }
   }
 
-  private playFantasyVistaTheme(notes: readonly number[], firstVisit: boolean, offset: number): void {
+  private playFantasyVistaTheme(
+    notes: readonly number[],
+    firstVisit: boolean,
+    offset: number,
+  ): void {
     const gain = firstVisit ? 0.108 : 0.059;
     const root = notes[0]!;
     this.scheduleTones(offset, [

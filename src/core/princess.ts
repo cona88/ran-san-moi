@@ -65,7 +65,7 @@ export function princessOrbitRadius(shelter: ShelterHouse): number {
 
 /** Nearest castle/shelter the princess is currently touring, if any. */
 export function findTourShelter(state: GameState, head: Vec2): ShelterHouse | null {
-  if (state.princessStage !== 'princess') return null;
+  if (state.princessStage !== 'princess' || state.outdoorActivities?.active !== null) return null;
   let best: ShelterHouse | null = null;
   let bestDist = Infinity;
   for (const s of state.shelters ?? []) {
@@ -248,6 +248,27 @@ export function stepPrincess(state: GameState, prevHead: Vec2): GameState {
   }
 
   // stage === 'princess'
+  const inOutdoorPlayground = Boolean(
+    state.outdoorActivities?.active &&
+    state.outdoorActivities.sites.some(
+      (s) => s.id === state.outdoorActivities.active?.siteId && s.princessPlayground,
+    ),
+  );
+  if (inOutdoorPlayground) {
+    if (
+      state.princessAltitude === 0 &&
+      state.princessTourShelterId === null &&
+      state.princessTourAngle === 0
+    ) {
+      return state;
+    }
+    return {
+      ...state,
+      princessAltitude: 0,
+      princessTourShelterId: null,
+      princessTourAngle: 0,
+    };
+  }
   if (state.monsterEvent.phase !== 'idle') {
     return beginMonsterReturn(state, head);
   }

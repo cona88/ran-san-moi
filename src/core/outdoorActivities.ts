@@ -1,5 +1,7 @@
 import { getRegionAt } from './adventure';
+import { CASTLE_ROYAL_SETS } from './castleInterior';
 import { DEFAULT_CONFIG } from './config';
+import { PRINCESS_RETURN_TICKS, PRINCESS_TRANSFORM_TICKS } from './princess';
 import { appendEvents, applyXpAndScore, type EventDraft } from './quests';
 import { distanceSq } from './systems/arena';
 import { distancePointToSegment } from './systems/collision';
@@ -10,6 +12,8 @@ import type {
   OutdoorActivityId,
   OutdoorActivityRun,
   OutdoorActivitySite,
+  RoyalWardrobeState,
+  ShelterKind,
   Vec2,
 } from './types';
 
@@ -217,11 +221,112 @@ const ACTIVITY_DEFINITIONS: readonly OutdoorDefinition[] = [
     rewardScore: 210,
     actionLabelVi: 'Đón đom đóm',
   },
+  {
+    id: 'chicken_kart',
+    regionId: 'royal_citadel',
+    nameVi: 'Đua Xe Gà Công Chúa',
+    icon: '🐔',
+    descriptionVi: 'Bước vào sân cỏ trống để hóa Công Chúa, lái xe gà vàng vượt qua các cổng cờ!',
+    colorHex: 0xffca3a,
+    princessPlayground: 'chicken_kart',
+    start: [-41, 16],
+    checkpoints: [
+      [-51, 9],
+      [-54, -4],
+      [-49, -15],
+      [-42, -3],
+    ],
+    durationSeconds: 30,
+    rewardScore: 250,
+  },
+  {
+    id: 'royal_kart',
+    regionId: 'crystal_sanctum',
+    nameVi: 'Đua Xe Hoa Công Chúa',
+    icon: '🏎️',
+    descriptionVi: 'Đi vào đường đua trống để hóa Công Chúa lái xe hoa hồng qua các cổng pha lê!',
+    colorHex: 0xff7eb6,
+    princessPlayground: 'royal_kart',
+    start: [-35, 126],
+    checkpoints: [
+      [-20, 132],
+      [-35, 144],
+      [-21, 155],
+      [-36, 161],
+    ],
+    durationSeconds: 30,
+    rewardScore: 260,
+  },
+  {
+    id: 'meadow_makeup',
+    regionId: 'candy_highlands',
+    nameVi: 'Tiệm Trang Điểm Công Chúa',
+    icon: '💄',
+    descriptionVi:
+      'Bước vào tiệm gương thần ngoài trời để hóa Công Chúa, tô phấn hồng và đội vương miện!',
+    colorHex: 0xff70a6,
+    princessPlayground: 'makeup',
+    actionLabelVi: 'Trang điểm',
+    checkpointStyles: ['candy', 'blossom', 'starlight', 'princess'],
+    start: [148, -44],
+    checkpoints: [
+      [164, -46],
+      [176, -56],
+      [162, -66],
+      [148, -58],
+    ],
+    durationSeconds: 34,
+    rewardScore: 240,
+  },
+  {
+    id: 'dress_up',
+    regionId: 'blossom_valley',
+    nameVi: 'Vườn Thay Quần Áo Công Chúa',
+    icon: '👗',
+    descriptionVi: 'Đi vào vườn thời trang trống để hóa Công Chúa và xoay vòng thử váy dạ hội mới!',
+    colorHex: 0xff85c0,
+    princessPlayground: 'dress_up',
+    actionLabelVi: 'Thay váy',
+    checkpointStyles: ['blossom', 'candy', 'mermaid', 'princess'],
+    start: [-156, -44],
+    checkpoints: [
+      [-172, -46],
+      [-182, -58],
+      [-168, -68],
+      [-154, -60],
+    ],
+    durationSeconds: 34,
+    rewardScore: 250,
+  },
+  {
+    id: 'fashion_runway',
+    regionId: 'mushroom_woods',
+    nameVi: 'Sàn Diễn Thời Trang Công Chúa',
+    icon: '👠',
+    descriptionVi:
+      'Bước lên thảm hồng giữa bãi cỏ trống để hóa Công Chúa, diện váy vương miện và tạo dáng!',
+    colorHex: 0xf497da,
+    princessPlayground: 'runway',
+    actionLabelVi: 'Tạo dáng',
+    checkpointStyles: ['fairy', 'crystal', 'starlight', 'princess'],
+    start: [-52, -168],
+    checkpoints: [
+      [-68, -174],
+      [-76, -188],
+      [-58, -194],
+      [-46, -182],
+    ],
+    durationSeconds: 34,
+    rewardScore: 260,
+  },
 ];
 
 const START_RADIUS = 6.5;
+const PRINCESS_PLAYGROUND_START_RADIUS = 7.4;
 const ACTION_RADIUS = 5.4;
 const ACTION_COOLDOWN_TICKS = 6;
+const PLAYGROUND_POSE_TICKS = 36;
+const PLAYGROUND_AUTO_DWELL_TICKS = 10;
 
 function onMap(
   [x, z]: Coordinates,
@@ -256,9 +361,11 @@ export function createOutdoorActivities(config: GameConfig): OutdoorActivitiesSt
     const site: OutdoorActivitySite = {
       ...metadata,
       start: onMap(start, metadata.regionId, scale),
-      startRadius: START_RADIUS * radiusScale,
+      startRadius:
+        (metadata.princessPlayground ? PRINCESS_PLAYGROUND_START_RADIUS : START_RADIUS) *
+        radiusScale,
       checkpoints: checkpoints.map((pos) => onMap(pos, metadata.regionId, scale)),
-      checkpointRadius: (metadata.actionLabelVi ? ACTION_RADIUS : 4.3) * radiusScale,
+      checkpointRadius: (metadata.actionLabelVi ? ACTION_RADIUS : 4.5) * radiusScale,
       durationTicks: Math.ceil((durationSeconds * 1000) / Math.max(1, config.baseTick)),
     };
     const playable = [site.start, ...site.checkpoints].every(
@@ -268,7 +375,175 @@ export function createOutdoorActivities(config: GameConfig): OutdoorActivitiesSt
     );
     return playable ? [site] : [];
   });
-  return { sites, active: null, completedIds: [] };
+  return { sites, active: null, completedIds: [], autoEntryBlockedId: null };
+}
+
+export function getActivePrincessPlaygroundSite(state: GameState): OutdoorActivitySite | null {
+  const active = state.outdoorActivities?.active;
+  if (!active) return null;
+  const site = state.outdoorActivities.sites.find(({ id }) => id === active.siteId);
+  return site?.princessPlayground ? site : null;
+}
+
+export function isOutdoorPrincessPlayground(state: GameState): boolean {
+  return getActivePrincessPlaygroundSite(state) !== null;
+}
+
+function unlockWardrobeStyle(wardrobe: RoyalWardrobeState, kind: ShelterKind): RoyalWardrobeState {
+  return wardrobe.unlockedKinds.includes(kind)
+    ? wardrobe
+    : { ...wardrobe, unlockedKinds: [...wardrobe.unlockedKinds, kind] };
+}
+
+function finishPlaygroundTransform(
+  state: GameState,
+  run: OutdoorActivityRun,
+  siteId: OutdoorActivityId,
+): GameState {
+  const nextActivities: OutdoorActivitiesState = {
+    ...state.outdoorActivities,
+    active: null,
+    autoEntryBlockedId: siteId,
+  };
+  if (run.transformedToPrincess && state.princessStage === 'princess') {
+    return {
+      ...state,
+      outdoorActivities: nextActivities,
+      princessStage: 'returning',
+      princessTicks: PRINCESS_RETURN_TICKS,
+      princessMaxTicks: PRINCESS_RETURN_TICKS,
+      princessAltitude: 0.45,
+      princessTourShelterId: null,
+      princessTourAngle: 0,
+    };
+  }
+  return { ...state, outdoorActivities: nextActivities };
+}
+
+function startOutdoorSite(state: GameState, site: OutdoorActivitySite): GameState {
+  const activities = state.outdoorActivities;
+  const isPlayground = Boolean(site.princessPlayground);
+  const transformedToPrincess = isPlayground && (state.princessStage ?? 'snake') !== 'princess';
+  let working = state;
+  const drafts: EventDraft[] = [];
+
+  if (isPlayground) {
+    const defaultStyle: ShelterKind = site.checkpointStyles?.[0] ?? 'princess';
+    let wardrobe = unlockWardrobeStyle(working.wardrobe, defaultStyle);
+    if (wardrobe.equippedOutfit === null) {
+      wardrobe = { ...wardrobe, equippedOutfit: defaultStyle };
+    }
+    if (wardrobe.equippedMakeup === null) {
+      wardrobe = { ...wardrobe, equippedMakeup: defaultStyle };
+    }
+    working = {
+      ...working,
+      wardrobe,
+      princessStage: 'princess',
+      princessTicks: 0,
+      princessMaxTicks: PRINCESS_TRANSFORM_TICKS,
+      princessAltitude: 0,
+      princessTourShelterId: null,
+      princessTourAngle: 0,
+      isDashing: false,
+      sprayActiveTicks: 0,
+      butterflyStage: 'caterpillar',
+      butterflyTicks: 0,
+      butterflyAltitude: 0,
+      butterflyLanding: false,
+      butterflyHold: false,
+    };
+    if (transformedToPrincess) {
+      drafts.push({
+        kind: 'princess_transform',
+        cell: site.start,
+        messageVi: `👸 Bé bước vào ${site.nameVi} và hóa thành Công Chúa xinh đẹp! ✨`,
+      });
+    }
+  }
+
+  drafts.push({
+    kind: 'outdoor_start',
+    outdoorActivityId: site.id,
+    cell: site.start,
+    messageVi: site.descriptionVi,
+  });
+
+  const ev = appendEvents(working.events, working.eventSeq, drafts);
+  return {
+    ...working,
+    ...ev,
+    outdoorActivities: {
+      ...activities,
+      autoEntryBlockedId: null,
+      active: {
+        siteId: site.id,
+        nextCheckpointIndex: 0,
+        ticksRemaining: site.durationTicks,
+        transformedToPrincess,
+        dwellTicks: 0,
+      },
+    },
+  };
+}
+
+function applyPlaygroundStationStyle(
+  state: GameState,
+  site: OutdoorActivitySite,
+  checkpointIndex: number,
+  cell: Vec2,
+): { state: GameState; poseKind?: 'makeup' | 'change_outfit' } {
+  const styleKind = site.checkpointStyles?.[checkpointIndex];
+  const playground = site.princessPlayground;
+  if (!styleKind || !playground) return { state };
+
+  const set = CASTLE_ROYAL_SETS[styleKind];
+  let wardrobe = unlockWardrobeStyle(state.wardrobe, styleKind);
+  let poseKind: 'makeup' | 'change_outfit' | undefined;
+  let draft: EventDraft | undefined;
+
+  if (playground === 'makeup') {
+    wardrobe = { ...wardrobe, equippedMakeup: styleKind };
+    poseKind = 'makeup';
+    draft = {
+      kind: 'castle_item_equipped',
+      cell,
+      cosmeticSlot: 'makeup',
+      shelterKind: styleKind,
+      messageVi: `💄 Trang điểm ${set.makeupNameVi}!`,
+    };
+  } else if (playground === 'dress_up') {
+    wardrobe = { ...wardrobe, equippedOutfit: styleKind };
+    poseKind = 'change_outfit';
+    draft = {
+      kind: 'castle_item_equipped',
+      cell,
+      cosmeticSlot: 'outfit',
+      shelterKind: styleKind,
+      messageVi: `👗 Bé thay ${set.outfitNameVi}!`,
+    };
+  } else if (playground === 'runway') {
+    wardrobe = {
+      ...wardrobe,
+      equippedOutfit: styleKind,
+      equippedMakeup: styleKind,
+      equippedWeapon: styleKind,
+    };
+    poseKind = 'change_outfit';
+    draft = {
+      kind: 'castle_item_equipped',
+      cell,
+      cosmeticSlot: 'outfit',
+      shelterKind: styleKind,
+      messageVi: `👠 Trình diễn ${set.outfitNameVi} & ${set.makeupNameVi}!`,
+    };
+  }
+
+  const nextState = { ...state, wardrobe };
+  return {
+    state: draft ? emit(nextState, draft) : nextState,
+    poseKind,
+  };
 }
 
 export function getNearbyOutdoorActivity(state: GameState): OutdoorActivitySite | null {
@@ -294,8 +569,9 @@ export function getNearbyOutdoorActivity(state: GameState): OutdoorActivitySite 
 }
 
 export function cancelOutdoorActivity(state: GameState): GameState {
-  if (state.outdoorActivities.active === null) return state;
-  return { ...state, outdoorActivities: { ...state.outdoorActivities, active: null } };
+  const run = state.outdoorActivities.active;
+  if (run === null) return state;
+  return finishPlaygroundTransform(state, run, run.siteId);
 }
 
 function emit(state: GameState, draft: EventDraft): GameState {
@@ -308,24 +584,33 @@ function advance(
   run: OutdoorActivityRun,
   cell: Vec2,
 ): GameState {
+  const styled = applyPlaygroundStationStyle(state, site, run.nextCheckpointIndex, cell);
+  const working = styled.state;
   const next = run.nextCheckpointIndex + 1;
   if (next < site.checkpoints.length) {
     return emit(
       {
-        ...state,
+        ...working,
         outdoorActivities: {
-          ...state.outdoorActivities,
-          active: { ...run, nextCheckpointIndex: next },
+          ...working.outdoorActivities,
+          active: {
+            ...run,
+            nextCheckpointIndex: next,
+            dwellTicks: 0,
+            ...(styled.poseKind
+              ? { poseKind: styled.poseKind, poseTicks: PLAYGROUND_POSE_TICKS }
+              : {}),
+          },
         },
       },
       { kind: 'outdoor_progress', outdoorActivityId: site.id, cell },
     );
   }
 
-  const { completedIds } = state.outdoorActivities;
+  const { completedIds } = working.outdoorActivities;
   const firstCompletion = !completedIds.includes(site.id);
   const points = firstCompletion ? site.rewardScore : 0;
-  const reward = emit(state, {
+  const reward = emit(working, {
     kind: 'outdoor_complete',
     outdoorActivityId: site.id,
     cell,
@@ -334,22 +619,22 @@ function advance(
       ? `Hoàn thành ${site.nameVi}! +${points} điểm.`
       : `Lại về đích ở ${site.nameVi}!`,
   });
+  const finished = finishPlaygroundTransform(reward, run, site.id);
   return {
-    ...reward,
+    ...finished,
     ...applyXpAndScore({
-      score: state.score,
-      best: state.best,
-      level: state.level,
-      xp: state.xp,
+      score: working.score,
+      best: working.best,
+      level: working.level,
+      xp: working.xp,
       gainXp: firstCompletion ? 4 : 0,
       points,
       cell,
-      events: reward.events,
-      eventSeq: reward.eventSeq,
+      events: finished.events,
+      eventSeq: finished.eventSeq,
     }),
     outdoorActivities: {
-      ...state.outdoorActivities,
-      active: null,
+      ...finished.outdoorActivities,
       completedIds: firstCompletion ? [...completedIds, site.id] : completedIds,
     },
   };
@@ -364,21 +649,7 @@ export function interactOutdoorActivity(state: GameState, siteId?: OutdoorActivi
   if (run === null) {
     const site = getNearbyOutdoorActivity(state);
     if (!site || (siteId !== undefined && site.id !== siteId)) return state;
-    return emit(
-      {
-        ...state,
-        outdoorActivities: {
-          ...activities,
-          active: { siteId: site.id, nextCheckpointIndex: 0, ticksRemaining: site.durationTicks },
-        },
-      },
-      {
-        kind: 'outdoor_start',
-        outdoorActivityId: site.id,
-        cell: site.start,
-        messageVi: site.descriptionVi,
-      },
-    );
+    return startOutdoorSite(state, site);
   }
   if (siteId !== undefined && siteId !== run.siteId) return state;
   const site = activities.sites.find(({ id }) => id === run.siteId);
@@ -407,26 +678,65 @@ export function interactOutdoorActivity(state: GameState, siteId?: OutdoorActivi
 }
 
 export function stepOutdoorActivities(state: GameState, previousHead?: Vec2): GameState {
+  const head = state.snake[0];
   const run = state.outdoorActivities.active;
-  if (run === null) return state;
+  if (run === null) {
+    if (!head || state.phase !== 'playing' || state.castleInterior !== null) return state;
+    const blockedId = state.outdoorActivities.autoEntryBlockedId ?? null;
+    let working = state;
+    if (blockedId !== null) {
+      const blockedSite = working.outdoorActivities.sites.find(({ id }) => id === blockedId);
+      if (
+        !blockedSite ||
+        distanceSq(head, blockedSite.start) > (blockedSite.startRadius + 1.2) ** 2
+      ) {
+        working = {
+          ...working,
+          outdoorActivities: { ...working.outdoorActivities, autoEntryBlockedId: null },
+        };
+      }
+    }
+    if (working.starTrails.active !== null) return working;
+    const currentBlocked = working.outdoorActivities.autoEntryBlockedId ?? null;
+    const autoSite = working.outdoorActivities.sites.find(
+      (site) =>
+        site.princessPlayground !== undefined &&
+        site.id !== currentBlocked &&
+        distancePointToSegment(site.start, previousHead ?? head, head) <= site.startRadius * 0.92,
+    );
+    return autoSite ? startOutdoorSite(working, autoSite) : working;
+  }
   if (state.castleInterior !== null || state.phase === 'gameover')
     return cancelOutdoorActivity(state);
   if (state.phase !== 'playing') return state;
 
   const site = state.outdoorActivities.sites.find(({ id }) => id === run.siteId);
   const checkpoint = site?.checkpoints[run.nextCheckpointIndex];
-  const head = state.snake[0];
   if (!site || !checkpoint || !head) return cancelOutdoorActivity(state);
 
-  const nextRun = { ...run, ticksRemaining: run.ticksRemaining - 1 };
+  const inStationRadius = distanceSq(head, checkpoint) <= site.checkpointRadius ** 2;
+  const dwellTicks = inStationRadius ? (run.dwellTicks ?? 0) + 1 : 0;
+  const poseTicks = Math.max(0, (run.poseTicks ?? 0) - 1);
+  const nextRun: OutdoorActivityRun = {
+    ...run,
+    ticksRemaining: run.ticksRemaining - 1,
+    dwellTicks,
+    ...(poseTicks > 0 && run.poseKind ? { poseKind: run.poseKind, poseTicks } : { poseTicks: 0 }),
+  };
   const reachesTarget =
-    !site.actionLabelVi &&
-    distancePointToSegment(checkpoint, previousHead ?? head, head) <= site.checkpointRadius;
+    (!site.actionLabelVi &&
+      distancePointToSegment(checkpoint, previousHead ?? head, head) <= site.checkpointRadius) ||
+    (Boolean(site.princessPlayground) &&
+      Boolean(site.actionLabelVi) &&
+      dwellTicks >= PLAYGROUND_AUTO_DWELL_TICKS);
   if (
     reachesTarget &&
     (nextRun.ticksRemaining > 0 || run.nextCheckpointIndex === site.checkpoints.length - 1)
   ) {
-    return advance(state, site, nextRun, checkpoint);
+    const baseState = site.actionLabelVi
+      ? emit(state, { kind: 'outdoor_action', outdoorActivityId: site.id, cell: checkpoint })
+      : state;
+    return advance(baseState, site, nextRun, checkpoint);
   }
   if (nextRun.ticksRemaining <= 0) {
     return emit(cancelOutdoorActivity(state), {
@@ -450,6 +760,10 @@ export function outdoorSpeedMultiplier(state: GameState): number {
   switch (site.id) {
     case 'ski':
       return 1.44;
+    case 'chicken_kart':
+      return 1.18;
+    case 'royal_kart':
+      return 1.22;
     case 'surf':
       return 1.32;
     case 'swim':
@@ -458,7 +772,9 @@ export function outdoorSpeedMultiplier(state: GameState): number {
       return 1.16;
     default:
       return site.actionLabelVi && distanceSq(head, target) <= (site.checkpointRadius * 1.7) ** 2
-        ? 0.61
+        ? site.princessPlayground
+          ? 0.74
+          : 0.61
         : 1;
   }
 }

@@ -10,6 +10,7 @@ import {
   type GamePhase,
   type GameState,
   type Vec2,
+  type WorldOrb,
 } from './types';
 import {
   DEFAULT_CONFIG,
@@ -847,21 +848,25 @@ function step(state: GameState): GameState {
   // 3. Magnet attraction & orb consumption
   const magnetRadius = getMagnetRadius(working);
   const orbDrafts: EventDraft[] = [];
-  const remainingOrbs = [];
+  const orbs = working.orbs;
+  // The orb renderer can reuse its GPU buffers if this tick leaves the array unchanged.
+  let changedOrbs: WorldOrb[] | undefined;
   let gainedXp = 0;
   let orbPoints = 0;
   let orbCombo = working.combo;
   let orbBossGain = 0;
 
-  for (const orb of working.orbs) {
+  for (let i = 0; i < orbs.length; i++) {
+    const orb = orbs[i]!;
     const dx = nextHead.x - orb.x;
     const dz = nextHead.z - orb.z;
     if (Math.abs(dx) > magnetRadius || Math.abs(dz) > magnetRadius) {
-      remainingOrbs.push(orb);
+      changedOrbs?.push(orb);
       continue;
     }
     const dist = Math.hypot(dx, dz);
     if (dist <= magnetRadius) {
+      changedOrbs ??= orbs.slice(0, i);
       const pull =
         dist > 1e-5 ? Math.min(dist, Math.max(0.9, (magnetRadius - dist) * 0.25 + 0.75)) : 0;
       const nx = dist > 1e-5 ? orb.x + (dx / dist) * pull : orb.x;
@@ -882,10 +887,10 @@ function step(state: GameState): GameState {
         continue;
       }
 
-      remainingOrbs.push({ ...orb, x: nx, z: nz });
+      changedOrbs.push({ ...orb, x: nx, z: nz });
       continue;
     }
-    remainingOrbs.push(orb);
+    changedOrbs?.push(orb);
   }
 
   if (
@@ -917,7 +922,7 @@ function step(state: GameState): GameState {
     });
     working = {
       ...working,
-      orbs: remainingOrbs,
+      orbs: changedOrbs ?? orbs,
       combo: orbCombo,
       score: xpRes.score,
       best: xpRes.best,
@@ -934,8 +939,8 @@ function step(state: GameState): GameState {
         butterflyCharge: Math.min(100, working.butterflyCharge + orbDrafts.length * 6),
       };
     }
-  } else {
-    working = { ...working, orbs: remainingOrbs };
+  } else if (changedOrbs) {
+    working = { ...working, orbs: changedOrbs };
   }
 
   // 4. BrainQuest orb touch & timer countdown
@@ -1257,7 +1262,8 @@ function step(state: GameState): GameState {
   if (
     prevPrincessStage === 'transforming' &&
     working.princessStage === 'princess' &&
-    working.castleInterior === null
+    working.castleInterior === null &&
+    working.outdoorActivities.active === null
   ) {
     working = enterCastle(working, undefined, {
       nearestAnywhere: true,
@@ -1274,6 +1280,7 @@ function step(state: GameState): GameState {
   if (
     working.princessStage === 'princess' &&
     working.castleInterior === null &&
+    working.outdoorActivities.active === null &&
     working.targetHeading !== null
   ) {
     const exitedId = working.lastExitedShelterId ?? null;
@@ -1702,6 +1709,9 @@ export function reduce(state: GameState, action: GameAction): GameState {
       if (state.castleInterior !== null) {
         return state.princessStage === 'princess' ? togglePrincess(exitCastle(state)) : state;
       }
+      if (state.outdoorActivities.active !== null && state.princessStage === 'princess') {
+        return cancelOutdoorActivity(state);
+      }
       return togglePrincess(state);
 
     case 'enter_castle': {
@@ -1713,7 +1723,7 @@ export function reduce(state: GameState, action: GameAction): GameState {
       return exitCastle(state);
 
     case 'equip_castle_item':
-      return equipCastleItem(state, action.slot, action.kind);
+      return equipCastleItem(state, action.slot, action.kind, action.variant);
 
     case 'fit_princess_style':
       return fitPrincessStyle(state, action.styleKind);

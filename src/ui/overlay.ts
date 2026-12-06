@@ -35,6 +35,8 @@ const CONTROL_ICONS: readonly ControlIconItem[] = [
 
 const DEFAULT_PLAYER_NAME = 'Bé Tiên';
 const READY_SUBTITLE = `Phiêu lưu ${Object.keys(ADVENTURE_REGIONS).length} vùng đất • ${DEFAULT_SHELTERS.length} nơi trú ẩn • ${DEFAULT_LANDMARKS.length} kỳ quan`;
+const CONTROLLER_PROMPT = '🎮 Cắm/Bluetooth DualSense & bấm nút bất kỳ (hoặc dùng Phím)';
+type ControllerMode = 'disconnected' | 'dualsense' | 'gamepad';
 
 export interface OverlayThemeSync {
   onThemeChanged(theme: VisualTheme): void;
@@ -46,7 +48,6 @@ export interface OverlayThemeSync {
  */
 export class GameOverlay {
   private readonly rootEl: HTMLElement;
-  private readonly cardEl: HTMLElement;
   private readonly titleEl: HTMLElement;
   private readonly subtitleEl: HTMLElement;
   private readonly praiseEl: HTMLElement;
@@ -81,6 +82,8 @@ export class GameOverlay {
   private selectedTheme: VisualTheme;
   private selectedAgeProfile: AgeProfile;
   private currentPhase: GameState['phase'] = 'ready';
+  private controllerMode: ControllerMode = 'disconnected';
+  private controllerName = '';
   private recoveringAtCastle = false;
   private stateMode: GameMode = 'adventure';
   private stateDifficulty: Difficulty = 'normal';
@@ -113,7 +116,7 @@ export class GameOverlay {
     });
     this.controllerLine = el('div', {
       className: 'overlay-controller-pill disconnected',
-      text: '🎮 Cắm USB hoặc kết nối Bluetooth DualSense rồi bấm nút bất kỳ (hoặc chơi bằng Phím)',
+      text: CONTROLLER_PROMPT,
     });
     this.huntTipEl = el('div', {
       className: 'overlay-hunt-tip',
@@ -330,7 +333,7 @@ export class GameOverlay {
       this.secondaryBtn,
     );
 
-    this.cardEl = el(
+    const card = el(
       'div',
       { className: 'overlay-card' },
       this.titleEl,
@@ -350,7 +353,7 @@ export class GameOverlay {
       this.ctaHintEl,
     );
 
-    this.rootEl = el('div', { id: 'overlay' }, this.cardEl);
+    this.rootEl = el('div', { id: 'overlay' }, card);
     parent.appendChild(this.rootEl);
     this.renderSelections();
     this.renderAgeCards();
@@ -384,20 +387,23 @@ export class GameOverlay {
   }
 
   syncController(status: ControllerStatus): void {
+    const mode = !status.connected ? 'disconnected' : status.isDualSense ? 'dualsense' : 'gamepad';
+    const name = mode === 'gamepad' ? status.controllerName || 'Tay cầm' : '';
+    if (mode === this.controllerMode && name === this.controllerName) return;
+    this.controllerMode = mode;
+    this.controllerName = name;
     this.controllerLine.classList.toggle('connected', status.connected);
     this.controllerLine.classList.toggle('disconnected', !status.connected);
-    this.controllerLine.textContent = status.connected
-      ? status.isDualSense
-        ? '🎮 DualSense đã sẵn sàng! Bé có thể bấm ✕ để bắt đầu ngay.'
-        : `🎮 ${status.controllerName || 'Tay cầm'} đã kết nối! Bấm ✕ để bắt đầu.`
-      : '🎮 Cắm/Bluetooth DualSense & bấm nút bất kỳ (hoặc dùng Phím)';
+    this.controllerLine.textContent =
+      mode === 'disconnected'
+        ? CONTROLLER_PROMPT
+        : mode === 'dualsense'
+          ? '🎮 DualSense đã sẵn sàng! Bé có thể bấm ✕ để bắt đầu ngay.'
+          : `🎮 ${name} đã kết nối! Bấm ✕ để bắt đầu.`;
   }
 
   showReady(): void {
     this.currentPhase = 'ready';
-    this.rootEl.dataset['mode'] = this.selectedMode;
-    this.rootEl.dataset['difficulty'] = this.selectedDifficulty;
-    this.rootEl.dataset['ageProfile'] = this.selectedAgeProfile;
     this.titleEl.textContent = '✨ Vương Quốc Rắn Phép Thuật 3D';
     this.subtitleEl.textContent = READY_SUBTITLE;
     this.subtitleEl.classList.remove('hidden');
@@ -422,9 +428,6 @@ export class GameOverlay {
 
   showPaused(state: GameState): void {
     this.currentPhase = 'paused';
-    this.stateMode = state.mode;
-    this.stateDifficulty = state.difficulty;
-    this.statePlayerName = state.playerName;
     this.titleEl.textContent = '⏸ Tạm Dừng Phiêu Lưu';
     this.subtitleEl.classList.add('hidden');
     this.newBestBadge.classList.add('hidden');
@@ -591,7 +594,6 @@ export class GameOverlay {
   private renderSelections(): void {
     this.rootEl.dataset['mode'] = this.selectedMode;
     this.rootEl.dataset['difficulty'] = this.selectedDifficulty;
-    this.rootEl.dataset['ageProfile'] = this.selectedAgeProfile;
     for (const [id, btn] of this.modeButtons) {
       btn.classList.toggle('active', id === this.selectedMode);
     }

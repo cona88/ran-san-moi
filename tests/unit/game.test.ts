@@ -259,6 +259,30 @@ describe('continuous 360° movement & boundaries', () => {
 });
 
 describe('eating orbs & xp progression', () => {
+  it('reuses unaffected orbs and updates pulled orbs without modifying the input array', () => {
+    const state = start({ seed: 1 });
+    const config = { ...state.config, botCount: 0, orbTargetCount: 3 };
+    const orb = { z: 0, value: 1, colorHex: 0xffd43b, isLoot: false };
+    const distantOrbs = Object.freeze([
+      { ...orb, id: 1, x: 40 },
+      { ...orb, id: 2, x: 41 },
+      { ...orb, id: 3, x: 42 },
+    ]);
+    const quiet = { ...state, orbs: distantOrbs, config, bots: [] };
+    expect(reduce(quiet, { type: 'tick' }).orbs).toBe(distantOrbs);
+
+    const booster = { ...quiet.boosters.magnet, activeTicks: 10 };
+    const pullable = Object.freeze({ ...orb, id: 2, x: 5 });
+    const orbs = Object.freeze([distantOrbs[0]!, pullable, distantOrbs[2]!]);
+    const active = { ...quiet, orbs, boosters: { ...quiet.boosters, magnet: booster } };
+    const after = reduce(active, { type: 'tick' });
+    expect(after.orbs).not.toBe(orbs);
+    expect(after.orbs.map(({ id }) => id)).toEqual([1, 2, 3]);
+    expect(after.orbs[0]).toBe(orbs[0]);
+    expect(after.orbs[2]).toBe(orbs[2]);
+    expect(after.orbs[1]!.x).toBeLessThan(pullable.x);
+    expect(pullable.x).toBe(5);
+  });
   it('eats nearby orb, increases score, combo, xp, best, and emits eat_food', () => {
     const s = start({ seed: 1, best: 0 });
     const after = makeOrbAhead(s, 0.5, 1, false);

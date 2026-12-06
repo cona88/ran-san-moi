@@ -559,7 +559,7 @@ export function resolveMonsterCalamityStrike(params: {
 
   // Player is safely sheltered!
   const survivingBots: BotSnake[] = [];
-  let orbs = [...state.orbs];
+  let orbs = state.orbs;
   let rng = state.rng;
   let botsDefeatedByCalamity = 0;
 
@@ -882,7 +882,7 @@ export function stepRoamingMonsters(state: GameState): GameState {
   let invulnTicks = state.invulnerableTicks;
   let scoreGain = 0;
   let enemiesDefeatedGain = 0;
-  let orbs = [...state.orbs];
+  let orbs = state.orbs;
   const newEventDrafts: EventDraft[] = [];
   const survivingMonsters: RoamingMonster[] = [];
   let isGameOver = false;

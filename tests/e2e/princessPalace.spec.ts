@@ -116,3 +116,52 @@ test('palace navigation wraps its labels and supports keyboard selection at lapt
   await page.keyboard.press('Space');
   await expect(princess).toHaveAttribute('aria-current', 'location');
 });
+
+test('can browse and equip 5 themed outfits inside a castle via swatches and cycle buttons', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await page.locator('#cta').click();
+  await page.keyboard.press('KeyT');
+  await page.locator('#castle-palace-tabs [data-palace-kind="mermaid"]').click({ timeout: 10_000 });
+  await expect(page.locator('#castle-boutique-bar')).toBeVisible();
+
+  const outfitCard = page.locator('#castle-boutique-bar .boutique-card[data-slot="outfit"]');
+  const swatches = outfitCard.locator('.boutique-swatch-btn');
+  await expect(swatches).toHaveCount(5);
+
+  const equippedNames = new Set<string>();
+  for (let v = 0; v < 5; v++) {
+    await swatches.nth(v).click();
+    await expect(swatches.nth(v)).toHaveAttribute('aria-pressed', 'true');
+    const name = (await outfitCard.locator('.boutique-item-name').textContent()) ?? '';
+    equippedNames.add(name.trim());
+    const variant = await page.evaluate(
+      () => window.__snakeGame?.getState().wardrobe.equippedOutfitVariant,
+    );
+    expect(variant).toBe(v);
+  }
+  expect(equippedNames.size).toBe(5);
+
+  // Also test cycling via the › / ‹ buttons across unlocked outfits
+  await outfitCard.locator('.boutique-cycle-btn.next').click();
+  await expect
+    .poll(() => page.evaluate(() => window.__snakeGame?.getState().wardrobe.equippedOutfit))
+    .toBe('castle');
+  await outfitCard.locator('.boutique-cycle-btn.prev').click();
+  await expect
+    .poll(() => page.evaluate(() => window.__snakeGame?.getState().wardrobe.equippedOutfit))
+    .toBe('mermaid');
+  await expect
+    .poll(() => page.evaluate(() => window.__snakeGame?.getState().wardrobe.equippedOutfitVariant))
+    .toBe(4);
+
+  expect(errors).toEqual([]);
+});

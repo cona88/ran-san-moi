@@ -22,6 +22,8 @@ export type {
   CastleInteractionKind,
   CastleInteriorState,
   CastleInteriorZone,
+  CastleOutfitSilhouette,
+  CastleOutfitSpec,
   CastleRoyalSet,
   Cell,
   Difficulty,
@@ -322,6 +324,25 @@ export {
   STAR_TRAIL_CHECKPOINT_RADIUS,
   stepStarTrails,
 } from './starTrails';
+export {
+  CASTLE_OUTFIT_COLLECTIONS,
+  CASTLE_OUTFIT_SILHOUETTES,
+  CASTLE_OUTFITS_PER_PALACE,
+  getCastleOutfitSpec,
+  getCastleOutfits,
+  getEquippedOutfitSpec,
+  normalizeOutfitVariant,
+} from './castleOutfits';
+export {
+  cancelOutdoorActivity,
+  createOutdoorActivities,
+  getActivePrincessPlaygroundSite,
+  getNearbyOutdoorActivity,
+  interactOutdoorActivity,
+  isOutdoorPrincessPlayground,
+  outdoorSpeedMultiplier,
+  stepOutdoorActivities,
+} from './outdoorActivities';
 export {
   ACTIVITY_ZONE_RADIUS,
   CASTLE_ACTIVITIES,

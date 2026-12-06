@@ -485,11 +485,11 @@ export const DEFAULT_LANDMARKS: readonly WorldLandmark[] = [
     radius: 24,
     isRealWonder: false,
     factShortVi:
-      'Cây thông sáng đèn giữa làng tuyết. Hãy tìm Kẹo Gậy, Chuông Vàng, Hộp Quà và Ngôi Sao Noel.',
+      'Vương quốc của Ông già Noel có xưởng quà, cây thông và khu vui chơi tuyết. Mở bản đồ, chọn Trò chơi để tìm Trượt Tuyết Noel hoặc Tung Tuyết Noel.',
     voiceAge6Vi:
-      'Chào bé đến Vùng Đất Noel! Bé thử tìm kẹo gậy, chuông vàng, hộp quà và ngôi sao quanh cây thông nhé!',
+      'Chào bé đến Vùng Đất Noel của Ông già Noel! Bé hãy khám phá xưởng quà, tìm quà quanh cây thông và cùng chơi tuyết nhé!',
     voiceAge9Vi:
-      'Tuyết rơi trên mái nhà, còn những dây đèn dẫn lối vào Vùng Đất Noel. Hãy khám phá quanh cây thông và thu thập bốn món đồ Giáng sinh nhé!',
+      'Tuyết rơi trên xưởng quà của Ông già Noel. Bé có thể săn quà quanh cây thông, trượt qua các cổng cờ hoặc chơi tung tuyết. Mở bản đồ và chọn Trò chơi để tìm đường đến khu vui chơi nhé!',
   },
 ];
 

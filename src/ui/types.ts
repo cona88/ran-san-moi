@@ -46,7 +46,7 @@ export interface GameUICallbacks {
   onExitCastle?(): void;
   onSwitchCastle?(delta: -1 | 1): void;
   onSelectCastle?(shelterId: string): void;
-  onEquipCastleItem?(slot: CastleCosmeticSlot, kind: ShelterKind | null): void;
+  onEquipCastleItem?(slot: CastleCosmeticSlot, kind: ShelterKind | null, variant?: number): void;
   onFitPrincessStyle?(kind: ShelterKind): void;
   onSetMermaidStory?(open: boolean): void;
   onSpeakMermaidStory?(): void;

@@ -35,7 +35,9 @@ import {
   CASTLE_ACTIVITIES,
   CASTLE_ROYAL_SETS,
   castleActivityPerformTicks,
+  getCastleOutfitSpec,
 } from '../core/castleInterior';
+import { getActivePrincessPlaygroundSite } from '../core/outdoorActivities';
 import type {
   CastleInteractionKind,
   GameState,
@@ -61,8 +63,13 @@ import {
   poseCastleIdle,
   poseCastleWalk,
   poseFlight,
+  poseKartDrive,
+  poseOutdoorMakeup,
   resetPose,
 } from './princessPose';
+
+const OUTDOOR_GROUND_Y = -0.39;
+const KART_SEAT_WORLD_Y = OUTDOOR_GROUND_Y + 0.72;
 
 /** Base hover height (world Y) of the pixie's feet when barely lifted. */
 export const PRINCESS_BASE_Y = 0.5;
@@ -702,7 +709,7 @@ export class PrincessFairy3DView {
 
   private lastStage: GameState['princessStage'] = 'snake';
   private lastInCastle = false;
-  private lastOutfitKind: ShelterKind | null = null;
+  private lastOutfitKey = '';
   private lastMakeupKind: ShelterKind | null = null;
   private lastWeaponKind: ShelterKind | null = null;
   private readonly royalCrown: ReturnType<typeof buildRoyalCrownMesh>;
@@ -1168,6 +1175,12 @@ export class PrincessFairy3DView {
     return target.copy(this.headTopWorldPos);
   }
 
+  /** Copy the fairy's current smoothed world XZ anchor and return her heading yaw. */
+  getSmoothedRideAnchor(out: Vector3): { yaw: number; yawVel: number; visible: boolean } {
+    out.copy(this.smoothPos);
+    return { yaw: this.currentYaw, yawVel: this.yawVel, visible: this.visible };
+  }
+
   /** Whether the fairy model is currently shown. */
   isVisible(): boolean {
     return this.visible;
@@ -1183,6 +1196,10 @@ export class PrincessFairy3DView {
     const gameover = state.phase === 'gameover';
     const interior = state.castleInterior;
     const inCastle = !gameover && interior !== null;
+    const outdoorSite = !gameover && !inCastle ? getActivePrincessPlaygroundSite(state) : null;
+    const playgroundKind = outdoorSite?.princessPlayground ?? null;
+    const inOutdoorPlayground = playgroundKind !== null;
+    const isKartRide = playgroundKind === 'chicken_kart' || playgroundKind === 'royal_kart';
 
     if (inCastle !== this.lastInCastle) {
       this.lastInCastle = inCastle;
@@ -1195,8 +1212,8 @@ export class PrincessFairy3DView {
     const morph = gameover ? 0 : inCastle ? 1 : princessMorphFactor(state, alpha);
     const fxProgress = inCastle ? 0 : princessStageProgress(state, alpha);
 
-    // Bloom when the fairy is revealed
-    if (stage === 'princess' && this.lastStage === 'transforming') {
+    // Bloom when the fairy is revealed (including instant playground transformation!)
+    if (stage === 'princess' && this.lastStage !== 'princess') {
       this.bloomTimer = BLOOM_DURATION;
     }
     if (stage !== 'princess') {
@@ -1262,12 +1279,21 @@ export class PrincessFairy3DView {
       const scale = activeScale * Math.max(0.001, easeOutBack(reveal));
       const activeAct = inCastle && interior ? (interior.activity ?? null) : null;
       const performTicks = activeAct ? castleActivityPerformTicks(activeAct, alpha) : -1;
-      const isPerforming = activeAct !== null && performTicks >= 0;
+      const isPerformingCastle = activeAct !== null && performTicks >= 0;
+      const outdoorRun = inOutdoorPlayground ? state.outdoorActivities.active : null;
+      const outdoorPoseTicks = outdoorRun?.poseTicks ?? 0;
+      const outdoorPoseKind = outdoorPoseTicks > 0 ? (outdoorRun?.poseKind ?? null) : null;
+      const isPerformingOutdoor = outdoorPoseKind !== null;
+      const isPerforming = isPerformingCastle || isPerformingOutdoor;
 
-      if (isPerforming && activeAct) {
+      if (isPerformingCastle && activeAct) {
         this.lastActKind = activeAct.kind;
         this.lastPerformSec = performTicks * 0.05;
         this.lastActShelterKind = interior!.shelterKind;
+      } else if (isPerformingOutdoor && outdoorPoseKind) {
+        this.lastActKind = outdoorPoseKind;
+        this.lastPerformSec = (36 - outdoorPoseTicks + clamp01(alpha)) * 0.05;
+        this.lastActShelterKind = state.wardrobe.equippedOutfit ?? 'princess';
       }
 
       // Compute smoothed pose mode weights
@@ -1276,14 +1302,16 @@ export class PrincessFairy3DView {
       let tWalk = 0;
       let tGlide = 0;
       let tAct = 0;
-      if (!inCastle) {
+      if (!inCastle && !inOutdoorPlayground) {
         tFlight = 1;
+      } else if (isKartRide) {
+        tAct = 1;
       } else if (isPerforming) {
         tAct = 1;
-      } else if (interior?.isDashing || this.smoothSpeed > 10) {
+      } else if (inCastle && (interior?.isDashing || this.smoothSpeed > 10)) {
         tGlide = 1;
       } else {
-        tWalk = smoothstep(0.4, 2.0, this.smoothSpeed);
+        tWalk = smoothstep(0.35, 2.0, this.smoothSpeed);
         tIdle = 1 - tWalk;
       }
 
@@ -1319,10 +1347,12 @@ export class PrincessFairy3DView {
       }
       if (this.wIdle > 0.001) {
         poseCastleIdle(this.poseIdleScratch, elapsed, activeScale);
+        if (inOutdoorPlayground) this.poseIdleScratch.baseY += OUTDOOR_GROUND_Y;
         addWeighted(pose, this.poseIdleScratch, this.wIdle / wSum);
       }
       if (this.wWalk > 0.001) {
         poseCastleWalk(this.poseWalkScratch, elapsed, this.walkPhase, speedNorm, activeScale);
+        if (inOutdoorPlayground) this.poseWalkScratch.baseY += OUTDOOR_GROUND_Y;
         addWeighted(pose, this.poseWalkScratch, this.wWalk / wSum);
       }
       if (this.wGlide > 0.001) {
@@ -1330,10 +1360,26 @@ export class PrincessFairy3DView {
         addWeighted(pose, this.poseGlideScratch, this.wGlide / wSum);
       }
       if (this.wActivity > 0.001) {
-        const actKind = isPerforming && activeAct ? activeAct.kind : this.lastActKind;
-        const pSec = isPerforming ? performTicks * 0.05 : this.lastPerformSec;
-        const sKind = isPerforming && interior ? interior.shelterKind : this.lastActShelterKind;
-        poseCastleActivity(this.poseActivityScratch, actKind, pSec, elapsed, activeScale, sKind);
+        if (isKartRide) {
+          poseKartDrive(
+            this.poseActivityScratch,
+            elapsed,
+            speedNorm,
+            this.yawVel * 0.16,
+            KART_SEAT_WORLD_Y,
+            activeScale,
+          );
+        } else if (inOutdoorPlayground && this.lastActKind === 'makeup') {
+          poseOutdoorMakeup(this.poseActivityScratch, this.lastPerformSec, elapsed, activeScale);
+          this.poseActivityScratch.baseY += OUTDOOR_GROUND_Y;
+        } else {
+          const actKind = isPerformingCastle && activeAct ? activeAct.kind : this.lastActKind;
+          const pSec = isPerformingCastle ? performTicks * 0.05 : this.lastPerformSec;
+          const sKind =
+            isPerformingCastle && interior ? interior.shelterKind : this.lastActShelterKind;
+          poseCastleActivity(this.poseActivityScratch, actKind, pSec, elapsed, activeScale, sKind);
+          if (inOutdoorPlayground) this.poseActivityScratch.baseY += OUTDOOR_GROUND_Y;
+        }
         addWeighted(pose, this.poseActivityScratch, this.wActivity / wSum);
       }
 
@@ -1358,7 +1404,7 @@ export class PrincessFairy3DView {
           Math.hypot(dx, dz) > 1e-4
             ? Math.atan2(dx, dz)
             : Math.atan2(Math.cos(spec.facing), Math.sin(spec.facing));
-      } else if (isPerforming && activeAct) {
+      } else if (isPerformingCastle && activeAct) {
         const spec = CASTLE_ACTIVITIES[activeAct.kind];
         const specYaw = Math.atan2(Math.cos(spec.facing), Math.sin(spec.facing));
         targetYaw = normalizeAngle(specYaw + normalizeAngle(-specYaw) * pose.faceCamera);
@@ -1387,15 +1433,21 @@ export class PrincessFairy3DView {
       this.smoothLookSide += (targetLookSide - this.smoothLookSide) * lookBlend;
       this.smoothLookFront += (targetLookFront - this.smoothLookFront) * lookBlend;
 
-      const bodyTurn = isPerforming ? 0 : this.smoothLookSide * 0.24;
-      const headTurn = isPerforming
-        ? 0
-        : this.smoothLookSide * 0.42 + clamp(this.yawVel * 0.045, -0.18, 0.18);
+      const bodyTurn = isPerforming || isKartRide ? 0 : this.smoothLookSide * 0.24;
+      const headTurn =
+        isPerforming || isKartRide
+          ? 0
+          : this.smoothLookSide * 0.42 + clamp(this.yawVel * 0.045, -0.18, 0.18);
 
       const spin = (1 - reveal) * Math.PI * 3.2;
 
-      const targetY = inCastle ? pose.baseY : flightBaseY;
-      if (posWasReset || dt <= 0 || (isPerforming && activeAct.kind === 'swing')) {
+      const targetY = inCastle || inOutdoorPlayground ? pose.baseY : flightBaseY;
+      if (
+        posWasReset ||
+        dt <= 0 ||
+        isKartRide ||
+        (isPerformingCastle && activeAct?.kind === 'swing')
+      ) {
         this.smoothGroupY = targetY;
       } else {
         this.smoothGroupY += (targetY - this.smoothGroupY) * (1 - Math.exp(-12 * dt));
@@ -1473,9 +1525,9 @@ export class PrincessFairy3DView {
       this.rightElbow.rotation.z = pose.rightElbowZ;
       this.rightElbow.rotation.x = pose.rightElbowX;
 
-      const hideWeaponForAct = isPerforming;
+      const hideWeaponForAct = isPerforming || isKartRide;
       this.weaponHolder.visible = !hideWeaponForAct;
-      this.handSparkle.visible = !hideWeaponForAct && !inCastle;
+      this.handSparkle.visible = !hideWeaponForAct && !inCastle && !isKartRide;
       if (this.puffPropGroup) this.puffPropGroup.visible = pose.propPuff >= 0.5;
       if (this.mirrorPropGroup) this.mirrorPropGroup.visible = pose.propMirror >= 0.5;
       if (this.forkPropGroup) this.forkPropGroup.visible = pose.propFork >= 0.5;
@@ -1658,31 +1710,37 @@ export class PrincessFairy3DView {
   private syncWardrobe(state: GameState): void {
     const wardrobe = state.wardrobe;
     const outfitKind = wardrobe?.equippedOutfit ?? null;
+    const outfitVariant = wardrobe?.equippedOutfitVariant ?? 0;
+    const outfitKey = outfitKind ? `${outfitKind}:${outfitVariant}` : '';
     const makeupKind = wardrobe?.equippedMakeup ?? null;
     const weaponKind = wardrobe?.equippedWeapon ?? null;
 
-    if (outfitKind !== this.lastOutfitKind) {
-      this.lastOutfitKind = outfitKind;
-      const set = outfitKind ? CASTLE_ROYAL_SETS[outfitKind] : DEFAULT_OUTFIT;
-      this.leafLightMat.color.setHex(set.gownPrimaryHex);
+    if (outfitKey !== this.lastOutfitKey) {
+      this.lastOutfitKey = outfitKey;
+      const outfitSpec = outfitKind ? getCastleOutfitSpec(outfitKind, outfitVariant) : null;
+      const primaryHex = outfitSpec ? outfitSpec.primaryHex : DEFAULT_OUTFIT.gownPrimaryHex;
+      const secondaryHex = outfitSpec ? outfitSpec.secondaryHex : DEFAULT_OUTFIT.gownSecondaryHex;
+      const goldHex = outfitSpec ? outfitSpec.goldHex : DEFAULT_OUTFIT.gownGoldHex;
+      this.leafLightMat.color.setHex(primaryHex);
       this.leafLightMat.emissive.copy(this.leafLightMat.color).multiplyScalar(0.55);
-      this.leafDeepMat.color.setHex(set.gownSecondaryHex);
+      this.leafDeepMat.color.setHex(secondaryHex);
       this.leafDeepMat.emissive.copy(this.leafDeepMat.color).multiplyScalar(0.5);
-      this.leafTrimMat.color.setHex(set.gownGoldHex);
+      this.leafTrimMat.color.setHex(goldHex);
       this.leafTrimMat.emissive.copy(this.leafTrimMat.color);
       if (this.royalGown) {
-        const equipped = outfitKind !== null;
+        const equipped = outfitSpec !== null;
         this.royalGown.group.visible = equipped;
         this.royalGown.sleeveL.visible = equipped;
         this.royalGown.sleeveR.visible = equipped;
         this.skirtGroup.visible = !equipped;
-        if (equipped) {
-          this.royalGown.gownMat.color.setHex(set.gownPrimaryHex);
-          this.royalGown.gownMat.emissive.setHex(set.gownPrimaryHex).multiplyScalar(0.08);
-          this.royalGown.petticoatMat.color.setHex(set.gownSecondaryHex);
-          this.royalGown.petticoatMat.emissive.setHex(set.gownSecondaryHex).multiplyScalar(0.08);
-          this.royalGown.trimMat.color.setHex(set.gownGoldHex);
-          this.royalGown.trimMat.emissive.setHex(set.gownGoldHex).multiplyScalar(0.12);
+        if (outfitSpec) {
+          this.royalGown.applySilhouette(outfitSpec.silhouette);
+          this.royalGown.gownMat.color.setHex(primaryHex);
+          this.royalGown.gownMat.emissive.setHex(primaryHex).multiplyScalar(0.08);
+          this.royalGown.petticoatMat.color.setHex(secondaryHex);
+          this.royalGown.petticoatMat.emissive.setHex(secondaryHex).multiplyScalar(0.08);
+          this.royalGown.trimMat.color.setHex(goldHex);
+          this.royalGown.trimMat.emissive.setHex(goldHex).multiplyScalar(0.12);
         }
       }
     }

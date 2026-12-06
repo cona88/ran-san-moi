@@ -63,6 +63,7 @@ interface FlowerEntry {
 
 function createFlowerEntry(flower: GardenFlower): FlowerEntry {
   const grp = new Group();
+  grp.scale.setScalar(0.01);
   const blossomGroup = new Group();
   const petalHex = FLOWER_PETAL_COLORS[flower.colorVariant] ?? 0xff7ac6;
 
@@ -879,6 +880,8 @@ export class FairyMagicView {
   private readonly flowers = new Map<number, FlowerEntry>();
   private readonly bolts = new Map<number, BoltEntry>();
   private readonly blasts = new Map<number, BlastEntry>();
+  private readonly activeIds = new Set<number>();
+  private lastFrostZones: readonly FrostZone[] | null = null;
 
   private readonly frostRoot = new Group();
   private readonly frostGeos: FrostSharedGeos = {
@@ -904,20 +907,21 @@ export class FairyMagicView {
   }
 
   sync(state: GameState): void {
-    this.syncFlowers(state.gardenFlowers);
-    this.syncBolts(state.lightningBolts);
-    this.syncBlasts(state.aoeBlasts);
-    this.syncFrostZones(state.frostZones);
+    this.syncEffects(state.gardenFlowers, this.flowers, createFlowerEntry, FLOOR_Y);
+    this.syncEffects(state.lightningBolts, this.bolts, createBoltEntry);
+    this.syncEffects(state.aoeBlasts, this.blasts, createBlastEntry);
+    if (state.frostZones !== this.lastFrostZones) {
+      this.lastFrostZones = state.frostZones;
+      this.syncFrostZones(state.frostZones);
+    }
   }
 
   draw(elapsed: number, state: GameState): void {
-    this.sync(state);
-
     // Animate flowers: pop-in/shrink-out, gentle bob, spin, breeze sway & petal shimmer
-    for (const entry of this.flowers.values()) {
+    for (const flower of state.gardenFlowers) {
+      const entry = this.flowers.get(flower.id);
+      if (!entry) continue;
       entry.spawnAge += 1;
-      const flower = state.gardenFlowers.find((f) => f.id === entry.id);
-      if (!flower) continue;
 
       const age01 = Math.min(1, entry.spawnAge / 15);
       const fadeOut = flower.ticksRemaining < 25 ? flower.ticksRemaining / 25 : 1;
@@ -940,9 +944,9 @@ export class FairyMagicView {
     }
 
     // Animate lightning bolts: blazing core flicker, impact sphere pulse & double ground shock rings
-    for (const entry of this.bolts.values()) {
-      const bolt = state.lightningBolts.find((b) => b.id === entry.id);
-      if (!bolt) continue;
+    for (const bolt of state.lightningBolts) {
+      const entry = this.bolts.get(bolt.id);
+      if (!entry) continue;
 
       const life = Math.max(0, Math.min(1, bolt.ttl / Math.max(1, bolt.maxTtl)));
       const progress = 1 - life;
@@ -977,9 +981,9 @@ export class FairyMagicView {
     }
 
     // Animate 360° elemental AoE: expanding energy dome, double counter-rotating rings & vertical pillar
-    for (const entry of this.blasts.values()) {
-      const blast = state.aoeBlasts.find((b) => b.id === entry.id);
-      if (!blast) continue;
+    for (const blast of state.aoeBlasts) {
+      const entry = this.blasts.get(blast.id);
+      if (!entry) continue;
 
       const life = Math.max(0, Math.min(1, blast.ttl / Math.max(1, blast.maxTtl)));
       const progress = 1 - life;
@@ -1141,21 +1145,13 @@ export class FairyMagicView {
   }
 
   dispose(): void {
-    for (const entry of this.flowers.values()) {
-      this.scene.remove(entry.group);
-      disposeGroup(entry.group);
+    for (const entries of [this.flowers, this.bolts, this.blasts]) {
+      for (const { group } of entries.values()) {
+        this.scene.remove(group);
+        disposeGroup(group);
+      }
+      entries.clear();
     }
-    this.flowers.clear();
-    for (const entry of this.bolts.values()) {
-      this.scene.remove(entry.group);
-      disposeGroup(entry.group);
-    }
-    this.bolts.clear();
-    for (const entry of this.blasts.values()) {
-      this.scene.remove(entry.group);
-      disposeGroup(entry.group);
-    }
-    this.blasts.clear();
 
     this.scene.remove(this.frostRoot);
     this.frostGeos.hexDiscGeo.dispose();
@@ -1241,67 +1237,25 @@ export class FairyMagicView {
     }
   }
 
-  private syncFlowers(gardenFlowers: readonly GardenFlower[]): void {
-    const activeIds = new Set<number>();
-    for (const flower of gardenFlowers) {
-      activeIds.add(flower.id);
-      if (!this.flowers.has(flower.id)) {
-        const entry = createFlowerEntry(flower);
-        const pos = cellToWorld(flower.x, flower.z, this.half, entry.group.position);
-        pos.y = FLOOR_Y;
-        entry.group.scale.setScalar(0.01);
-        this.scene.add(entry.group);
-        this.flowers.set(flower.id, entry);
-      }
+  private syncEffects<
+    T extends { readonly id: number; readonly x: number; readonly z: number },
+    E extends { readonly group: Group },
+  >(effects: readonly T[], entries: Map<number, E>, create: (effect: T) => E, y = 0): void {
+    if (effects.length === 0 && entries.size === 0) return;
+    this.activeIds.clear();
+    for (const effect of effects) {
+      this.activeIds.add(effect.id);
+      if (entries.has(effect.id)) continue;
+      const entry = create(effect);
+      cellToWorld(effect.x, effect.z, this.half, entry.group.position).y = y;
+      this.scene.add(entry.group);
+      entries.set(effect.id, entry);
     }
-    for (const [id, entry] of this.flowers) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(entry.group);
-        disposeGroup(entry.group);
-        this.flowers.delete(id);
-      }
-    }
-  }
-
-  private syncBolts(lightningBolts: readonly SkyLightningBolt[]): void {
-    const activeIds = new Set<number>();
-    for (const bolt of lightningBolts) {
-      activeIds.add(bolt.id);
-      if (!this.bolts.has(bolt.id)) {
-        const entry = createBoltEntry(bolt);
-        const pos = cellToWorld(bolt.x, bolt.z, this.half, entry.group.position);
-        pos.y = 0;
-        this.scene.add(entry.group);
-        this.bolts.set(bolt.id, entry);
-      }
-    }
-    for (const [id, entry] of this.bolts) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(entry.group);
-        disposeGroup(entry.group);
-        this.bolts.delete(id);
-      }
-    }
-  }
-
-  private syncBlasts(aoeBlasts: readonly AoeBlast[]): void {
-    const activeIds = new Set<number>();
-    for (const blast of aoeBlasts) {
-      activeIds.add(blast.id);
-      if (!this.blasts.has(blast.id)) {
-        const entry = createBlastEntry(blast);
-        const pos = cellToWorld(blast.x, blast.z, this.half, entry.group.position);
-        pos.y = 0;
-        this.scene.add(entry.group);
-        this.blasts.set(blast.id, entry);
-      }
-    }
-    for (const [id, entry] of this.blasts) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(entry.group);
-        disposeGroup(entry.group);
-        this.blasts.delete(id);
-      }
+    for (const [id, { group }] of entries) {
+      if (this.activeIds.has(id)) continue;
+      this.scene.remove(group);
+      disposeGroup(group);
+      entries.delete(id);
     }
   }
 }

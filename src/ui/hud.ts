@@ -36,6 +36,11 @@ export interface HudNotifyHandler {
   onThemeChanged(theme: VisualTheme): void;
 }
 
+type ControllerConnection = Pick<
+  ControllerStatus,
+  'connected' | 'isDualSense' | 'controllerName' | 'webHidConnected' | 'webHidSupported'
+>;
+
 function remainingSessionSeconds(elapsedTicks: number, config: GameConfig): number {
   const durationMs = config.sessionDurationMs ?? DEFAULT_SESSION_DURATION_MS;
   const elapsedMs = Math.max(0, elapsedTicks) * config.baseTick;
@@ -218,7 +223,7 @@ export class HudBar {
   private lastCombo = -1;
   private lastLevel = -1;
   private lastPhase = '';
-  private lastControllerKey = '';
+  private controllerConnection: ControllerConnection | null = null;
   private lastShieldActive = false;
   private lastSpraying = false;
   private lastFlying = false;
@@ -759,26 +764,42 @@ export class HudBar {
   }
 
   syncController(status: ControllerStatus): void {
+    const {
+      connected,
+      isDualSense,
+      controllerName,
+      webHidConnected,
+      webHidSupported,
+      pressedLabels,
+    } = status;
     const stickMoving =
-      Math.hypot(status.leftStick.x, status.leftStick.y) > 0.22 ||
-      status.pressedLabels.includes('D-Pad');
-    const key = [
-      status.connected ? '1' : '0',
-      status.isDualSense ? '1' : '0',
-      status.controllerName,
-      status.webHidConnected ? '1' : '0',
-      status.webHidSupported ? '1' : '0',
-      stickMoving ? '1' : '0',
-      status.pressedLabels.join(','),
-    ].join('|');
+      connected &&
+      (Math.hypot(status.leftStick.x, status.leftStick.y) > 0.22 ||
+        pressedLabels.includes('D-Pad'));
+    const previous = this.controllerConnection;
+    if (
+      previous?.connected === connected &&
+      previous.isDualSense === isDualSense &&
+      previous.controllerName === controllerName &&
+      previous.webHidConnected === webHidConnected &&
+      previous.webHidSupported === webHidSupported &&
+      this.stickLit === stickMoving &&
+      pressedLabels.length === this.pressedLabels.size &&
+      pressedLabels.every(this.pressedLabels.has, this.pressedLabels)
+    )
+      return;
+    this.controllerConnection = {
+      connected,
+      isDualSense,
+      controllerName,
+      webHidConnected,
+      webHidSupported,
+    };
 
-    if (key === this.lastControllerKey) return;
-    this.lastControllerKey = key;
+    this.controllerBadge.classList.toggle('connected', connected);
+    this.controllerBadge.classList.toggle('disconnected', !connected);
 
-    this.controllerBadge.classList.toggle('connected', status.connected);
-    this.controllerBadge.classList.toggle('disconnected', !status.connected);
-
-    if (!status.connected) {
+    if (!connected) {
       this.controllerText.textContent = '🎮 Cắm/Bluetooth DualSense & bấm nút (hoặc Phím)';
       this.controllerText.title = '';
       this.buttonStrip.style.display = 'none';
@@ -789,11 +810,11 @@ export class HudBar {
         pill.classList.remove('lit', 'just-lit');
       }
     } else {
-      const label = status.isDualSense
+      const label = isDualSense
         ? '🎮 DualSense đã kết nối!'
-        : `🎮 ${status.controllerName || 'Tay cầm đã kết nối!'}`;
+        : `🎮 ${controllerName || 'Tay cầm đã kết nối!'}`;
       this.controllerText.textContent = label;
-      this.controllerText.title = status.controllerName;
+      this.controllerText.title = controllerName;
       this.buttonStrip.style.display = 'flex';
       this.stickDot.classList.toggle('lit', stickMoving);
       if (stickMoving && !this.stickLit) {
@@ -803,7 +824,7 @@ export class HudBar {
 
       let anyFreshPress = false;
       for (const [btnLabel, pill] of this.buttonPills) {
-        const isLit = status.pressedLabels.includes(btnLabel);
+        const isLit = pressedLabels.includes(btnLabel);
         pill.classList.toggle('lit', isLit);
         if (isLit && !this.pressedLabels.has(btnLabel)) {
           this.flashClass(pill, 'just-lit', 280);
@@ -814,18 +835,18 @@ export class HudBar {
         this.flashClass(this.controllerBadge, 'practice-pulse', 240);
       }
       this.pressedLabels.clear();
-      for (const btnLabel of status.pressedLabels) {
+      for (const btnLabel of pressedLabels) {
         this.pressedLabels.add(btnLabel);
       }
     }
 
-    if (status.webHidConnected) {
+    if (webHidConnected) {
       this.webHidBtn.style.display = 'inline-flex';
       this.webHidBtn.classList.add('connected');
       this.webHidBtn.disabled = false;
       this.webHidBtn.textContent = '💡 LED Đồng Bộ Màu';
       this.webHidBtn.style.setProperty('--hid-glow', FORM_METADATA[this.activeForm].cssColor);
-    } else if (status.webHidSupported) {
+    } else if (webHidSupported) {
       this.webHidBtn.style.display = 'inline-flex';
       this.webHidBtn.classList.remove('connected');
       if (!this.connectingHid) {
@@ -1294,7 +1315,7 @@ export class HudBar {
     try {
       const ok = await this.callbacks.onConnectWebHid();
       this.connectingHid = false;
-      this.lastControllerKey = '';
+      this.controllerConnection = null;
       if (!ok) {
         this.webHidBtn.disabled = false;
         this.webHidBtn.textContent = '✨ Bật Đèn LED DualSense';
@@ -1302,7 +1323,7 @@ export class HudBar {
       this.notify.onWebHidResult(ok);
     } catch {
       this.connectingHid = false;
-      this.lastControllerKey = '';
+      this.controllerConnection = null;
       this.webHidBtn.disabled = false;
       this.webHidBtn.textContent = '✨ Bật Đèn LED DualSense';
       this.notify.onWebHidResult(false);

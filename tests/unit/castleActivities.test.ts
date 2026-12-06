@@ -1,3 +1,4 @@
+import { Group, Vector3, type Scene } from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   CASTLE_ACTIVITIES,
@@ -8,12 +9,15 @@ import {
   DEFAULT_SHELTERS,
   detectInteriorZone,
   FAIRY_TOUR_STOPS,
+  getCastleOutfits,
   getCastleTreasure,
   INTERIOR_BOUNDS,
   INTERIOR_SPOTS,
   reduce,
   type GameState,
 } from '../../src/core';
+import { CastleActivityProps3D } from '../../src/rendering/castleActivityProps3d';
+import { PrincessFairy3DView } from '../../src/rendering/princess3d';
 
 function startPlaying(opts?: Parameters<typeof createInitialState>[0]): GameState {
   const s = reduce(createInitialState({ seed: 19, ...opts }), { type: 'start' });
@@ -389,5 +393,54 @@ describe('Interactive Castle Furniture & Birthday Activities', () => {
     };
     s = reduce(s, { type: 'castle_interact' });
     expect(s.castleInterior).toBeNull();
+  });
+
+  it('cycles through all 5 palace outfits on change_outfit and renders all 5 3D silhouettes & closet gowns', () => {
+    let s = reduce(startPlaying(), { type: 'enter_castle', shelterId: 'shelter-mermaid-sw' });
+    const seenVariants: number[] = [];
+    for (let cycle = 0; cycle < 6; cycle++) {
+      s = reduce(s, { type: 'castle_interact', activity: 'change_outfit' });
+      while (s.castleInterior?.activity !== null) {
+        s = reduce(s, { type: 'tick' });
+      }
+      expect(s.wardrobe.equippedOutfit).toBe('mermaid');
+      seenVariants.push(s.wardrobe.equippedOutfitVariant ?? 0);
+    }
+    expect(seenVariants).toEqual([0, 1, 2, 3, 4, 0]);
+
+    // Pedestal interact also cycles outfits inside the palace
+    s = {
+      ...s,
+      castleInterior: {
+        ...s.castleInterior!,
+        nearZone: 'outfit',
+      },
+    };
+    s = reduce(s, { type: 'castle_interact' });
+    expect(s.wardrobe.equippedOutfitVariant).toBe(1);
+
+    // 3D rendering verification across all 5 silhouettes & 5-gown closet
+    const parent = new Group();
+    const princessView = new PrincessFairy3DView(parent as unknown as Scene);
+    const props = new CastleActivityProps3D();
+    props.build('shelter-mermaid-sw', 'mermaid', {
+      carpetHex: 0x00e5ff,
+      carpetBorderHex: 0x9efaff,
+      trimGoldHex: 0xffd700,
+      wallLowerHex: 0x0e4d64,
+      wallUpperHex: 0x1a759f,
+      windowGlowHex: 0x7ef8ff,
+    });
+    for (const outfit of getCastleOutfits('mermaid')) {
+      s = reduce(s, {
+        type: 'equip_castle_item',
+        slot: 'outfit',
+        kind: 'mermaid',
+        variant: outfit.variant,
+      });
+      princessView.draw(0.5 + outfit.variant * 0.1, 0.016, s, new Vector3(0, 0, 0), 1);
+    }
+    props.clear();
+    princessView.dispose();
   });
 });

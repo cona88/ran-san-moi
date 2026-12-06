@@ -4026,6 +4026,47 @@ canvas {
   min-width: 0;
 }
 
+.boutique-outfit-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.boutique-swatch-btn {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  background: linear-gradient(
+    135deg,
+    var(--swatch-accent, #fff) 15%,
+    var(--swatch-color, #ff69b4) 75%
+  );
+  cursor: pointer;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.boutique-swatch-btn:hover {
+  transform: scale(1.18);
+  border-color: #ffffff;
+}
+
+.boutique-swatch-btn.is-selected {
+  border-color: #ffe8a3;
+}
+
+.boutique-swatch-btn[aria-pressed='true'] {
+  transform: scale(1.16);
+  border-color: #fff6cf;
+  box-shadow:
+    0 0 0 1.5px #ffd447,
+    0 0 8px var(--swatch-color, #ffd447);
+}
+
 .boutique-item-emoji {
   width: 34px;
   height: 34px;
@@ -4182,6 +4223,15 @@ canvas {
 
   .boutique-item-row {
     min-height: 30px;
+  }
+
+  .boutique-outfit-swatches {
+    gap: 3px;
+  }
+
+  .boutique-swatch-btn {
+    width: 13px;
+    height: 13px;
   }
 
   .boutique-item-emoji,

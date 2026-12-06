@@ -105,10 +105,10 @@ export function replenishWorldOrbs(params: {
   readonly playerHead: Vec2;
   readonly minHeadDist?: number;
   readonly rng: RngState;
-}): { orbs: WorldOrb[]; rng: RngState } {
+}): { orbs: readonly WorldOrb[]; rng: RngState } {
   const target = params.config.orbTargetCount;
   if (params.orbs.length >= target) {
-    return { orbs: [...params.orbs], rng: params.rng };
+    return { orbs: params.orbs, rng: params.rng };
   }
 
   let rng = params.rng;
@@ -116,11 +116,11 @@ export function replenishWorldOrbs(params: {
   const result: WorldOrb[] = [...params.orbs];
   const minDist = params.minHeadDist ?? 3.0;
   const minDistSq = minDist * minDist;
+  const bound = Math.max(2, params.config.worldRadius - 2.2);
 
   while (result.length < target) {
     let chosen: Vec2 = { x: 0, z: 0 };
     const preferLocalSector = params.config.worldRadius > 100 && result.length % 3 === 0;
-    const bound = Math.max(2, params.config.worldRadius - 2.2);
 
     for (let attempt = 0; attempt < 8; attempt++) {
       if (preferLocalSector) {

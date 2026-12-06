@@ -51,6 +51,7 @@ export interface EventDraft {
   readonly chapter?: number;
   readonly cosmeticSlot?: CastleCosmeticSlot;
   readonly shelterKind?: ShelterKind;
+  readonly outfitVariant?: number;
   readonly activity?: CastleInteractionKind;
 }
 
@@ -1106,7 +1107,7 @@ function completeQuest(state: GameState, quest: BrainQuest, hitCell: Cell): Game
         }
         // Scatter 6 celebration loot orbs
         const scattered = scatterLootOrbs({
-          orbs: [...state.orbs],
+          orbs: state.orbs,
           spine: [hitCell, hitCell, hitCell, hitCell, hitCell, hitCell],
           count: 6,
           value: 2,
@@ -1151,7 +1152,7 @@ function completeQuest(state: GameState, quest: BrainQuest, hitCell: Cell): Game
         }
         // Scatter 8 high-value golden loot orbs deterministically around hitCell
         const gScattered = scatterLootOrbs({
-          orbs: [...state.orbs],
+          orbs: state.orbs,
           spine: [hitCell],
           count: 8,
           value: 3,

@@ -19,6 +19,7 @@ import {
   type Material,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { CastleOutfitSilhouette } from '../core/types';
 
 export interface BuiltRoyalGown {
   readonly group: Group;
@@ -27,6 +28,7 @@ export interface BuiltRoyalGown {
   readonly gownMat: MeshPhysicalMaterial;
   readonly petticoatMat: MeshPhysicalMaterial;
   readonly trimMat: MeshStandardMaterial;
+  readonly applySilhouette: (silhouette: CastleOutfitSilhouette) => void;
   readonly geometries: readonly BufferGeometry[];
   readonly materials: readonly Material[];
 }
@@ -341,7 +343,8 @@ export function buildRoyalGown(): BuiltRoyalGown {
   ];
   const skirtGeo = scallopLatheGeometry(skirtProfile, 40, 14, 0.05, -0.55, 0.17);
   geometries.push(skirtGeo);
-  group.add(new Mesh(skirtGeo, gownMat));
+  const mainSkirtMesh = new Mesh(skirtGeo, gownMat);
+  group.add(mainSkirtMesh);
 
   const petticoatProfile: readonly (readonly [number, number])[] = [
     [0.125 * 0.93, 0.02],
@@ -356,7 +359,8 @@ export function buildRoyalGown(): BuiltRoyalGown {
   ];
   const petticoatGeo = scallopLatheGeometry(petticoatProfile, 40, 18, 0.045, -0.58, 0.2);
   geometries.push(petticoatGeo);
-  group.add(new Mesh(petticoatGeo, petticoatMat));
+  const petticoatMesh = new Mesh(petticoatGeo, petticoatMat);
+  group.add(petticoatMesh);
 
   const hemGeo = new TorusGeometry(0.47, 0.018, 8, 40);
   const sashGeo = new TorusGeometry(0.135, 0.022, 8, 28);
@@ -401,10 +405,141 @@ export function buildRoyalGown(): BuiltRoyalGown {
     group.add(gem);
   }
 
+  // Silhouette 2: Peplum Bloom — 8 curved floral waist petals + waist blossom clasp
+  const peplumGroup = new Group();
+  const peplumPetalGeo = createLeafPanelGeometry(0.145, 0.28);
+  geometries.push(peplumPetalGeo);
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI * 2) / 8;
+    const pivot = new Group();
+    pivot.rotation.y = angle;
+    const petal = new Mesh(peplumPetalGeo, petticoatMat);
+    petal.position.set(0, 0.01, 0.135);
+    petal.rotation.x = -0.55;
+    pivot.add(petal);
+    peplumGroup.add(pivot);
+  }
+  const waistBlossom = buildFairyBlossom(trimMat, petticoatMat);
+  waistBlossom.position.set(0, 0.0, 0.155);
+  waistBlossom.scale.setScalar(1.35);
+  peplumGroup.add(waistBlossom);
+  peplumGroup.visible = false;
+  group.add(peplumGroup);
+
+  // Silhouette 3: Ruffle Tier — 3 cascading horizontal scalloped flounce tiers
+  const ruffleGroup = new Group();
+  const ruffleTiers: readonly [number, number, number][] = [
+    [0.245, -0.2, 0.028],
+    [0.345, -0.38, 0.032],
+    [0.445, -0.56, 0.035],
+  ];
+  for (let i = 0; i < ruffleTiers.length; i++) {
+    const [radius, y, tube] = ruffleTiers[i]!;
+    const tierGeo = new TorusGeometry(radius, tube, 8, 36);
+    geometries.push(tierGeo);
+    const tierMesh = new Mesh(tierGeo, i % 2 === 0 ? petticoatMat : trimMat);
+    tierMesh.rotation.x = Math.PI / 2;
+    tierMesh.position.y = y;
+    ruffleGroup.add(tierMesh);
+  }
+  ruffleGroup.visible = false;
+  group.add(ruffleGroup);
+
+  // Silhouette 4: Mermaid Flare — dramatic trumpet hem flare + pearl waist accent
+  const mermaidGroup = new Group();
+  const trumpetGeo = scallopLatheGeometry(
+    [
+      [0.22, -0.4],
+      [0.29, -0.52],
+      [0.42, -0.66],
+      [0.54, -0.77],
+      [0.5, -0.8],
+    ],
+    40,
+    12,
+    0.065,
+    -0.5,
+    0.28,
+  );
+  const waistGemGeo = new TorusGeometry(0.145, 0.025, 8, 28);
+  geometries.push(trumpetGeo, waistGemGeo);
+  mermaidGroup.add(new Mesh(trumpetGeo, petticoatMat));
+  const waistBelt = new Mesh(waistGemGeo, trimMat);
+  waistBelt.rotation.x = Math.PI / 2;
+  waistBelt.position.y = -0.02;
+  mermaidGroup.add(waistBelt);
+  mermaidGroup.visible = false;
+  group.add(mermaidGroup);
+
+  // Silhouette 5: Cape Regal — sweeping royal court cape from shoulders + gold brooches
+  const capeGroup = new Group();
+  const capeProfile: readonly (readonly [number, number])[] = [
+    [0.145, 0.34],
+    [0.22, 0.16],
+    [0.34, -0.14],
+    [0.48, -0.48],
+    [0.58, -0.74],
+  ];
+  const capeGeo = new LatheGeometry(
+    capeProfile.map(([r, y]) => new Vector2(r, y)),
+    24,
+    Math.PI * 0.62,
+    Math.PI * 0.76,
+  );
+  const broochGeo = new OctahedronGeometry(0.032, 0);
+  geometries.push(capeGeo, broochGeo);
+  capeGroup.add(new Mesh(capeGeo, petticoatMat));
+  for (const side of [-1, 1] as const) {
+    const brooch = new Mesh(broochGeo, trimMat);
+    brooch.position.set(side * 0.125, 0.33, 0.045);
+    capeGroup.add(brooch);
+  }
+  capeGroup.visible = false;
+  group.add(capeGroup);
+
   const sleeveL = new Mesh(sleeveGeo, gownMat);
   sleeveL.scale.set(1.15, 0.9, 1.15);
   const sleeveR = new Mesh(sleeveGeo, gownMat);
   sleeveR.scale.set(1.15, 0.9, 1.15);
+
+  const applySilhouette = (silhouette: CastleOutfitSilhouette): void => {
+    peplumGroup.visible = silhouette === 'peplum_bloom';
+    ruffleGroup.visible = silhouette === 'ruffle_tier';
+    mermaidGroup.visible = silhouette === 'mermaid_flare';
+    capeGroup.visible = silhouette === 'cape_regal';
+
+    if (silhouette === 'mermaid_flare') {
+      mainSkirtMesh.scale.set(0.76, 0.96, 0.76);
+      petticoatMesh.scale.set(0.76, 0.96, 0.76);
+      hem.scale.set(0.78, 0.78, 1);
+      sleeveL.scale.set(0.95, 0.88, 0.95);
+      sleeveR.scale.set(0.95, 0.88, 0.95);
+    } else if (silhouette === 'ruffle_tier') {
+      mainSkirtMesh.scale.set(1.06, 1.0, 1.06);
+      petticoatMesh.scale.set(1.06, 1.0, 1.06);
+      hem.scale.set(1.06, 1.06, 1);
+      sleeveL.scale.set(1.32, 0.95, 1.32);
+      sleeveR.scale.set(1.32, 0.95, 1.32);
+    } else if (silhouette === 'peplum_bloom') {
+      mainSkirtMesh.scale.set(0.96, 1.0, 0.96);
+      petticoatMesh.scale.set(0.96, 1.0, 0.96);
+      hem.scale.set(0.96, 0.96, 1);
+      sleeveL.scale.set(1.34, 0.68, 1.34);
+      sleeveR.scale.set(1.34, 0.68, 1.34);
+    } else if (silhouette === 'cape_regal') {
+      mainSkirtMesh.scale.set(1.02, 1.02, 1.02);
+      petticoatMesh.scale.set(1.02, 1.02, 1.02);
+      hem.scale.set(1.02, 1.02, 1);
+      sleeveL.scale.set(1.18, 0.92, 1.18);
+      sleeveR.scale.set(1.18, 0.92, 1.18);
+    } else {
+      mainSkirtMesh.scale.set(1, 1, 1);
+      petticoatMesh.scale.set(1, 1, 1);
+      hem.scale.set(1, 1, 1);
+      sleeveL.scale.set(1.15, 0.9, 1.15);
+      sleeveR.scale.set(1.15, 0.9, 1.15);
+    }
+  };
 
   return {
     group,
@@ -413,6 +548,7 @@ export function buildRoyalGown(): BuiltRoyalGown {
     gownMat,
     petticoatMat,
     trimMat,
+    applySilhouette,
     geometries,
     materials,
   };

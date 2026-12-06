@@ -1,6 +1,7 @@
 import {
   CASTLE_ACTIVITIES,
   CASTLE_ACTIVITY_KINDS,
+  CASTLE_OUTFITS_PER_PALACE,
   CASTLE_ROYAL_SETS,
   CASTLE_ZONE_ACTIVITY,
   canTalkToFairyGuide,
@@ -8,6 +9,9 @@ import {
   castleActivityPerformTicks,
   FAIRY_GUIDE_NAME_VI,
   findNearbyPrincessGuest,
+  getCastleOutfitSpec,
+  getCastleOutfits,
+  getEquippedOutfitSpec,
   MERMAID_HOST_NAME_VI,
   MERMAID_STORY_VI,
   PRINCESS_PALACE_GUESTS,
@@ -30,11 +34,18 @@ interface SlotCardRefs {
   readonly cardEl: HTMLElement;
   readonly prevBtn: HTMLButtonElement;
   readonly nextBtn: HTMLButtonElement;
+  readonly swatchBtns?: readonly HTMLButtonElement[];
   readonly emojiEl: HTMLElement;
   readonly nameEl: HTMLElement;
   readonly originEl: HTMLElement;
   readonly equipBtn: HTMLButtonElement;
   selectedKind: ShelterKind | null;
+  selectedVariant: number;
+}
+
+interface OutfitOption {
+  readonly kind: ShelterKind | null;
+  readonly variant: number;
 }
 
 const SLOT_META: Readonly<
@@ -149,6 +160,7 @@ function equippedForSlot(
 function itemVisualForSlot(
   slot: CastleCosmeticSlot,
   kind: ShelterKind | null,
+  variant = 0,
 ): { readonly emoji: string; readonly nameVi: string; readonly originVi: string } {
   if (kind === null) {
     const def = SLOT_META[slot];
@@ -160,12 +172,14 @@ function itemVisualForSlot(
   }
   const set = CASTLE_ROYAL_SETS[kind];
   switch (slot) {
-    case 'outfit':
+    case 'outfit': {
+      const outfit = getCastleOutfitSpec(kind, variant);
       return {
-        emoji: set.outfitEmoji,
-        nameVi: set.outfitNameVi,
-        originVi: set.themeTitleVi,
+        emoji: outfit.emoji,
+        nameVi: outfit.nameVi,
+        originVi: `Bộ ${outfit.variant + 1}/${CASTLE_OUTFITS_PER_PALACE} · ${set.themeTitleVi}`,
       };
+    }
     case 'makeup':
       return {
         emoji: set.makeupEmoji,
@@ -218,6 +232,7 @@ export class CastleInteriorUI {
   private readonly fashionDock: HTMLElement;
   private readonly princessHeader: HTMLElement;
   private readonly princessSelection: HTMLElement;
+  private readonly princessVariantBtns: readonly HTMLButtonElement[];
   private readonly customizeBtn: HTMLButtonElement;
   private readonly princessStyles: HTMLElement;
   private readonly styleBtns: ReadonlyArray<{ kind: ShelterKind; button: HTMLButtonElement }>;
@@ -226,9 +241,12 @@ export class CastleInteriorUI {
   private lastEnterKey = '';
   private lastInteriorKey = '';
   private activeShelterId: string | null = null;
+  private activeShelterKind: ShelterKind = 'castle';
+  private lastEquippedOutfitKey = '';
   private customizingPrincess = false;
   private currentWardrobe: RoyalWardrobeState | null = null;
   private browsableOptions: readonly (ShelterKind | null)[] = ['castle', null];
+  private outfitOptions: readonly OutfitOption[] = [];
 
   constructor(
     parent: HTMLElement,
@@ -459,11 +477,32 @@ export class CastleInteriorUI {
       this.customizingPrincess = !this.customizingPrincess;
       const wardrobe = this.currentWardrobe;
       if (this.customizingPrincess && wardrobe) {
-        for (const card of this.slotCards) card.selectedKind = equippedForSlot(wardrobe, card.slot);
+        for (const card of this.slotCards) {
+          card.selectedKind = equippedForSlot(wardrobe, card.slot);
+          card.selectedVariant = card.slot === 'outfit' ? (wardrobe.equippedOutfitVariant ?? 0) : 0;
+        }
         this.renderBoutiqueCards(wardrobe);
       }
       this.showWardrobe(true);
     });
+    this.princessVariantBtns = Array.from({ length: CASTLE_OUTFITS_PER_PALACE }, (_, variant) => {
+      const btn = el('button', {
+        className: 'princess-variant-dot',
+        type: 'button',
+      });
+      btn.dataset['outfitVariant'] = String(variant);
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const kind = this.currentWardrobe?.equippedOutfit ?? 'princess';
+        this.callbacks.onEquipCastleItem?.('outfit', kind, variant);
+      });
+      return btn;
+    });
+    const princessVariantRow = el(
+      'div',
+      { className: 'princess-variant-swatches', ariaLabel: 'Chọn 5 bộ váy theo phong cách' },
+      ...this.princessVariantBtns,
+    );
     this.princessHeader = el(
       'div',
       { className: 'princess-style-header hidden' },
@@ -472,6 +511,7 @@ export class CastleInteriorUI {
         { className: 'princess-style-info' },
         el('h2', { text: 'Phòng thử đồ' }),
         this.princessSelection,
+        princessVariantRow,
       ),
       this.customizeBtn,
     );
@@ -564,11 +604,26 @@ export class CastleInteriorUI {
     // When entering a palace, focus all 3 boutique cards on this palace's signature Royal Set.
     if (this.activeShelterId !== interior.shelterId) {
       this.activeShelterId = interior.shelterId;
+      this.activeShelterKind = interior.shelterKind;
       this.customizingPrincess = false;
       for (const card of this.slotCards) {
         card.selectedKind = interior.shelterKind;
+        card.selectedVariant =
+          card.slot === 'outfit' && wardrobe.equippedOutfit === interior.shelterKind
+            ? (wardrobe.equippedOutfitVariant ?? 0)
+            : 0;
       }
       this.lastInteriorKey = '';
+    }
+
+    const equippedOutfitKey = `${wardrobe.equippedOutfit ?? 'null'}:${wardrobe.equippedOutfitVariant ?? 0}`;
+    if (equippedOutfitKey !== this.lastEquippedOutfitKey) {
+      this.lastEquippedOutfitKey = equippedOutfitKey;
+      const outfitCard = this.slotCards[0];
+      if (outfitCard && wardrobe.equippedOutfit !== null) {
+        outfitCard.selectedKind = wardrobe.equippedOutfit;
+        outfitCard.selectedVariant = wardrobe.equippedOutfitVariant ?? 0;
+      }
     }
 
     const activity = interior.activity ?? null;
@@ -624,9 +679,10 @@ export class CastleInteriorUI {
       totalShelters,
       unlockedKey,
       wardrobe.equippedOutfit ?? 'null',
+      wardrobe.equippedOutfitVariant ?? 0,
       wardrobe.equippedMakeup ?? 'null',
       wardrobe.equippedWeapon ?? 'null',
-      ...this.slotCards.map((c) => c.selectedKind ?? 'null'),
+      ...this.slotCards.map((c) => `${c.selectedKind ?? 'null'}:${c.selectedVariant}`),
     ].join('|');
 
     if (interiorKey === this.lastInteriorKey) return;
@@ -732,15 +788,36 @@ export class CastleInteriorUI {
       if (!kinds.includes(k)) kinds.push(k);
     }
     this.browsableOptions = [...kinds, null];
+    const outfitOpts: OutfitOption[] = [];
+    for (const k of kinds) {
+      const outfits = getCastleOutfits(k);
+      for (let v = 0; v < outfits.length; v++) {
+        outfitOpts.push({ kind: k, variant: v });
+      }
+    }
+    outfitOpts.push({ kind: null, variant: 0 });
+    this.outfitOptions = outfitOpts;
 
     const isPrincessPalace = interior.shelterKind === 'princess';
     this.showWardrobe(isPrincessPalace);
     if (isPrincessPalace) {
-      const selection = wardrobe.equippedOutfit
-        ? CASTLE_ROYAL_SETS[wardrobe.equippedOutfit].outfitNameVi
-        : 'Chọn một phong cách để mặc thử';
+      const equippedSpec = getEquippedOutfitSpec(wardrobe);
+      const selection = equippedSpec ? equippedSpec.nameVi : 'Chọn một phong cách để mặc thử';
       if (this.princessSelection.textContent !== selection) {
         this.princessSelection.textContent = selection;
+      }
+      const activeLookKind = wardrobe.equippedOutfit ?? 'princess';
+      const activeLookOutfits = getCastleOutfits(activeLookKind);
+      for (let v = 0; v < this.princessVariantBtns.length; v++) {
+        const btn = this.princessVariantBtns[v]!;
+        const spec = activeLookOutfits[v]!;
+        const isCurrent =
+          wardrobe.equippedOutfit === activeLookKind && (wardrobe.equippedOutfitVariant ?? 0) === v;
+        btn.style.setProperty('--swatch-color', hexToCss(spec.primaryHex));
+        btn.style.setProperty('--swatch-accent', hexToCss(spec.secondaryHex));
+        btn.title = `${spec.emoji} ${spec.nameVi}`;
+        btn.setAttribute('aria-label', `Bộ ${v + 1}: ${spec.nameVi}`);
+        btn.setAttribute('aria-pressed', String(isCurrent));
       }
       for (const { kind, button } of this.styleBtns) {
         const isEquipped = wardrobe.equippedOutfit === kind && wardrobe.equippedMakeup === kind;
@@ -785,6 +862,25 @@ export class CastleInteriorUI {
     const cycleGroup = el('div', { className: 'boutique-cycle-group' }, prevBtn, nextBtn);
     const headRow = el('div', { className: 'boutique-card-head' }, slotLabel, cycleGroup);
 
+    const swatchBtns =
+      slot === 'outfit'
+        ? Array.from({ length: CASTLE_OUTFITS_PER_PALACE }, (_, variant) => {
+            const btn = el('button', {
+              className: 'boutique-swatch-btn',
+              type: 'button',
+            });
+            btn.dataset['outfitVariant'] = String(variant);
+            return btn;
+          })
+        : undefined;
+    const swatchRow = swatchBtns
+      ? el(
+          'div',
+          { className: 'boutique-outfit-swatches', ariaLabel: 'Chọn 5 bộ váy của lâu đài' },
+          ...swatchBtns,
+        )
+      : null;
+
     const emojiEl = el('div', { className: 'boutique-item-emoji', text: meta.defaultEmoji });
     const nameEl = el('div', { className: 'boutique-item-name', text: meta.defaultNameVi });
     const originEl = el('div', { className: 'boutique-item-origin', text: '' });
@@ -797,7 +893,9 @@ export class CastleInteriorUI {
       text: '✨ Mặc Ngay',
     });
 
-    const cardEl = el('div', { className: 'boutique-card' }, headRow, itemRow, equipBtn);
+    const cardEl = swatchRow
+      ? el('div', { className: 'boutique-card' }, headRow, swatchRow, itemRow, equipBtn)
+      : el('div', { className: 'boutique-card' }, headRow, itemRow, equipBtn);
     cardEl.dataset['slot'] = slot;
 
     const refs: SlotCardRefs = {
@@ -805,12 +903,27 @@ export class CastleInteriorUI {
       cardEl,
       prevBtn,
       nextBtn,
+      ...(swatchBtns ? { swatchBtns } : {}),
       emojiEl,
       nameEl,
       originEl,
       equipBtn,
       selectedKind: 'castle',
+      selectedVariant: 0,
     };
+
+    if (swatchBtns) {
+      for (let v = 0; v < swatchBtns.length; v++) {
+        swatchBtns[v]!.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const targetKind = refs.selectedKind ?? this.activeShelterKind;
+          refs.selectedKind = targetKind;
+          refs.selectedVariant = v;
+          this.lastInteriorKey = '';
+          this.callbacks.onEquipCastleItem?.('outfit', targetKind, v);
+        });
+      }
+    }
 
     prevBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -822,13 +935,27 @@ export class CastleInteriorUI {
     });
     equipBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      this.callbacks.onEquipCastleItem?.(slot, refs.selectedKind);
+      this.callbacks.onEquipCastleItem?.(slot, refs.selectedKind, refs.selectedVariant);
     });
 
     return refs;
   }
 
   private cycleSlot(refs: SlotCardRefs, delta: -1 | 1): void {
+    if (refs.slot === 'outfit') {
+      const opts = this.outfitOptions;
+      if (opts.length <= 1) return;
+      const idx = opts.findIndex(
+        (opt) => opt.kind === refs.selectedKind && opt.variant === refs.selectedVariant,
+      );
+      const safeIdx = idx >= 0 ? idx : 0;
+      const next = opts[(safeIdx + delta + opts.length) % opts.length]!;
+      refs.selectedKind = next.kind;
+      refs.selectedVariant = next.variant;
+      this.lastInteriorKey = '';
+      this.callbacks.onEquipCastleItem?.('outfit', next.kind, next.variant);
+      return;
+    }
     const opts = this.browsableOptions;
     if (opts.length <= 1) return;
     const idx = opts.indexOf(refs.selectedKind);
@@ -840,14 +967,47 @@ export class CastleInteriorUI {
   }
 
   private renderBoutiqueCards(wardrobe: RoyalWardrobeState): void {
-    const canCycle = this.browsableOptions.length > 1;
     for (const refs of this.slotCards) {
-      if (!this.browsableOptions.includes(refs.selectedKind)) {
+      if (refs.slot === 'outfit') {
+        const matched = this.outfitOptions.some(
+          (opt) => opt.kind === refs.selectedKind && opt.variant === refs.selectedVariant,
+        );
+        if (!matched) {
+          const fallback = this.outfitOptions[0];
+          refs.selectedKind = fallback?.kind ?? null;
+          refs.selectedVariant = fallback?.variant ?? 0;
+        }
+      } else if (!this.browsableOptions.includes(refs.selectedKind)) {
         refs.selectedKind = this.browsableOptions[0] ?? null;
       }
-      const visual = itemVisualForSlot(refs.slot, refs.selectedKind);
+      const canCycle =
+        refs.slot === 'outfit' ? this.outfitOptions.length > 1 : this.browsableOptions.length > 1;
+      const visual = itemVisualForSlot(refs.slot, refs.selectedKind, refs.selectedVariant);
       const equippedKind = equippedForSlot(wardrobe, refs.slot);
-      const isEquipped = equippedKind === refs.selectedKind;
+      const equippedVariant = refs.slot === 'outfit' ? (wardrobe.equippedOutfitVariant ?? 0) : 0;
+      const isEquipped =
+        equippedKind === refs.selectedKind &&
+        (refs.slot !== 'outfit' ||
+          refs.selectedKind === null ||
+          equippedVariant === refs.selectedVariant);
+
+      if (refs.swatchBtns) {
+        const swatchKind = refs.selectedKind ?? this.activeShelterKind;
+        const outfits = getCastleOutfits(swatchKind);
+        for (let v = 0; v < refs.swatchBtns.length; v++) {
+          const btn = refs.swatchBtns[v]!;
+          const spec = outfits[v]!;
+          const isSwitchedOn =
+            wardrobe.equippedOutfit === swatchKind && (wardrobe.equippedOutfitVariant ?? 0) === v;
+          const isSelected = refs.selectedKind === swatchKind && refs.selectedVariant === v;
+          btn.style.setProperty('--swatch-color', hexToCss(spec.primaryHex));
+          btn.style.setProperty('--swatch-accent', hexToCss(spec.secondaryHex));
+          btn.title = `${spec.emoji} ${spec.nameVi}`;
+          btn.setAttribute('aria-label', `Bộ ${v + 1}: ${spec.nameVi}`);
+          btn.setAttribute('aria-pressed', String(isSwitchedOn));
+          btn.classList.toggle('is-selected', isSelected);
+        }
+      }
 
       refs.emojiEl.textContent = visual.emoji;
       refs.nameEl.textContent = visual.nameVi;

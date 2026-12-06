@@ -382,7 +382,11 @@ function bootstrap(): void {
             if (next) fitPrincessStyle(next.styleKind);
             return;
           }
-          dispatch({ type: 'equip_castle_item', slot: 'outfit', kind });
+          const nextVariant =
+            state.wardrobe.equippedOutfit === kind
+              ? ((state.wardrobe.equippedOutfitVariant ?? 0) + 1) % 5
+              : 0;
+          dispatch({ type: 'equip_castle_item', slot: 'outfit', kind, variant: nextVariant });
           dispatch({ type: 'equip_castle_item', slot: 'makeup', kind });
           dispatch({ type: 'equip_castle_item', slot: 'weapon', kind });
         }
@@ -579,10 +583,10 @@ function bootstrap(): void {
       if (state.phase !== 'playing') return;
       dispatch({ type: 'enter_castle', shelterId });
     },
-    onEquipCastleItem(slot: CastleCosmeticSlot, kind: ShelterKind | null) {
+    onEquipCastleItem(slot: CastleCosmeticSlot, kind: ShelterKind | null, variant?: number) {
       sound.unlock();
       if (state.phase === 'playing') {
-        dispatch({ type: 'equip_castle_item', slot, kind });
+        dispatch({ type: 'equip_castle_item', slot, kind, variant });
       }
     },
     onFitPrincessStyle: fitPrincessStyle,

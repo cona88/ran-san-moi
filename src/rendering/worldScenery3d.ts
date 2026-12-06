@@ -45,7 +45,9 @@ import { DEFAULT_SHELTERS } from '../core/shelter';
 import type {
   AdventureRegionId,
   GameState,
+  OutdoorActivitySite,
   ShelterHouse,
+  Vec2,
   VisualTheme,
   WorldLandmark,
 } from '../core/types';
@@ -58,6 +60,7 @@ import {
   type FoliageTextureKind,
 } from './biomeProps3d';
 import { populateFantasyVista } from './fantasyVistas3d';
+import { buildKingdomDecorations, getKingdomDecorationSites } from './kingdomDecorations3d';
 import { populateNoelVillage } from './noelVillage3d';
 import { applyPbrSurface, generateBoxUVs } from './pbrMaterials';
 import {
@@ -788,7 +791,34 @@ export class WorldScenery3DView {
     const { riverSegments, lakes } = this.buildStarlightRiversAndLakes(worldRadius);
     const roadSegments = this.buildRoyalAvenuesAndBridges(worldRadius, shelters, landmarks);
     this.buildColossalLandmarks(landmarks, worldRadius);
-    this.buildBiomeEcosystem(worldRadius, shelters, landmarks, roadSegments, riverSegments, lakes);
+    const outdoorSites = createOutdoorActivities({ ...DEFAULT_CONFIG, worldRadius }).sites;
+    const decorationSites = getKingdomDecorationSites(
+      worldRadius,
+      shelters,
+      landmarks,
+      roadSegments.map(({ ax, az, bx, bz }) => [
+        { x: ax, z: az },
+        { x: bx, z: bz },
+      ]),
+      outdoorSites,
+    );
+    this.buildBiomeEcosystem(
+      worldRadius,
+      shelters,
+      landmarks,
+      roadSegments,
+      riverSegments,
+      lakes,
+      decorationSites,
+      outdoorSites,
+    );
+    buildKingdomDecorations(
+      this.worldGroup,
+      decorationSites,
+      this.worldGeos,
+      this.worldMats,
+      this.worldInstancedMeshes,
+    );
     this.setTheme(this.currentTheme);
   }
 
@@ -3969,10 +3999,12 @@ uniform float uWindSpanY;`,
     roadSegments: readonly Segment2D[],
     riverSegments: readonly Segment2D[],
     lakes: readonly LakeCircle2D[],
+    decorationSites: readonly Vec2[],
+    outdoorSites: readonly OutdoorActivitySite[],
   ): void {
     const archetypes: readonly BiomePropArchetype[] = buildBiomePropArchetypes();
-    const waterCourseViews = createOutdoorActivities({ ...DEFAULT_CONFIG, worldRadius })
-      .sites.filter((site) => site.regionId === 'mermaid_lagoon')
+    const waterCourseViews = outdoorSites
+      .filter((site) => site.regionId === 'mermaid_lagoon')
       .map((site) => {
         const points = [site.start, ...site.checkpoints];
         const xs = points.map((point) => point.x);
@@ -3985,6 +4017,19 @@ uniform float uWindSpanY;`,
           maxZ: Math.max(...zs) + 23,
         };
       });
+    const playgroundSegments: Segment2D[] = [];
+    for (const site of outdoorSites) {
+      if (!site.princessPlayground) continue;
+      const pts = [site.start, ...site.checkpoints];
+      for (let i = 1; i < pts.length; i++) {
+        playgroundSegments.push({
+          ax: pts[i - 1]!.x,
+          az: pts[i - 1]!.z,
+          bx: pts[i]!.x,
+          bz: pts[i]!.z,
+        });
+      }
+    }
     const propTex = getBiomePropTextures();
     const kindToIdx = new Map<BiomePropKind, number>();
     const buckets: {
@@ -4083,6 +4128,18 @@ uniform float uWindSpanY;`,
     ): boolean => {
       if (Math.abs(x) > bound || Math.abs(z) > bound) return false;
       if (x * x + z * z < minCenterDist * minCenterDist) return false;
+      for (const site of decorationSites) {
+        const dx = x - site.x;
+        const dz = z - site.z;
+        if (dx * dx + dz * dz < 3.5 ** 2) return false;
+        // The main camera approaches from the south. Keep tall foliage clear in front.
+        if (landmarkPad >= 9 && Math.abs(dx) < 5 && dz > 0 && dz < 11) return false;
+      }
+      // Keep princess playground clearings ("vùng đất trống") bright, flat, and free of trees/rocks!
+      const playgroundPadSq = (landmarkPad >= 9 ? 13.5 : 9.5) ** 2;
+      for (let i = 0; i < playgroundSegments.length; i++) {
+        if (distSqPointToSeg2D(x, z, playgroundSegments[i]!) < playgroundPadSq) return false;
+      }
       // Keep Fairy Realm (center 205, 205, radius 70) clear of generic biome trees/hillocks so custom bell-flowers, moonstones & waterfalls shine unobstructed!
       const frScale = worldRadius / 280;
       const fdx = x - 205 * frScale;
@@ -4219,6 +4276,16 @@ uniform float uWindSpanY;`,
       const sz = 1.32 + rng.next() * 1.22;
       const sy = 0.92 + rng.next() * 1.28; // ~1.84..4.4u height
       const effR = Math.max(sx, sz) * 4.5;
+      if (decorationSites.some((site) => Math.hypot(x - site.x, z - site.z) < effR + 3.5)) {
+        continue;
+      }
+      if (
+        playgroundSegments.some(
+          (seg) => distSqPointToSeg2D(x, z, seg) < (effR + 10.5) * (effR + 10.5),
+        )
+      ) {
+        continue;
+      }
 
       let overlapsHill = false;
       for (let i = 0; i < hillocks.length; i++) {

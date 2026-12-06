@@ -1,3 +1,4 @@
+import { Group, Vector3, type Scene } from 'three';
 import { describe, expect, it } from 'vitest';
 import { getRegionAt } from '../../src/core/adventure';
 import { DEFAULT_CONFIG } from '../../src/core/config';
@@ -8,6 +9,8 @@ import {
   outdoorSpeedMultiplier,
 } from '../../src/core/outdoorActivities';
 import type { GameState, OutdoorActivityId, Vec2 } from '../../src/core/types';
+import { OutdoorActivities3DView } from '../../src/rendering/outdoorActivities3d';
+import { PrincessFairy3DView } from '../../src/rendering/princess3d';
 
 function playing(): GameState {
   const config = { ...DEFAULT_CONFIG, botCount: 0, orbTargetCount: 0 };
@@ -32,14 +35,24 @@ function siteById(state: GameState, id: OutdoorActivityId) {
 }
 
 describe('Outdoor activities', () => {
-  it('places 11 playable sites in all nine regions and keeps compact routes in their region', () => {
+  it('places 16 playable sites in all nine regions and keeps compact routes in their region', () => {
     const sites = createOutdoorActivities(DEFAULT_CONFIG).sites;
-    expect(sites).toHaveLength(11);
+    expect(sites).toHaveLength(16);
     expect(new Set(sites.map(({ regionId }) => regionId)).size).toBe(9);
     for (const worldRadius of [140, DEFAULT_CONFIG.worldRadius]) {
       const sized = createOutdoorActivities({ ...DEFAULT_CONFIG, worldRadius }).sites;
       expect(sized.map(({ id }) => id)).toEqual(
-        expect.arrayContaining(['ski', 'snow_play', 'surf', 'swim']),
+        expect.arrayContaining([
+          'ski',
+          'snow_play',
+          'surf',
+          'swim',
+          'chicken_kart',
+          'royal_kart',
+          'meadow_makeup',
+          'dress_up',
+          'fashion_runway',
+        ]),
       );
       for (const site of sized) {
         for (const point of [site.start, ...site.checkpoints]) {
@@ -167,5 +180,104 @@ describe('Outdoor activities', () => {
       expect.arrayContaining([expect.objectContaining({ kind: 'outdoor_timeout' })]),
     );
     expect(expired.outdoorActivities.completedIds).toEqual([]);
+  });
+
+  it('auto-transforms into a princess on entering empty-land playgrounds and races Chicken Kart without entering a castle', () => {
+    let state = playing();
+    const kart = siteById(state, 'chicken_kart');
+    expect(state.princessStage).toBe('snake');
+
+    // Step from just outside into the Chicken Kart start zone — no button press needed!
+    state = at(state, { x: kart.start.x + 1.5, z: kart.start.z });
+    state = reduce(state, { type: 'tick' });
+
+    expect(state.outdoorActivities.active?.siteId).toBe('chicken_kart');
+    expect(state.princessStage).toBe('princess');
+    expect(state.princessAltitude).toBe(0);
+    expect(state.castleInterior).toBeNull();
+    expect(state.wardrobe.equippedOutfit).not.toBeNull();
+
+    for (let tick = 0; tick < kart.durationTicks && state.outdoorActivities.active; tick++) {
+      const head = state.snake[0]!;
+      const cp = kart.checkpoints[state.outdoorActivities.active.nextCheckpointIndex]!;
+      const angle = Math.atan2(cp.z - head.z, cp.x - head.x);
+      state = reduce(reduce(state, { type: 'steer', angle }), { type: 'tick' });
+      expect(state.castleInterior).toBeNull();
+    }
+
+    expect(state.outdoorActivities.completedIds).toContain('chicken_kart');
+    expect(state.princessStage).toBe('returning');
+    expect(state.outdoorActivities.autoEntryBlockedId).toBe('chicken_kart');
+
+    // Staying on the finish spot does not re-trigger infinitely until she leaves and re-enters
+    const blockedTick = reduce(at(state, kart.start), { type: 'tick' });
+    expect(blockedTick.outdoorActivities.active).toBeNull();
+    const walkedOut = reduce(
+      at(blockedTick, { x: kart.start.x + kart.startRadius + 5, z: kart.start.z }),
+      { type: 'tick' },
+    );
+    expect(walkedOut.outdoorActivities.autoEntryBlockedId).toBeNull();
+  });
+
+  it('equips real 3D dresses and makeup at outdoor Dress-Up, Makeup, and Runway stations (both button and hands-free dwell)', () => {
+    // 1. Dress-Up via action button
+    let dressState = playing();
+    const dressUp = siteById(dressState, 'dress_up');
+    dressState = reduce(at(dressState, dressUp.start), { type: 'tick' });
+    expect(dressState.outdoorActivities.active?.siteId).toBe('dress_up');
+    expect(dressState.princessStage).toBe('princess');
+
+    const seenOutfits: string[] = [];
+    for (const cp of dressUp.checkpoints) {
+      dressState = reduce(at(dressState, cp, 6), { type: 'outdoor_interact' });
+      if (dressState.wardrobe.equippedOutfit) {
+        seenOutfits.push(dressState.wardrobe.equippedOutfit);
+      }
+    }
+    expect(dressState.outdoorActivities.completedIds).toContain('dress_up');
+    expect(seenOutfits).toEqual(['blossom', 'candy', 'mermaid', 'princess']);
+
+    // 2. Meadow Makeup via hands-free dwell (no button press needed for young kids!)
+    let makeupState = playing();
+    const makeup = siteById(makeupState, 'meadow_makeup');
+    makeupState = reduce(at(makeupState, makeup.start), { type: 'tick' });
+    expect(makeupState.outdoorActivities.active?.siteId).toBe('meadow_makeup');
+
+    const firstMirror = makeup.checkpoints[0]!;
+    makeupState = at(makeupState, firstMirror);
+    for (let i = 0; i < 10; i++) {
+      makeupState = reduce(reduce(makeupState, { type: 'steer', angle: null }), { type: 'tick' });
+      makeupState = at(makeupState, firstMirror);
+    }
+    expect(makeupState.outdoorActivities.active?.nextCheckpointIndex).toBe(1);
+    expect(makeupState.wardrobe.equippedMakeup).toBe('candy');
+    expect(makeupState.outdoorActivities.active?.poseKind).toBe('makeup');
+  });
+
+  it('renders 3D Chicken Kart, boutique props, and grounded princess poses cleanly', () => {
+    const parent = new Group();
+    const outdoorView = new OutdoorActivities3DView(parent);
+    const princessView = new PrincessFairy3DView(parent as unknown as Scene);
+
+    let state = playing();
+    const kart = siteById(state, 'chicken_kart');
+    const playerPos = new Vector3(kart.start.x, 0, kart.start.z);
+
+    // Preview mode before entering
+    outdoorView.draw(0.5, 0.016, state, playerPos);
+
+    // Enter Chicken Kart and draw seated princess + spinning kart
+    state = reduce(at(state, kart.start), { type: 'tick' });
+    princessView.draw(1.0, 0.016, state, playerPos, 1);
+    const ride = princessView.getSmoothedRideAnchor(new Vector3());
+    expect(ride.visible).toBe(true);
+    outdoorView.draw(1.0, 0.016, state, playerPos, 1.2, {
+      pos: playerPos,
+      yaw: ride.yaw,
+      yawVel: ride.yawVel,
+    });
+
+    outdoorView.dispose();
+    princessView.dispose();
   });
 });

@@ -105,7 +105,9 @@ test('the atlas lists outdoor games across all nine regions', async ({ page }) =
   await page.keyboard.press('KeyI');
   const atlas = page.getByRole('dialog', { name: 'Bản đồ Vương Quốc' });
   await atlas.getByRole('button', { name: 'Trò chơi' }).click();
-  await expect(atlas.locator('.atlas-marker')).toHaveCount(11);
+  await expect(atlas.locator('.atlas-marker')).toHaveCount(16);
+  await atlas.getByRole('combobox', { name: 'Điểm đến' }).selectOption('chicken_kart');
+  await expect(atlas.getByRole('heading', { name: /Đua Xe Gà Công Chúa/i })).toBeVisible();
   await atlas.getByRole('combobox', { name: 'Điểm đến' }).selectOption('ski');
   await expect(atlas.getByRole('heading', { name: /Trượt Tuyết/i })).toBeVisible();
   await atlas.getByRole('button', { name: 'Ghim dẫn đường' }).click();
@@ -151,6 +153,24 @@ test('preserves the ski course while opening the atlas and can leave it on deman
   await expect.poll(() => page.evaluate(readActivity)).toBeNull();
 });
 
+test('skis through every flag and completes the Noel course', async ({ page }) => {
+  test.setTimeout(45_000);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await startGame(page);
+  await approachActivity(page, 'ski', 'landmark-noel-village');
+  await page.locator('#outdoor-activity-start').click();
+  await expect.poll(() => page.evaluate(readActivity)).toBe('ski');
+  await expect
+    .poll(
+      () => page.evaluate(() => window.__snakeGame!.getState().outdoorActivities.completedIds),
+      { timeout: 30_000 },
+    )
+    .toContain('ski');
+  await expect(page.getByText(/Hoàn thành Trượt Tuyết Noel!/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 for (const activityId of ['surf', 'swim'] as const) {
   test(`plays the ${activityId} activity at Mermaid Lagoon`, async ({ page }) => {
     test.setTimeout(45_000);
@@ -171,3 +191,37 @@ for (const activityId of ['surf', 'swim'] as const) {
       .toContain(activityId);
   });
 }
+
+test('walks into an empty-land playground, transforms into a princess, and finishes Chicken Kart racing', async ({
+  page,
+}) => {
+  test.setTimeout(45_000);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await startGame(page);
+  await page.evaluate(() => {
+    window.outdoorTestPad.target = 'chicken_kart';
+  });
+
+  await expect.poll(() => page.evaluate(readActivity), { timeout: 15_000 }).toBe('chicken_kart');
+  const snapshot = await page.evaluate(() => {
+    const s = window.__snakeGame!.getState();
+    return {
+      princessStage: s.princessStage,
+      castleInterior: s.castleInterior,
+      outfit: s.wardrobe.equippedOutfit,
+    };
+  });
+  expect(snapshot.princessStage).toBe('princess');
+  expect(snapshot.castleInterior).toBeNull();
+  expect(snapshot.outfit).not.toBeNull();
+
+  await expect
+    .poll(
+      () => page.evaluate(() => window.__snakeGame!.getState().outdoorActivities.completedIds),
+      { timeout: 30_000 },
+    )
+    .toContain('chicken_kart');
+  await expect(page.getByText(/Hoàn thành Đua Xe Gà Công Chúa!/)).toBeVisible();
+  expect(errors).toEqual([]);
+});

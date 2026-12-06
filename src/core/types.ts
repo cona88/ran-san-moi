@@ -107,6 +107,23 @@ export type ShelterKind =
 
 export type CastleCosmeticSlot = 'outfit' | 'makeup' | 'weapon';
 
+export type CastleOutfitSilhouette =
+  | 'ballgown'
+  | 'peplum_bloom'
+  | 'ruffle_tier'
+  | 'mermaid_flare'
+  | 'cape_regal';
+
+export interface CastleOutfitSpec {
+  readonly variant: number;
+  readonly nameVi: string;
+  readonly emoji: string;
+  readonly primaryHex: number;
+  readonly secondaryHex: number;
+  readonly goldHex: number;
+  readonly silhouette: CastleOutfitSilhouette;
+}
+
 export type SignatureWeaponKind =
   | 'royal_sword'
   | 'fairy_queen_wand'
@@ -204,6 +221,7 @@ export interface CastleInteriorState {
 
 export interface RoyalWardrobeState {
   readonly equippedOutfit: ShelterKind | null;
+  readonly equippedOutfitVariant?: number;
   readonly equippedMakeup: ShelterKind | null;
   readonly equippedWeapon: ShelterKind | null;
   readonly unlockedKinds: readonly ShelterKind[];
@@ -332,7 +350,19 @@ export type OutdoorActivityId =
   | 'candy'
   | 'blossom'
   | 'starlight'
-  | 'fairy';
+  | 'fairy'
+  | 'chicken_kart'
+  | 'royal_kart'
+  | 'meadow_makeup'
+  | 'dress_up'
+  | 'fashion_runway';
+
+export type PrincessPlaygroundKind =
+  | 'chicken_kart'
+  | 'royal_kart'
+  | 'makeup'
+  | 'dress_up'
+  | 'runway';
 
 export interface OutdoorActivitySite {
   readonly id: OutdoorActivityId;
@@ -348,6 +378,8 @@ export interface OutdoorActivitySite {
   readonly durationTicks: number;
   readonly rewardScore: number;
   readonly actionLabelVi?: string;
+  readonly princessPlayground?: PrincessPlaygroundKind;
+  readonly checkpointStyles?: readonly ShelterKind[];
 }
 
 export interface OutdoorActivityRun {
@@ -355,12 +387,17 @@ export interface OutdoorActivityRun {
   readonly nextCheckpointIndex: number;
   readonly ticksRemaining: number;
   readonly lastActionTick?: number;
+  readonly transformedToPrincess?: boolean;
+  readonly dwellTicks?: number;
+  readonly poseKind?: 'makeup' | 'change_outfit';
+  readonly poseTicks?: number;
 }
 
 export interface OutdoorActivitiesState {
   readonly sites: readonly OutdoorActivitySite[];
   readonly active: OutdoorActivityRun | null;
   readonly completedIds: readonly OutdoorActivityId[];
+  readonly autoEntryBlockedId?: OutdoorActivityId | null;
 }
 
 /** Fairy Princess transformation stages (snake ↔ beautiful flying fairy princess). */
@@ -680,6 +717,7 @@ export interface GameEvent {
   readonly chapter?: number;
   readonly cosmeticSlot?: CastleCosmeticSlot;
   readonly shelterKind?: ShelterKind;
+  readonly outfitVariant?: number;
   readonly activity?: CastleInteractionKind;
 }
 
@@ -854,6 +892,7 @@ export type GameAction =
       readonly type: 'equip_castle_item';
       readonly slot: CastleCosmeticSlot;
       readonly kind: ShelterKind | null;
+      readonly variant?: number;
     }
   | { readonly type: 'fit_princess_style'; readonly styleKind: ShelterKind }
   | { readonly type: 'set_mermaid_story'; readonly open: boolean }

@@ -62,6 +62,7 @@ import { FairyCourt3D } from './fairyCourt3d';
 import { MermaidHost3D } from './mermaidHost3d';
 import { createMermaidGlass, paintMermaidFloorInlay } from './mermaidInteriorDecor3d';
 import { PrincessGuests3D } from './princessGuests3d';
+import { populateRoyalHallDecor } from './royalHallDecor3d';
 import {
   buildRoyalCrownMesh,
   buildSignatureWeaponMesh,
@@ -661,6 +662,7 @@ export class CastleInterior3DView {
     // 3. Grand Velvet/Silk Carpet Runner + 3-Step Royal Dais + Walls + Windows + 12 Columns
     this.populateHallArchitecture(kind, pal, staticParts, glowParts, local);
     if (local) populateLocalPalace(local.architecture, staticParts, glowParts, bakePart);
+    if (kind === 'castle') populateRoyalHallDecor(staticParts, glowParts, bakePart);
 
     // 4. Interactive furnishings and the exit gate
     this.root.add(this.activityProps.root);

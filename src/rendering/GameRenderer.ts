@@ -1,8 +1,9 @@
 import { Group, Raycaster, Vector2, Vector3, type Object3D, type Scene } from 'three';
 import { ADVENTURE_REGIONS, getRegionAt } from '../core/adventure';
-import { CASTLE_ROYAL_SETS } from '../core/castleInterior';
+import { CASTLE_ROYAL_SETS, getCastleOutfitSpec } from '../core/castleInterior';
 import { getCastleTreasure } from '../core/castleTreasures';
 import { FORM_METADATA } from '../core/config';
+import { isOutdoorPrincessPlayground } from '../core/outdoorActivities';
 import { activeSize } from '../core/systems/arena';
 import type {
   CastleInteractionKind,
@@ -73,6 +74,7 @@ export class GameRenderer {
   private readonly obstaclesShadowRoot = new Group();
   private readonly monstersShadowRoot = new Group();
   private lastPrincessOutfit: string | null | undefined = undefined;
+  private lastPrincessOutfitVariant = -1;
   private lastPrincessMakeup: string | null | undefined = undefined;
   private lastPrincessWeapon: string | null | undefined = undefined;
   private readonly board = new Board();
@@ -124,6 +126,7 @@ export class GameRenderer {
   private readonly sprayMuzzlePos = new Vector3();
   private readonly headCamPos = new Vector3();
   private readonly fairySparkPos = new Vector3();
+  private readonly kartAnchorPos = new Vector3();
   private readonly recentSpiritBlooms: Vector3[] = [];
   private dashSparkAcc = 0;
   private bodyTrailAcc = 0;
@@ -719,13 +722,26 @@ export class GameRenderer {
         this.rig.triggerZoomPulse(0.04);
         break;
       }
+      case 'outdoor_start': {
+        const site = state.outdoorActivities.sites.find((s) => s.id === event.outdoorActivityId);
+        if (site?.princessPlayground) {
+          this.eventPos.y += 1.1;
+          this.particles.multiRingStarburst(this.eventPos, site.colorHex, 0xffe066, 22, 5.2, 1.2);
+          this.particles.burstStars(this.eventPos, 0xfff5c0, 18, 4.4, 1.05, true);
+          this.eventPos.y = 0.08;
+          this.particles.expandingWave(this.eventPos, site.colorHex, 3.8, 0.58, 0.24);
+        }
+        break;
+      }
       case 'outdoor_action':
       case 'outdoor_progress':
         this.outdoorActivitiesView.onEvent(event, state);
         break;
       case 'outdoor_complete': {
         this.outdoorActivitiesView.onEvent(event, state);
-        const activity = state.outdoorActivities.sites.find((site) => site.id === event.outdoorActivityId);
+        const activity = state.outdoorActivities.sites.find(
+          (site) => site.id === event.outdoorActivityId,
+        );
         const color = activity?.colorHex ?? 0xffd37c;
         this.particles.multiRingStarburst(this.eventPos, color, 0xffe49a, 18, 4.6, 1.05);
         if (activity?.id === 'royal') this.particles.fireworks(this.eventPos);
@@ -760,14 +776,18 @@ export class GameRenderer {
       case 'castle_item_equipped': {
         if (state.events.some((item) => item.kind === 'castle_activity_complete')) break;
         const set = event.shelterKind ? CASTLE_ROYAL_SETS[event.shelterKind] : null;
+        const outfitSpec =
+          event.shelterKind && event.cosmeticSlot === 'outfit'
+            ? getCastleOutfitSpec(event.shelterKind, event.outfitVariant ?? 0)
+            : null;
         const primaryHex = set
           ? event.cosmeticSlot === 'weapon'
             ? set.weaponPrimaryHex
             : event.cosmeticSlot === 'makeup'
               ? set.crownHex
-              : set.gownPrimaryHex
+              : (outfitSpec?.primaryHex ?? set.gownPrimaryHex)
           : 0xffe066;
-        const secondaryHex = set ? set.gownGoldHex : 0xff85c0;
+        const secondaryHex = outfitSpec ? outfitSpec.goldHex : set ? set.gownGoldHex : 0xff85c0;
         this.eventPos.y += 1.35;
         this.particles.multiRingStarburst(this.eventPos, primaryHex, secondaryHex, 22, 5.0, 1.2);
         this.particles.burstStars(this.eventPos, 0xfff5c0, 20, 4.5, 1.1, true);
@@ -860,9 +880,6 @@ export class GameRenderer {
     delta: number,
     state: GameState,
   ): void {
-    this.syncCastleTransition(state);
-    this.castleInteriorView.sync(state);
-
     const interior = state.castleInterior;
     if (interior !== null) {
       lerpGridToWorld(
@@ -905,12 +922,12 @@ export class GameRenderer {
         this.princessView.getPrincessWorldPosition(this.princessSparkPos);
         this.princessSparkPos.y = Math.max(0.18, this.princessSparkPos.y - 0.35);
         const outfitKind = state.wardrobe?.equippedOutfit ?? interior.shelterKind;
-        const sparkHex = CASTLE_ROYAL_SETS[outfitKind].gownGoldHex;
+        const outfitVariant = state.wardrobe?.equippedOutfitVariant ?? 0;
+        const sparkHex = getCastleOutfitSpec(outfitKind, outfitVariant).goldHex;
         this.particles.bodyTrailSpark(this.princessSparkPos, sparkHex, 0.54, false);
       }
 
       this.castleInteriorView.draw(elapsed, delta, state, alpha);
-      this.outdoorActivitiesView.draw(elapsed, delta, state, this.headCamPos);
       this.particles.update(delta);
       this.rig.render();
       return;
@@ -922,6 +939,7 @@ export class GameRenderer {
     this.princessView.draw(elapsed, delta, state, this.headCamPos, alpha);
     this.syncPrincessWardrobeShadows(state);
     let fairyCenterY: number | undefined;
+    let rideAnchor: { pos: Vector3; yaw: number; yawVel: number } | undefined;
     if (this.princessView.isVisible()) {
       this.princessView.getPrincessWorldPosition(this.princessSparkPos);
       fairyCenterY = this.princessSparkPos.y;
@@ -929,13 +947,20 @@ export class GameRenderer {
       this.headCamPos.z = this.princessSparkPos.z;
       const head = this.princessView.getHeadTopWorldPosition(this.princessSparkPos);
       this.snakeView.syncPrincessNameplate(head.x, head.y, head.z);
+      const anchor = this.princessView.getSmoothedRideAnchor(this.kartAnchorPos);
+      if (anchor.visible) {
+        rideAnchor = { pos: this.kartAnchorPos, yaw: anchor.yaw, yawVel: anchor.yawVel };
+      }
     }
 
     const camDt = Math.min(Math.max(delta, 0), 0.1);
+    const inPlayground = isOutdoorPrincessPlayground(state);
     const princessMorph = state.phase === 'playing' ? princessMorphFactor(state, alpha) : 0;
     const butterflyAlt = state.butterflyAltitude > 0.05 ? state.butterflyAltitude : 0;
     const targetAltitude =
-      state.phase === 'ready' ? 0 : Math.max(butterflyAlt, princessMorph * 3.4);
+      state.phase === 'ready'
+        ? 0
+        : Math.max(butterflyAlt, inPlayground ? 0.55 : princessMorph * 3.4);
     const camSmooth = state.phase === 'ready' ? 1 : 1 - Math.exp(-7 * camDt);
     this.aerialCamAltitude += (targetAltitude - this.aerialCamAltitude) * camSmooth;
 
@@ -1196,7 +1221,14 @@ export class GameRenderer {
     this.skySpectacleView.draw(elapsed, delta, state, this.headCamPos);
     this.climateWeatherView.draw(elapsed, delta, state, this.headCamPos);
     this.starTrailsView.draw(elapsed, state, this.headCamPos, this.rig.camera.quaternion);
-    this.outdoorActivitiesView.draw(elapsed, delta, state, this.headCamPos, fairyCenterY);
+    this.outdoorActivitiesView.draw(
+      elapsed,
+      delta,
+      state,
+      this.headCamPos,
+      fairyCenterY,
+      rideAnchor,
+    );
     this.particles.update(delta);
     this.rig.render();
   }
@@ -1314,14 +1346,17 @@ export class GameRenderer {
   private syncPrincessWardrobeShadows(state: GameState): void {
     const w = state.wardrobe;
     const outfit = w ? w.equippedOutfit : null;
+    const outfitVariant = w ? (w.equippedOutfitVariant ?? 0) : 0;
     const makeup = w ? w.equippedMakeup : null;
     const weapon = w ? w.equippedWeapon : null;
     if (
       outfit !== this.lastPrincessOutfit ||
+      outfitVariant !== this.lastPrincessOutfitVariant ||
       makeup !== this.lastPrincessMakeup ||
       weapon !== this.lastPrincessWeapon
     ) {
       this.lastPrincessOutfit = outfit;
+      this.lastPrincessOutfitVariant = outfitVariant;
       this.lastPrincessMakeup = makeup;
       this.lastPrincessWeapon = weapon;
       enableShadowsOnObject(this.princessShadowRoot, true, true);

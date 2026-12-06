@@ -378,7 +378,7 @@ export function executeAoeStrike(state: GameState, opts: AoeStrikeOptions): Game
 
   const halfW = state.config.worldRadius;
   let rng = state.rng;
-  let nextOrbs = [...state.orbs];
+  let nextOrbs = state.orbs;
   let idCounter = nextEntityId(state.gardenFlowers, state.lightningBolts, state.aoeBlasts);
 
   const survivingBots: BotSnake[] = [];
@@ -747,6 +747,20 @@ function castArcane(state: GameState): GameState {
 // stepFairyMagic — called every tick
 // ---------------------------------------------------------------------------
 
+function tickLifetimes<
+  Key extends 'ttl' | 'ticksRemaining',
+  Item extends { readonly [K in Key]: number },
+>(items: readonly Item[], key: Key): readonly Item[] {
+  if (items.length === 0) return items;
+
+  const live: Item[] = [];
+  for (const item of items) {
+    const remaining = item[key] - 1;
+    if (remaining > 0) live.push({ ...item, [key]: remaining });
+  }
+  return live;
+}
+
 export function stepFairyMagic(state: GameState): GameState {
   const head = state.snake[0];
   if (!head) return state;
@@ -758,26 +772,6 @@ export function stepFairyMagic(state: GameState): GameState {
   const nextWaterCooldown = Math.max(0, state.waterCooldownTicks - 1);
   const nextArcaneCooldown = Math.max(0, state.arcaneCooldownTicks - 1);
 
-  // Decrement lightning bolt ttl, filter out expired
-  const nextBolts = state.lightningBolts
-    .map((b) => ({ ...b, ttl: b.ttl - 1 }))
-    .filter((b) => b.ttl > 0);
-
-  // Decrement AoE blast ttl, filter out expired
-  const nextBlasts = state.aoeBlasts
-    .map((b) => ({ ...b, ttl: b.ttl - 1 }))
-    .filter((b) => b.ttl > 0);
-
-  // Decrement flower ticksRemaining, filter out expired
-  const nextFlowers = state.gardenFlowers
-    .map((f) => ({ ...f, ticksRemaining: f.ticksRemaining - 1 }))
-    .filter((f) => f.ticksRemaining > 0);
-
-  // Decrement frostZone ticksRemaining, filter out expired
-  const nextFrostZones = state.frostZones
-    .map((fz) => ({ ...fz, ticksRemaining: fz.ticksRemaining - 1 }))
-    .filter((fz) => fz.ticksRemaining > 0);
-
   let working: GameState = {
     ...state,
     flowerCooldownTicks: nextFlowerCooldown,
@@ -785,10 +779,10 @@ export function stepFairyMagic(state: GameState): GameState {
     fireCooldownTicks: nextFireCooldown,
     waterCooldownTicks: nextWaterCooldown,
     arcaneCooldownTicks: nextArcaneCooldown,
-    lightningBolts: nextBolts,
-    aoeBlasts: nextBlasts,
-    gardenFlowers: nextFlowers,
-    frostZones: nextFrostZones,
+    lightningBolts: tickLifetimes(state.lightningBolts, 'ttl'),
+    aoeBlasts: tickLifetimes(state.aoeBlasts, 'ttl'),
+    gardenFlowers: tickLifetimes(state.gardenFlowers, 'ticksRemaining'),
+    frostZones: tickLifetimes(state.frostZones, 'ticksRemaining'),
   };
 
   // Advance butterfly stage
@@ -861,7 +855,7 @@ function advanceButterflyStage(state: GameState): GameState {
         // Emerge as butterfly high into the air!
         let rng = state.rng;
         const scattered = scatterLootOrbs({
-          orbs: [...state.orbs],
+          orbs: state.orbs,
           spine: [head, head, head, head, head],
           count: 5,
           value: 2,
@@ -1061,7 +1055,7 @@ function checkFlowerCharmCollisions(state: GameState): GameState {
   const working = state;
   const consumedFlowerIds = new Set<number>();
   const updatedBots = [...working.bots];
-  let nextOrbs = [...working.orbs];
+  let nextOrbs = working.orbs;
   let rng = working.rng;
   let scoreGain = 0;
   const drafts: EventDraft[] = [];

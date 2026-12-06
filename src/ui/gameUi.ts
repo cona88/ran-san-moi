@@ -1,4 +1,10 @@
-import { ADVENTURE_REGIONS, CASTLE_ACTIVITIES, CASTLE_ROYAL_SETS, findLandmarkById } from '../core';
+import {
+  ADVENTURE_REGIONS,
+  CASTLE_ACTIVITIES,
+  CASTLE_ROYAL_SETS,
+  findLandmarkById,
+  getCastleOutfitSpec,
+} from '../core';
 import { getCastleTreasure } from '../core/castleTreasures';
 import { FORM_METADATA } from '../core/config';
 import type {
@@ -36,7 +42,14 @@ import { SurvivalFx, type WorldProjector } from './survivalFx';
 import { themeLabelVi, type GameUICallbacks, type InitialUISettings } from './types';
 
 export type ControlFeedbackKind =
-  'steer' | 'shoot' | 'morph' | 'dash' | 'shield' | 'booster' | 'skill' | 'princess';
+  | 'steer'
+  | 'shoot'
+  | 'morph'
+  | 'dash'
+  | 'shield'
+  | 'booster'
+  | 'skill'
+  | 'princess';
 
 const BOOSTER_PILL_MAP: Readonly<Record<BoosterKind, string>> = {
   level: 'L3',
@@ -1012,6 +1025,28 @@ export class GameUI {
         break;
       }
 
+      case 'outdoor_start': {
+        const activity = state.outdoorActivities.sites.find(
+          ({ id }) => id === event.outdoorActivityId,
+        );
+        if (activity?.princessPlayground) {
+          this.showToast(
+            `${activity.icon} ${activity.nameVi}`,
+            event.messageVi ?? activity.descriptionVi,
+            '👸',
+          );
+          if (screenPos) {
+            this.popups.spawnCelebration(
+              screenPos.x,
+              screenPos.y,
+              `👸 ${activity.icon} ${activity.nameVi}!`,
+              `#${activity.colorHex.toString(16).padStart(6, '0')}`,
+            );
+          }
+        }
+        break;
+      }
+
       case 'outdoor_progress': {
         const activity = state.outdoorActivities.sites.find(
           ({ id }) => id === event.outdoorActivityId,
@@ -1035,11 +1070,7 @@ export class GameUI {
         );
         if (activity) {
           const complete = event.kind === 'outdoor_complete';
-          this.showToast(
-            activity.nameVi,
-            event.messageVi ?? '',
-            complete ? '🏆' : '⏳',
-          );
+          this.showToast(activity.nameVi, event.messageVi ?? '', complete ? '🏆' : '⏳');
           if (complete && screenPos && event.points) {
             this.popups.spawnCelebration(
               screenPos.x,
@@ -1119,11 +1150,13 @@ export class GameUI {
         const kind = event.shelterKind ?? null;
         const set = kind ? CASTLE_ROYAL_SETS[kind] : null;
         const slot = event.cosmeticSlot ?? 'outfit';
+        const outfitSpec =
+          kind && slot === 'outfit' ? getCastleOutfitSpec(kind, event.outfitVariant ?? 0) : null;
         const label =
           set === null
             ? '✨ Về Mặc Định'
-            : slot === 'outfit'
-              ? `${set.outfitEmoji} ${set.outfitNameVi}`
+            : outfitSpec
+              ? `${outfitSpec.emoji} ${outfitSpec.nameVi}`
               : slot === 'makeup'
                 ? `${set.makeupEmoji} ${set.makeupNameVi}`
                 : `${set.weaponEmoji} ${set.weaponNameVi}`;
@@ -1134,7 +1167,7 @@ export class GameUI {
           this.showToast(
             '✨ Thay Đồ Hoàng Gia!',
             event.messageVi ?? `${label} lấp lánh tuyệt đẹp!`,
-            set?.outfitEmoji ?? '👑',
+            outfitSpec?.emoji ?? set?.outfitEmoji ?? '👑',
           );
         }
         break;

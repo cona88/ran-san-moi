@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   CASTLE_FIRST_VISIT_SCORE,
   CASTLE_FIRST_VISIT_XP,
+  CASTLE_OUTFIT_COLLECTIONS,
+  CASTLE_OUTFIT_SILHOUETTES,
+  CASTLE_OUTFITS_PER_PALACE,
   CASTLE_ROYAL_SETS,
   createInitialState,
   DEFAULT_SHELTERS,
   detectInteriorZone,
   findNearbyPrincessGuest,
   getAdjacentSignatureShelterId,
+  getCastleOutfits,
   INTERIOR_BOUNDS,
   INTERIOR_DASH_SPEED,
   INTERIOR_SPOTS,
@@ -528,5 +532,48 @@ describe('Interactive Castle Interior World & Royal Wardrobe (src/core/castleInt
     expect(s.currentShelterId).toBe('shelter-fairy-palace');
     s = reduce(s, { type: 'tick' });
     expect(s.currentRegionId).toBe('fairy_realm');
+  });
+
+  it('gives every castle at least 5 distinct themed outfits with all 5 silhouettes and supports variant equip/clear', () => {
+    for (const kind of SIGNATURE_PALACE_KINDS) {
+      const outfits = getCastleOutfits(kind);
+      expect(outfits.length).toBeGreaterThanOrEqual(5);
+      expect(outfits).toHaveLength(CASTLE_OUTFITS_PER_PALACE);
+      expect(CASTLE_OUTFIT_COLLECTIONS[kind]).toBe(outfits);
+
+      // Variant 0 matches the signature royal set
+      expect(outfits[0]?.nameVi).toBe(CASTLE_ROYAL_SETS[kind].outfitNameVi);
+      expect(outfits[0]?.primaryHex).toBe(CASTLE_ROYAL_SETS[kind].gownPrimaryHex);
+
+      // All 5 outfits have unique names and cover all 5 3D gown silhouettes
+      expect(new Set(outfits.map((o) => o.nameVi)).size).toBe(5);
+      expect(new Set(outfits.map((o) => o.silhouette))).toEqual(new Set(CASTLE_OUTFIT_SILHOUETTES));
+    }
+
+    let s = reduce(startPlaying(), { type: 'enter_castle', shelterId: 'shelter-crystal-east' });
+    // Blocked for locked castle kinds
+    const blocked = reduce(s, {
+      type: 'equip_castle_item',
+      slot: 'outfit',
+      kind: 'candy',
+      variant: 3,
+    });
+    expect(blocked.wardrobe.equippedOutfit).toBeNull();
+
+    // Equip variant 3 of crystal
+    s = reduce(s, { type: 'equip_castle_item', slot: 'outfit', kind: 'crystal', variant: 3 });
+    expect(s.wardrobe.equippedOutfit).toBe('crystal');
+    expect(s.wardrobe.equippedOutfitVariant).toBe(3);
+    expect(s.events[0]).toMatchObject({
+      kind: 'castle_item_equipped',
+      cosmeticSlot: 'outfit',
+      shelterKind: 'crystal',
+      outfitVariant: 3,
+    });
+
+    // Clearing outfit to null removes equippedOutfitVariant cleanly
+    s = reduce(s, { type: 'equip_castle_item', slot: 'outfit', kind: null });
+    expect(s.wardrobe.equippedOutfit).toBeNull();
+    expect(s.wardrobe.equippedOutfitVariant).toBeUndefined();
   });
 });

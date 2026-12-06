@@ -5,6 +5,15 @@
  * (outfits, makeup & crowns, signature weapons), pedestal auto-try-on, and exit portal.
  */
 import { computeLeaderboard } from './bots';
+import {
+  CASTLE_OUTFIT_COLLECTIONS,
+  CASTLE_OUTFIT_SILHOUETTES,
+  CASTLE_OUTFITS_PER_PALACE,
+  getCastleOutfitSpec,
+  getCastleOutfits,
+  getEquippedOutfitSpec,
+  normalizeOutfitVariant,
+} from './castleOutfits';
 import { getCastleTreasure } from './castleTreasures';
 import { buildStraightSpine, targetPlayerLength } from './movement';
 import { appendEvents, applyXpAndScore, type EventDraft } from './quests';
@@ -692,10 +701,12 @@ function resolveTargetShelter(
   return nearest;
 }
 
-function itemLabelForSlot(slot: CastleCosmeticSlot, set: CastleRoyalSet): string {
+function itemLabelForSlot(slot: CastleCosmeticSlot, set: CastleRoyalSet, variant = 0): string {
   switch (slot) {
-    case 'outfit':
-      return `${set.outfitEmoji} ${set.outfitNameVi}`;
+    case 'outfit': {
+      const outfit = getCastleOutfitSpec(set.kind, variant);
+      return `${outfit.emoji} ${outfit.nameVi}`;
+    }
     case 'makeup':
       return `${set.makeupEmoji} ${set.makeupNameVi}`;
     case 'weapon':
@@ -707,16 +718,39 @@ function setWardrobeSlot(
   wardrobe: RoyalWardrobeState,
   slot: CastleCosmeticSlot,
   kind: ShelterKind | null,
+  variant = 0,
 ): RoyalWardrobeState {
   switch (slot) {
     case 'outfit':
-      return { ...wardrobe, equippedOutfit: kind };
+      if (kind === null) {
+        const next: RoyalWardrobeState & { equippedOutfitVariant?: number } = {
+          ...wardrobe,
+          equippedOutfit: null,
+        };
+        delete next.equippedOutfitVariant;
+        return next;
+      }
+      return {
+        ...wardrobe,
+        equippedOutfit: kind,
+        equippedOutfitVariant: normalizeOutfitVariant(kind, variant),
+      };
     case 'makeup':
       return { ...wardrobe, equippedMakeup: kind };
     case 'weapon':
       return { ...wardrobe, equippedWeapon: kind };
   }
 }
+
+export {
+  CASTLE_OUTFIT_COLLECTIONS,
+  CASTLE_OUTFIT_SILHOUETTES,
+  CASTLE_OUTFITS_PER_PALACE,
+  getCastleOutfitSpec,
+  getCastleOutfits,
+  getEquippedOutfitSpec,
+  normalizeOutfitVariant,
+};
 
 function getWardrobeSlot(
   wardrobe: RoyalWardrobeState,
@@ -913,6 +947,7 @@ export function equipCastleItem(
   state: GameState,
   slot: CastleCosmeticSlot,
   kind: ShelterKind | null,
+  variant = 0,
 ): GameState {
   if (state.phase !== 'playing') return state;
 
@@ -927,15 +962,25 @@ export function equipCastleItem(
     kind !== null && !prevWardrobe.unlockedKinds.includes(kind)
       ? [...prevWardrobe.unlockedKinds, kind]
       : prevWardrobe.unlockedKinds;
-  const updatedWardrobe = setWardrobeSlot({ ...prevWardrobe, unlockedKinds }, slot, kind);
+  const normalizedVariant =
+    kind !== null && slot === 'outfit' ? normalizeOutfitVariant(kind, variant) : 0;
+  const updatedWardrobe = setWardrobeSlot(
+    { ...prevWardrobe, unlockedKinds },
+    slot,
+    kind,
+    normalizedVariant,
+  );
 
   const label =
-    kind === null ? 'Trang phục Tiên Mặc Định' : itemLabelForSlot(slot, CASTLE_ROYAL_SETS[kind]);
+    kind === null
+      ? 'Trang phục Tiên Mặc Định'
+      : itemLabelForSlot(slot, CASTLE_ROYAL_SETS[kind], normalizedVariant);
   const ev = appendEvents([], state.eventSeq, [
     {
       kind: 'castle_item_equipped',
       cosmeticSlot: slot,
       ...(kind !== null ? { shelterKind: kind } : {}),
+      ...(kind !== null && slot === 'outfit' ? { outfitVariant: normalizedVariant } : {}),
       cell: state.snake[0],
       messageVi: `✨ Đã trang bị: ${label}! 💖`,
     },
@@ -963,6 +1008,7 @@ export function fitPrincessStyle(state: GameState, styleKind: ShelterKind): Game
   if (
     !cancelFitting &&
     wardrobe.equippedOutfit === styleKind &&
+    (wardrobe.equippedOutfitVariant ?? 0) === 0 &&
     wardrobe.equippedMakeup === styleKind
   ) {
     return state;
@@ -975,6 +1021,7 @@ export function fitPrincessStyle(state: GameState, styleKind: ShelterKind): Game
       kind: 'castle_item_equipped',
       shelterKind: styleKind,
       cosmeticSlot: 'outfit',
+      outfitVariant: 0,
       cell: interior.pos,
       messageVi: `✨ Đã mặc ${CASTLE_ROYAL_SETS[styleKind].outfitNameVi} cùng vương miện của ${guest.nameVi}!`,
     },
@@ -982,7 +1029,13 @@ export function fitPrincessStyle(state: GameState, styleKind: ShelterKind): Game
   return {
     ...state,
     castleInterior: cancelFitting ? { ...interior, activity: null } : interior,
-    wardrobe: { ...wardrobe, unlockedKinds, equippedOutfit: styleKind, equippedMakeup: styleKind },
+    wardrobe: {
+      ...wardrobe,
+      unlockedKinds,
+      equippedOutfit: styleKind,
+      equippedOutfitVariant: 0,
+      equippedMakeup: styleKind,
+    },
     ...event,
   };
 }
@@ -996,6 +1049,20 @@ export function castleActivityPerformTicks(activity: CastleActivityState, alpha 
 export function castleActivityApproachT(activity: CastleActivityState, alpha = 0): number {
   if (activity.approachTicks === 0) return 1;
   return clamp((activity.ticks + alpha) / activity.approachTicks, 0, 1);
+}
+
+function nextPalaceOutfitChoice(
+  wardrobe: RoyalWardrobeState,
+  palaceKind: ShelterKind,
+): { readonly kind: ShelterKind; readonly variant: number } {
+  if (wardrobe.equippedOutfit !== palaceKind) {
+    return { kind: palaceKind, variant: 0 };
+  }
+  const total = getCastleOutfits(palaceKind).length;
+  return {
+    kind: palaceKind,
+    variant: ((wardrobe.equippedOutfitVariant ?? 0) + 1) % total,
+  };
 }
 
 function nextCosmeticKindForSlot(
@@ -1061,7 +1128,11 @@ export function castleInteract(state: GameState, activity?: CastleInteractionKin
       const guest = findNearbyPrincessGuest(ci);
       return guest ? fitPrincessStyle(state, guest.styleKind) : state;
     }
-    if (zone === 'outfit' || zone === 'makeup' || zone === 'weapon') {
+    if (zone === 'outfit') {
+      const next = nextPalaceOutfitChoice(state.wardrobe, ci.shelterKind);
+      return equipCastleItem(state, 'outfit', next.kind, next.variant);
+    }
+    if (zone === 'makeup' || zone === 'weapon') {
       return equipCastleItem(state, zone, ci.shelterKind);
     }
     if (zone === 'exit') {
@@ -1291,19 +1362,31 @@ function stepCastleActivity(
       const slot: 'makeup' | 'outfit' = activity.kind === 'makeup' ? 'makeup' : 'outfit';
       const guidedFitting =
         slot === 'outfit' && fairyTour?.status === 'arrived' && !fairyTour.fitted;
-      const nextKind = guidedFitting
-        ? 'fairy'
-        : nextCosmeticKindForSlot(wardrobe, slot, ci.shelterKind);
+      let nextKind: ShelterKind;
+      let nextVariant = 0;
+      if (slot === 'outfit') {
+        if (guidedFitting) {
+          nextKind = 'fairy';
+          nextVariant = 0;
+        } else {
+          const choice = nextPalaceOutfitChoice(wardrobe, ci.shelterKind);
+          nextKind = choice.kind;
+          nextVariant = choice.variant;
+        }
+      } else {
+        nextKind = nextCosmeticKindForSlot(wardrobe, 'makeup', ci.shelterKind);
+      }
       if (guidedFitting) fairyTour = { status: 'arrived', fitted: true };
       const unlockedKinds = wardrobe.unlockedKinds.includes(nextKind)
         ? wardrobe.unlockedKinds
         : [...wardrobe.unlockedKinds, nextKind];
-      wardrobe = setWardrobeSlot({ ...wardrobe, unlockedKinds }, slot, nextKind);
-      const label = itemLabelForSlot(slot, CASTLE_ROYAL_SETS[nextKind]);
+      wardrobe = setWardrobeSlot({ ...wardrobe, unlockedKinds }, slot, nextKind, nextVariant);
+      const label = itemLabelForSlot(slot, CASTLE_ROYAL_SETS[nextKind], nextVariant);
       drafts.push({
         kind: 'castle_item_equipped',
         cosmeticSlot: slot,
         shelterKind: nextKind,
+        ...(slot === 'outfit' ? { outfitVariant: nextVariant } : {}),
         cell: state.snake[0],
         messageVi: `✨ Đã trang bị: ${label}! 💖`,
       });
